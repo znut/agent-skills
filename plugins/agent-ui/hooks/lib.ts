@@ -22,6 +22,7 @@ export function parentDir(path: string): string {
 // The run's `provider` file: openai and codex are gpt, claude is claude; any other value as written.
 export function kindOf(provider: string, isPanel: boolean): string {
   if (provider === 'openai' || provider === 'codex') return 'gpt'
+  if (provider === 'antigravity' || provider === 'agy') return 'agy'
   if (provider === 'claude') return isPanel ? 'claude-panel' : 'claude'
   return provider
 }

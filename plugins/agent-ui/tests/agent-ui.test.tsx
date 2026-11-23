@@ -1,7 +1,7 @@
 import { type TestBody, type TestOptions, describe, expect, test as bareTest } from 'claude-code/testing'
 
-import { localEnvValue, prMark } from '../hooks/lib'
-import { avatarPicture, dim } from '../hooks/sprites'
+import { kindOf, localEnvValue, prMark } from '../hooks/lib'
+import { avatarOf as avatarOfKind, avatarPicture, dim } from '../hooks/sprites'
 import { epoch, GIT_CONFIG, KIDS, NOW, PANEL, RUN_FILES, run, SID, STATE, under, world } from './world'
 
 // Each test runs as a configured install, childrenDir set, unless it passes its own options.
@@ -331,6 +331,10 @@ describe('workers pane', () => {
       expect(avatarPicture('claude', 'running', 1).rgba).not.toBe(run.rgba)
     })
 
+    test('an antigravity or agy run draws the agy avatar', () => {
+      expect(['antigravity', 'agy'].map(provider => avatarOfKind(kindOf(provider, false)))).toEqual(['agy', 'agy'])
+    })
+
     test('the gpt knot is 32x32 and spins through four frames that loop', () => {
       const frames = [0, 1, 2, 3, 4].map(tick => avatarPicture('gpt', 'running', tick))
       expect(frames[0]).toMatchObject({ width: 32, height: 32 })
@@ -341,7 +345,7 @@ describe('workers pane', () => {
     })
 
     test('terminal rows draw a picture per status in place of the mark; other surfaces keep the mark', async ($, on) => {
-      const w = world(on, { ...RUN_FILES, ...under(`${KIDS}/f-unknown`, { pid: '110', provider: 'gemini', 'owner-session': SID, 'start-epoch': epoch(5) }) })
+      const w = world(on, { ...RUN_FILES, ...under(`${KIDS}/f-unknown`, { pid: '110', provider: 'mystery', 'owner-session': SID, 'start-epoch': epoch(5) }) })
       const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
       expect((await avatarOf(ui, `${KIDS}/a-run`))?.type).toBe('Image')
       expect((await avatarOf(ui, `${KIDS}/a-run`))?.props).toMatchObject({ columns: 2, rows: 1 })
@@ -352,7 +356,7 @@ describe('workers pane', () => {
       expect(await pictureOf(ui, `${PANEL}/0123abcdef/code`)).not.toBe(run)
       expect(await ui.find({ key: `mark:disk:${KIDS}/a-run` })).toBeUndefined()
       expect((await ui.find({ key: `mark:disk:${KIDS}/f-unknown` }))?.text).toContain('†')
-      expect((await ui.find({ key: `disk:${KIDS}/f-unknown` }))?.text).toContain('gemini f-unknown  gemini  5m  dead')
+      expect((await ui.find({ key: `disk:${KIDS}/f-unknown` }))?.text).toContain('mystery f-unknown  mystery  5m  dead')
       await ui.unmount()
 
       const desktop = await mountWorkers($, w.clock, { ...PANE, surface: 'desktop' })
