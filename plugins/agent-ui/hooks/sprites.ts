@@ -2,7 +2,7 @@ import { toBase64 } from './lib'
 
 // Provider avatars: 2 terminal cells wide, one row tall (a square on screen), a square RGBA
 // sprite (its frame's size, 16 or 32 pixels) filling the box. Every frame is encoded once, here.
-export type Avatar = 'claude' | 'gpt'
+export type Avatar = 'claude' | 'gpt' | 'agy'
 export type Status = 'running' | 'done' | 'failed' | 'dead'
 export type Picture = { rgba: string; width: number; height: number }
 type Look = { run: Picture[]; done: Picture; failed: Picture }
@@ -10,9 +10,23 @@ type Look = { run: Picture[]; done: Picture; failed: Picture }
 export const SPRITE_COLS = 2
 const FAILED = 0xe06c75
 const EYE = 0x1a1a1a
-const COLORS: Record<Avatar, number> = { claude: 0xd97757, gpt: 0xf2f2f2 }
+const COLORS: Record<Avatar, number> = { claude: 0xd97757, gpt: 0xf2f2f2, agy: 0xd49b48 }
+// Per-pixel colors: a letter other than X and E paints its avatar's PALETTES entry.
+// agy: the Antigravity logo, one block a pixel, colors sampled from it.
+const PALETTES: Partial<Record<Avatar, Record<string, number>>> = {
+  agy: {
+    a: 0xd49b48, b: 0xcc8047, c: 0xcab44f, d: 0xd69a48, e: 0xcf8148, f: 0xc86c46, g: 0xa9c05c,
+    h: 0xb2b355, i: 0xc99f51, j: 0xd28747, k: 0xd17b46, l: 0xc7694b, m: 0x9dc162, n: 0x8db06a,
+    o: 0xb9995a, p: 0xcd8554, q: 0xbf7459, r: 0xbc635d, s: 0x97bd63, t: 0x91bd6a, u: 0x7ea591,
+    v: 0x768fb0, w: 0x8075ab, y: 0x7771bc, z: 0x8a64a3, A: 0x8b6293, B: 0x9bc166, C: 0x82b386,
+    D: 0x7194d7, F: 0x6a7ddc, G: 0x7670c7, H: 0x8569ae, I: 0x8cbe84, J: 0x7aa9aa, K: 0x6c7fe2,
+    L: 0x7675d0, M: 0x94c199, N: 0x8db6d2, O: 0x7ca4d6, P: 0x6d87f2, Q: 0x6d80e7, R: 0x7579d9,
+    S: 0x94c2a6, T: 0x8fb3ef, U: 0x6a84f2, V: 0x6d81eb, W: 0x91b6ee, Y: 0x6981f0, Z: 0x6c83f3,
+  },
+}
 
-// Sprite frames, square, N rows of N pixels: 'X' the color, 'E' eye, '.' transparent.
+// Sprite frames, square, N rows of N pixels: 'X' the color, 'E' eye, '.' transparent,
+// another letter its PALETTES color.
 // CADENCE plays them in order.
 const SPRITES: Record<Avatar, string[][]> = {
   // body, two eyes, arms out; the legs walk
@@ -170,29 +184,38 @@ const SPRITES: Record<Avatar, string[][]> = {
       '................................',
     ],
   ],
+  agy: [
+    [
+      '................', '................', '................', '.......ab.......',
+      '......cdef......', '.....ghijkl.....', '.....mnopqr.....', '....stuvwyzA....',
+      '....BCD..FGH....', '....IJ....KL....', '...MNO....PQR...', '...ST......UV...',
+      '..WT........YZ..', '................', '................', '................',
+    ],
+  ],
 }
-const CADENCE: Record<Avatar, number[]> = { claude: [0, 1], gpt: [0, 1, 2, 3] }
+const CADENCE: Record<Avatar, number[]> = { claude: [0, 1], gpt: [0, 1, 2, 3], agy: [0] }
 
-function encodeSprite(sprite: string[], color: number): Picture {
+// paint maps each colored pixel (X or a palette letter) to its drawn color; the eye stays.
+function encodeSprite(sprite: string[], colors: Record<string, number>, paint: (rgb: number) => number): Picture {
   const size = sprite.length
-  if (size === 0 || sprite.some(row => !new RegExp(`^[XE.]{${size}}$`).test(row))) {
-    throw new Error('agent-ui: a sprite frame must be N rows of N of X, E or .')
+  if (size === 0 || sprite.some(row => row.length !== size || [...row].some(p => p !== '.' && p !== 'E' && !(p in colors)))) {
+    throw new Error('agent-ui: a sprite frame must be N rows of N of X, E, . or a palette letter')
   }
   const bytes = new Uint8Array(size * size * 4)
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const pixel = sprite[y]?.[x]
-      const rgb = pixel === 'X' ? color : pixel === 'E' ? EYE : null
+      const rgb = pixel === 'E' ? EYE : pixel === undefined || pixel === '.' ? null : paint(colors[pixel] as number)
       if (rgb !== null) bytes.set([(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255], (y * size + x) * 4)
     }
   }
   return { rgba: toBase64(bytes), width: size, height: size }
 }
 
-function encodePicture(avatar: Avatar, step: number, color: number): Picture {
+function encodePicture(avatar: Avatar, step: number, paint: (rgb: number) => number): Picture {
   const sprite = SPRITES[avatar][CADENCE[avatar][step] ?? -1]
   if (!sprite) throw new Error(`agent-ui: ${avatar} has no sprite frame at step ${step}`)
-  return encodeSprite(sprite, color)
+  return encodeSprite(sprite, { ...PALETTES[avatar], X: COLORS[avatar] }, paint)
 }
 
 export const dim = (rgb: number) => ((((rgb >> 16) & 255) * 0.4) << 16) | ((((rgb >> 8) & 255) * 0.4) << 8) | ((rgb & 255) * 0.4)
@@ -200,11 +223,10 @@ export const dim = (rgb: number) => ((((rgb >> 16) & 255) * 0.4) << 16) | ((((rg
 // Done and failed show step 0.
 const PICTURES = Object.fromEntries(
   (Object.keys(SPRITES) as Avatar[]).map(avatar => {
-    const color = COLORS[avatar]
     return [avatar, {
-      run: CADENCE[avatar].map((_, step) => encodePicture(avatar, step, color)),
-      done: encodePicture(avatar, 0, dim(color)),
-      failed: encodePicture(avatar, 0, FAILED),
+      run: CADENCE[avatar].map((_, step) => encodePicture(avatar, step, rgb => rgb)),
+      done: encodePicture(avatar, 0, dim),
+      failed: encodePicture(avatar, 0, () => FAILED),
     }]
   }),
 ) as Record<Avatar, Look>
@@ -216,5 +238,5 @@ export function avatarPicture(avatar: Avatar, status: Status, tick: number): Pic
 }
 
 export function avatarOf(kind: string): Avatar | null {
-  return kind === 'gpt' ? kind : kind === 'claude' || kind === 'claude-panel' ? 'claude' : null
+  return kind === 'gpt' || kind === 'agy' ? kind : kind === 'claude' || kind === 'claude-panel' ? 'claude' : null
 }
