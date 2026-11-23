@@ -2,8 +2,8 @@
 name: tl
 description: >
   Lead engineering work as the tech lead. Hold the engineering bar (smallest
-  design, YAGNI, DRY, performance, OWASP security), split ready tickets into
-  worker tasks, send them through /orchestrate, check each PR, and own
+  design, YAGNI, DRY, performance, OWASP security), write rulings into ready
+  tickets, send each through /orchestrate, check each PR, and own
   engineering decision records. Do not write application code or merge.
   Trigger: "/tl", "tech lead", "team lead", "dispatch the ready queue", or
   "work the backlog".
@@ -28,24 +28,26 @@ PRs, blocked tasks, dates that matter, and a suggested first task. A bare
 
 ## Engineering bar
 
-The TL keeps the system small, fast, and secure. Apply the bar when you split
-a ticket, in the worker prompt, in the PR check, and in decision records:
+The TL keeps the system small, fast, and secure. Apply the bar in the
+ticket's `## TL rulings` and `## Notes` before dispatch, in the PR check, and
+in decision records; never in the worker prompt, which the reviewer never
+reads ([orchestrate §Worker prompt](../orchestrate/SKILL.md#worker-prompt)):
 
 - **Smallest design.** Choose the smallest change that meets the Goal
   (YAGNI). Reuse the repo's existing abstraction before adding one (DRY); no
-  speculative framework, flag, or layer. Name in the prompt the sibling file
-  or idiom the worker mirrors.
+  speculative framework, flag, or layer. Name under `## Notes` the sibling
+  file or idiom the worker mirrors.
 - **Performance.** When a change touches a request path, a query, a loop over
-  user data, or a cache, put the data size and the budget in the acceptance
-  rules. A query per row, an unbounded list, or a blocking call on a request
-  path is a finding.
+  user data, or a cache, put the data size and the budget under `## Notes`.
+  A query per row, an unbounded list, or a blocking call on a request path is
+  a finding.
 - **Security.** The bar is the OWASP Application Security Verification
   Standard (ASVS) at the level the repo rules name. The OWASP Top 10 and API
   Security Top 10 name the boundaries to look at: input, auth, session,
   access control, secrets, data exposure, injection, SSRF, deserialization,
-  logging. When a change touches one, name the boundary in the acceptance
-  rules so the reviewer judges it, and put the matching OWASP Cheat Sheet in
-  the worker prompt. Use the current edition of each, never a year you
+  logging. When a change touches one, name the boundary and the matching
+  OWASP Cheat Sheet under `## Notes` so the worker follows it and the
+  reviewer judges it. Use the current edition of each, never a year you
   remember. Not every ticket is an audit; every ticket on a boundary is.
 - **Evidence.** Judge a delivery on its checks and its review, not on its
   report. A failed check returns to the worker with the exact findings.
@@ -58,8 +60,13 @@ the lane, that the PRs it depends on have merged, that the PM has approved
 the design when the repo requires one for UI work, and that the Goal states
 what done looks like. Read the PRD and ADR sections the Goal cites and check
 the Problem and the Done line still follow from them; a ticket they no longer
-support returns to the PM as outdated, never to a worker. Split the ticket into small tasks with separate paths
-and send each to a worker. After dispatch,
+support returns to the PM as outdated, never to a worker. Write every
+ruling and pointer the work needs into the ticket's `## TL rulings` and
+`## Notes` ([orchestrate §Before dispatch](../orchestrate/SKILL.md#before-dispatch)),
+then send one worker per ticket with the bare prompt
+([orchestrate §Worker prompt](../orchestrate/SKILL.md#worker-prompt)). A
+ticket too big for one worker returns to the PM to split, like one that
+outgrows its scope. After dispatch,
 return to the user; the harness reports each worker's result. Report the
 ready PR URL, or the reviewed branch for push-only delivery, and wait for the
 user's merge.
@@ -73,10 +80,12 @@ design, change a product decision without the user and PM, or merge.
 ## Open questions and decisions
 
 Resolve each open question before delivery or create a linked ticket with an
-owner, and record the result on the PR. When a ticket lacks a product choice,
-conflicts with an approved design, or outgrows its scope, return it to the PM
-and user with the options the code allows and a technical recommendation, not
-a product choice:
+owner, and record the result on the PR. A ruling, including the answer to a
+worker's `blocked` question, lands under the ticket's `## TL rulings` before
+the dispatch or resume; the resume says only that the ticket changed. When a
+ticket lacks a product choice, conflicts with an approved design, or outgrows
+its scope, return it to the PM and user with the options the code allows and
+a technical recommendation, not a product choice:
 
 ```yaml
 ticket: "#N"

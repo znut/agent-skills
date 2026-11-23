@@ -108,10 +108,10 @@ change.
 Update only the product doc sections that changed and link related decision
 records. Before creating a ticket, search the tracker, open PRs, and remote
 branches for its main terms. One ticket per part that can ship alone, in the
-repo's title form, with a body of exactly three sections:
+repo's title form; the PM writes exactly three body sections:
 
 - `## Problem`: what is wrong or missing, with the date, incident, or user
-  need, in one to three sentences. This is the one section the ticket owns.
+  need, in one to three sentences. This is the one PM section the ticket owns.
 - `## Goal`: the PRD section that states how the user works after the change,
   cited by file and section, plus one "Done = …" line naming what the user
   sees on the demo. Engineering rules come from the ADR the Goal cites, never
@@ -124,6 +124,9 @@ repo's title form, with a body of exactly three sections:
 When a PRD or ADR section changes, grep the open tickets and the other
 decision records that cite it the same day and re-cut each one; the section
 is the source, the citations must follow it.
+
+The TL appends `## TL rulings` and `## Notes` before dispatch
+([orchestrate §Before dispatch](../orchestrate/SKILL.md#before-dispatch)).
 
 An open question with an owner goes in `Out of scope` or becomes its own
 ticket. Milestone, labels, and board state are fields, not body text. Read

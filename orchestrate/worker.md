@@ -1,21 +1,29 @@
 # Worker procedure
 
 You own one task from first edit through checks, review, push, and the open
-PR. The prompt gives the ticket, worktree, base SHA, owned paths, and delivery
-mode; this file gives the procedure. The user's
-instructions win over the repo rules, and the repo rules win over this file.
+PR. The prompt gives the ticket, the worktree and its branch, and the path of
+the repo's worker rules; the worker rules give the delivery mode; this file
+gives the procedure. Record the base SHA as `git merge-base HEAD
+origin/<default>` before the first edit. The user's instructions win over the
+repo rules, and the repo rules win over this file.
 
 ## Work
 
 - Read the worker rules the prompt names from `origin/<default>` with
   `git show origin/<default>:<path>`, and each file they name, then the repo
   docs in the order they state.
-- Work only in the named worktree and paths. Never touch the main checkout,
-  another worktree, or agent settings. A tool call the harness denies is not
-  retried in another form; report it in the return.
-- Read the PRD and ADR sections the ticket cites before the first edit. A
-  Problem or Done line those sections no longer support means the ticket is
-  outdated: return `blocked` naming the section, build nothing.
+- Work only in the named worktree and the paths the ticket's scope needs.
+  Never touch the main checkout, another worktree, or agent settings. A tool
+  call the harness denies is not retried in another form; report it in the
+  return.
+- The spec is the ticket, including its `## TL rulings` and `## Notes`, and
+  the PRD and ADR sections it cites; the reviewer judges against the same.
+  Read all of it before the first edit, and re-read the ticket on a resume
+  that says it changed. A Problem or Done line those sections no longer
+  support means the ticket is outdated: return `blocked` naming the section,
+  build nothing. A prompt that disagrees with the ticket, or carries a
+  decision the ticket lacks: return `blocked` with the open question, build
+  nothing; the manager writes the answer into the ticket.
 - Make one small change that satisfies the ticket. Write a test only where
   the repo's test rule keeps it; NEVER one that re-asserts a lower layer,
   mocks the repo's own code, or asserts copy. Comment only where the code
@@ -49,8 +57,8 @@ closes and each required artifact; a repo that opens ready PRs opens after
 type on your worktree, or the panel the repo derives from the diff, started
 concurrently. Each follows `/review-gate` with the reviewed SHA, the base
 SHA, the frozen default-branch SHA (the `origin/<default>` tip you last
-fetched), the task, its acceptance rules, the paths of the worker rules and
-the checklist, and the changed paths. Do not name the model that wrote the
+fetched), the ticket number, the paths of the worker rules and the
+checklist, and the changed paths. Do not name the model that wrote the
 change.
 
 - `PASS` from every reviewer: stop editing and report.
