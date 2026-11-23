@@ -67,8 +67,10 @@ A settled choice exists only once it is in the repo or the tracker.
 
 A ticket is ready when a worker can start and finish it with no further
 question. Decide that with the user, one ticket at a time. Then start a worker
-the way the repo starts one, in its own worktree, with the ticket number and
-only what the repo does not already say.
+the way the repo starts one, in its own worktree, with the bare prompt
+([orchestrate §Worker prompt](../orchestrate/SKILL.md#worker-prompt)): a
+choice the worker needs goes in the doc or the ticket first, never in the
+prompt, which the reviewer never reads.
 
 The worker owns the work through the checks, the review and the open PR, and
 you return to the user. When it reports, pass on the PR link or its question.

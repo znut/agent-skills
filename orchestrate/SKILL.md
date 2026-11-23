@@ -80,8 +80,15 @@ tip, not from the default branch.
 
 - Search open PRs and remote branches for the ticket and feature terms. Stop
   and ask if the work already exists.
-- Settle choices that change scope or behavior, and record each in the
-  ticket. Never guess a product or business choice.
+- Every decision MUST be in the ticket, product doc, or decision record
+  before dispatch: the worker and the reviewer both read those, and a
+  decision only in the prompt contradicts the reviewer's spec and costs a
+  `BLOCK` round. A design choice, scope call, or answer to a worker's
+  question goes under the ticket's `## TL rulings`; an implementation
+  pointer (the sibling file or idiom to mirror, the trust boundary, the
+  performance budget with its data size, the OWASP Cheat Sheet) under
+  `## Notes`. A product fact goes in the product doc, a lasting technical
+  choice in a decision record. Never guess a product or business choice.
 - A change that could harm security, auth, stored data, schema, or money may
   get two workers on the same task in separate worktrees, keeping the better
   result, when the manager judges the comparison worth twice the cost. Say so
@@ -89,16 +96,22 @@ tip, not from the default branch.
 
 ## Worker prompt
 
-Give each worker: the ticket, the absolute worktree path, the base SHA, the
-paths it owns, the delivery mode, the path of the repo's worker rules
-(`.agent/orchestrate.md` unless the repo rules name a worker file), and the
-absolute path of [worker.md](worker.md). Add what this task needs and
-the rules do not say: the sibling file or idiom to mirror and the trust
-boundary or performance budget the reviewer must judge. Do
-not paste the repo rules or the worker procedure; the worker reads the rules
-from `origin/<default>` and the procedure from its file.
-NEVER list tests to write; the worker applies the repo's test rule, which a
-listed test would override.
+The prompt is exactly: work on ticket `#N`; the absolute worktree path and
+its branch; follow the repo's working rules, the path of the repo's worker
+rules (`.agent/orchestrate.md` unless the repo rules name a worker file) and
+the absolute path of [worker.md](worker.md). Nothing else.
+
+- NEVER put a design choice, scope, implementation pointer, test
+  instruction, or ruling in the prompt: write it into the ticket first
+  ([§Before dispatch](#before-dispatch)). The reviewer never sees the
+  prompt, so prompt-only text is a second spec the review contradicts.
+  NEVER list tests to write, in the prompt or the ticket: the worker applies
+  the repo's test rule, which a listed test would override.
+- NEVER paste the repo rules or the worker procedure; the worker reads the
+  rules from `origin/<default>` and the procedure from its file.
+- A resume after a new ruling says only that ticket `#N` changed and to
+  re-read it. A continuation worker ([§Worker types](#worker-types)) also
+  gets the pushed branch and the open review findings verbatim.
 
 ## Worker types
 
