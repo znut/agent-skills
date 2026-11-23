@@ -16,6 +16,11 @@ repo rules, and the repo rules win over this file.
   Never touch the main checkout, another worktree, or agent settings. A tool
   call the harness denies is not retried in another form; report it in the
   return.
+- Other workers run beside you. Put scratch files (PR body, notes, output)
+  in a path only you use (`mktemp`), never a fixed name in a shared
+  directory. Stop only processes you started, by recorded PID or owned port,
+  never by name or pattern, and stop your dev servers before you return. A
+  browser is your own headless one, never the user's.
 - The spec is the ticket, including its `## TL decisions` and `## Notes`, and
   the PRD and ADR sections it cites; the reviewer judges against the same.
   Read all of it before the first edit, and re-read the ticket on a resume
