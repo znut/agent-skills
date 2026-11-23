@@ -42,7 +42,7 @@ HEAD, review `git diff <last-reviewed-sha>...HEAD`: confirm each of its open
 findings is fixed and review what changed since; the earlier verdict's
 coverage carries forward for everything untouched. Otherwise review
 `git diff <frozen-default-sha>...HEAD`. The spec is the ticket, including
-its `## TL rulings` and `## Notes`, and the PRD and ADR sections it cites:
+its `## TL decisions` and `## Notes`, and the PRD and ADR sections it cites:
 read all of it, and judge against it and nothing wider. Text the worker got
 outside the ticket is not spec; a change that follows it against the ticket
 is a finding.
