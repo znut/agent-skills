@@ -25,6 +25,43 @@ const PALETTES: Partial<Record<Avatar, Record<string, number>>> = {
   },
 }
 
+// The Antigravity logo as drawn: frame 0 of agy, and its done and failed pictures.
+const AGY_LOGO = [
+  '................', '................', '................', '.......ab.......',
+  '......cdef......', '.....ghijkl.....', '.....mnopqr.....', '....stuvwyzA....',
+  '....BCD..FGH....', '....IJ....KL....', '...MNO....PQR...', '...ST......UV...',
+  '..WT........YZ..', '................', '................', '................',
+]
+
+// The logo's colors flow along the A's stroke, left foot over the apex to the right foot,
+// wrapping round. The stroke is a path of rungs, one per row of each leg: the left leg
+// bottom-up, then the right leg top-down, each rung's cells outer edge first. Frame f moves
+// every rung's colors f quarters of the path along it (a wider or narrower rung stretches
+// them), so four frames make one loop; the shape never changes.
+type Cell = { x: number; y: number }
+function flow(logo: string[], frames: number): string[][] {
+  const half = logo.length / 2
+  const rung = (y: number, left: boolean): Cell[] =>
+    [...(logo[y] as string)]
+      .flatMap((pixel, x) => (pixel !== '.' && x < half === left ? [{ x, y }] : []))
+      .sort((a, b) => (left ? a.x - b.x : b.x - a.x))
+  const down = logo.map((_, y) => y)
+  const up = [...down].reverse()
+  const path = [...up.map(y => rung(y, true)), ...down.map(y => rung(y, false))].filter(cells => cells.length > 0)
+  return Array.from({ length: frames }, (_, frame) => {
+    const shift = Math.round((frame * path.length) / frames)
+    const rows = logo.map(row => [...row])
+    path.forEach((cells, r) => {
+      const source = path[(r - shift + path.length) % path.length] as Cell[]
+      cells.forEach(({ x, y }, j) => {
+        const from = source[Math.floor((j * source.length) / cells.length)] as Cell
+        ;(rows[y] as string[])[x] = (logo[from.y] as string)[from.x] as string
+      })
+    })
+    return rows.map(row => row.join(''))
+  })
+}
+
 // Sprite frames, square, N rows of N pixels: 'X' the color, 'E' eye, '.' transparent,
 // another letter its PALETTES color.
 // CADENCE plays them in order.
@@ -184,16 +221,9 @@ const SPRITES: Record<Avatar, string[][]> = {
       '................................',
     ],
   ],
-  agy: [
-    [
-      '................', '................', '................', '.......ab.......',
-      '......cdef......', '.....ghijkl.....', '.....mnopqr.....', '....stuvwyzA....',
-      '....BCD..FGH....', '....IJ....KL....', '...MNO....PQR...', '...ST......UV...',
-      '..WT........YZ..', '................', '................', '................',
-    ],
-  ],
+  agy: flow(AGY_LOGO, 4),
 }
-const CADENCE: Record<Avatar, number[]> = { claude: [0, 1], gpt: [0, 1, 2, 3], agy: [0] }
+const CADENCE: Record<Avatar, number[]> = { claude: [0, 1], gpt: [0, 1, 2, 3], agy: [0, 1, 2, 3] }
 
 // paint maps each colored pixel (X or a palette letter) to its drawn color; the eye stays.
 function encodeSprite(sprite: string[], colors: Record<string, number>, paint: (rgb: number) => number): Picture {
