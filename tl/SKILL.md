@@ -2,7 +2,7 @@
 name: tl
 description: >
   Lead engineering work as the tech lead. Hold the engineering bar (smallest
-  design, YAGNI, DRY, performance, OWASP security), write rulings into ready
+  design, YAGNI, DRY, performance, OWASP security), write decisions into ready
   tickets, send each through /orchestrate, check each PR, and own
   engineering decision records. Do not write application code or merge.
   Trigger: "/tl", "tech lead", "team lead", "dispatch the ready queue", or
@@ -29,7 +29,7 @@ PRs, blocked tasks, dates that matter, and a suggested first task. A bare
 ## Engineering bar
 
 The TL keeps the system small, fast, and secure. Apply the bar in the
-ticket's `## TL rulings` and `## Notes` before dispatch, in the PR check, and
+ticket's `## TL decisions` and `## Notes` before dispatch, in the PR check, and
 in decision records; never in the worker prompt, which the reviewer never
 reads ([orchestrate §Worker prompt](../orchestrate/SKILL.md#worker-prompt)):
 
@@ -61,7 +61,7 @@ the design when the repo requires one for UI work, and that the Goal states
 what done looks like. Read the PRD and ADR sections the Goal cites and check
 the Problem and the Done line still follow from them; a ticket they no longer
 support returns to the PM as outdated, never to a worker. Write every
-ruling and pointer the work needs into the ticket's `## TL rulings` and
+decision and pointer the work needs into the ticket's `## TL decisions` and
 `## Notes` ([orchestrate §Before dispatch](../orchestrate/SKILL.md#before-dispatch)),
 then send one worker per ticket with the bare prompt
 ([orchestrate §Worker prompt](../orchestrate/SKILL.md#worker-prompt)). A
@@ -80,8 +80,8 @@ design, change a product decision without the user and PM, or merge.
 ## Open questions and decisions
 
 Resolve each open question before delivery or create a linked ticket with an
-owner, and record the result on the PR. A ruling, including the answer to a
-worker's `blocked` question, lands under the ticket's `## TL rulings` before
+owner, and record the result on the PR. A decision, including the answer to a
+worker's `blocked` question, lands under the ticket's `## TL decisions` before
 the dispatch or resume; the resume says only that the ticket changed. When a
 ticket lacks a product choice, conflicts with an approved design, or outgrows
 its scope, return it to the PM and user with the options the code allows and

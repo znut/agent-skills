@@ -84,7 +84,7 @@ tip, not from the default branch.
   before dispatch: the worker and the reviewer both read those, and a
   decision only in the prompt contradicts the reviewer's spec and costs a
   `BLOCK` round. A design choice, scope call, or answer to a worker's
-  question goes under the ticket's `## TL rulings`; an implementation
+  question goes under the ticket's `## TL decisions`; an implementation
   pointer (the sibling file or idiom to mirror, the trust boundary, the
   performance budget with its data size, the OWASP Cheat Sheet) under
   `## Notes`. A product fact goes in the product doc, a lasting technical
@@ -102,14 +102,14 @@ rules (`.agent/orchestrate.md` unless the repo rules name a worker file) and
 the absolute path of [worker.md](worker.md). Nothing else.
 
 - NEVER put a design choice, scope, implementation pointer, test
-  instruction, or ruling in the prompt: write it into the ticket first
+  instruction, or decision in the prompt: write it into the ticket first
   ([§Before dispatch](#before-dispatch)). The reviewer never sees the
   prompt, so prompt-only text is a second spec the review contradicts.
   NEVER list tests to write, in the prompt or the ticket: the worker applies
   the repo's test rule, which a listed test would override.
 - NEVER paste the repo rules or the worker procedure; the worker reads the
   rules from `origin/<default>` and the procedure from its file.
-- A resume after a new ruling says only that ticket `#N` changed and to
+- A resume after a new decision says only that ticket `#N` changed and to
   re-read it. A continuation worker ([§Worker types](#worker-types)) also
   gets the pushed branch and the open review findings verbatim.
 

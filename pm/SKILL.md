@@ -125,7 +125,7 @@ When a PRD or ADR section changes, grep the open tickets and the other
 decision records that cite it the same day and re-cut each one; the section
 is the source, the citations must follow it.
 
-The TL appends `## TL rulings` and `## Notes` before dispatch
+The TL appends `## TL decisions` and `## Notes` before dispatch
 ([orchestrate §Before dispatch](../orchestrate/SKILL.md#before-dispatch)).
 
 An open question with an owner goes in `Out of scope` or becomes its own

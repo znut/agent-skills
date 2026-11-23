@@ -16,7 +16,7 @@ repo rules, and the repo rules win over this file.
   Never touch the main checkout, another worktree, or agent settings. A tool
   call the harness denies is not retried in another form; report it in the
   return.
-- The spec is the ticket, including its `## TL rulings` and `## Notes`, and
+- The spec is the ticket, including its `## TL decisions` and `## Notes`, and
   the PRD and ADR sections it cites; the reviewer judges against the same.
   Read all of it before the first edit, and re-read the ticket on a resume
   that says it changed. A Problem or Done line those sections no longer
