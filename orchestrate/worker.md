@@ -21,14 +21,14 @@ repo rules, and the repo rules win over this file.
   directory. Stop only processes you started, by recorded PID or owned port,
   never by name or pattern, and stop your dev servers before you return. A
   browser is your own headless one, never the user's.
-- The spec is the ticket, including its `## TL decisions` and `## Notes`, and
-  the PRD and ADR sections it cites; the reviewer judges against the same.
-  Read all of it before the first edit, and re-read the ticket on a resume
-  that says it changed. A Problem or Done line those sections no longer
-  support means the ticket is outdated: return `blocked` naming the section,
-  build nothing. A prompt that disagrees with the ticket, or carries a
-  decision the ticket lacks: return `blocked` with the open question, build
-  nothing; the manager writes the answer into the ticket.
+- The spec is the PRD sections the ticket cites, plus its Goal and any
+  `## TL decisions` or `## Notes`; the reviewer judges against the same. Read
+  them before the first edit, and re-read the ticket on a resume that says it
+  changed. When the ticket, an ADR, a doc or the prompt disagrees with the
+  PRD, the PRD wins: build to the PRD, note the conflict under
+  `## Open questions` in the PR body, and keep building. An unanswered
+  question never stops the rest of the task. Return `blocked` only when the
+  product behaviour the Goal needs is undefined everywhere.
 - Make one small change that satisfies the ticket. Write a test only where
   the repo's test rule keeps it; NEVER one that re-asserts a lower layer,
   mocks the repo's own code, or asserts copy. Comment only where the code
