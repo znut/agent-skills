@@ -82,9 +82,14 @@ that path to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of
 `~/.claude/settings.json`. Its paths are `userConfig` options in `/config`;
 each option's description in its `plugin.json` says what an empty value does.
 Set `childrenDir` to the folder of child run out-dirs: empty, the pane lists no
-child runs from disk and says to set it. The pane lists only runs whose
-`owner-session` file holds this session's id, and reads each run's kind from
-its `provider` file alone. Review panels come from the clone's git common
+child runs from disk and says to set it. The pane also reads the `run-records`
+folder beside it, so a `childrenDir` still on the older `kimi-children` name
+finds the newer runs. It lists every local run with an `owner-session` file:
+another session's run carries that session's role from
+`/tmp/cc-session-roles/<session-id>` in brackets, else the id's first 8
+characters. Running rows come first and are never capped; a finished worker
+whose reviewer still runs sorts with them and shows that reviewer. The pane
+reads each run's kind from its `provider` file alone. Review panels come from the clone's git common
 directory (`.review-panel/`), gh-status and board state from
 `state_dir` in the main checkout's `.agent/local.env`
 ([session-bus.md §State directory](orchestrate/session-bus.md#state-directory)), and

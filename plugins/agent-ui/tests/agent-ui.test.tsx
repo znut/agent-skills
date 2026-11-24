@@ -43,7 +43,7 @@ describe('workers pane', () => {
       expect(await row(`${KIDS}/c-dead`)).toContain('dead')
       expect(await row(`${KIDS}/e-failed`)).toContain('failed')
       expect(await row(`${PANEL}/0123abcdef/code`)).toContain('claude-panel rev 0123abcd/code  claude/opus')
-      expect(await ui.find({ key: `disk:${KIDS}/d-foreign` })).toBeUndefined()
+      expect(await row(`${KIDS}/d-foreign`)).toContain('gpt [sid-othe] d-foreign  openai/sol')
       await ui.unmount()
     }
   })
@@ -117,6 +117,56 @@ describe('workers pane', () => {
     const left = (await again.findAll({})).map(n => n.key).filter((k): k is string => !!k?.startsWith('disk:'))
     expect(left.map(k => k.slice(k.lastIndexOf('/') + 1)).slice(2)).toEqual(['done-6', 'done-7'])
     await again.unmount()
+  })
+
+  test('a childrenDir on the old kimi-children name also lists the run-records folder beside it', { options: { childrenDir: '/fx/tmp/kimi-children' } }, async ($, on) => {
+    const fresh = '/fx/tmp/run-records/monitor-sha-7301'
+    const old = '/fx/tmp/kimi-children/old-run'
+    const w = world(on, { ...under(fresh, run('openai', '501')), ...under(old, { ...run('openai', '502'), done: '', 'exit-code': '0' }) }, ['501'])
+    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+    expect((await ui.find({ key: `disk:${fresh}` }))?.text).toContain('gpt monitor-sha-7301  openai/sol  5m  running')
+    expect((await ui.find({ key: `disk:${old}` }))?.text).toContain('done')
+    await ui.unmount()
+  })
+
+  test("another session's run is listed under its role marker, else its short id", async ($, on) => {
+    const product = `${KIDS}/7259-type-to-pick`
+    const unmarked = `${KIDS}/7217-catalog`
+    const w = world(on, {
+      ...under(product, run('openai', '511', 'sid-product')),
+      ...under(unmarked, run('antigravity', '512', 'abcdef0123-unmarked')),
+      '/tmp/cc-session-roles/sid-product': 'tl-product\n',
+    }, ['511', '512'])
+    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+    expect((await ui.find({ key: `disk:${product}` }))?.text).toContain('gpt [tl-product] 7259-type-to-pick  openai/sol  5m  running')
+    expect((await ui.find({ key: `disk:${unmarked}` }))?.text).toContain('agy [abcdef01] 7217-catalog')
+    await ui.unmount()
+  })
+
+  test('a live pid without done reads running for every provider', async ($, on) => {
+    const providers = ['openai', 'codex', 'antigravity', 'agy', 'claude']
+    const files: Record<string, string> = {}
+    providers.forEach((provider, i) => Object.assign(files, under(`${KIDS}/${provider}`, run(provider, `52${i}`))))
+    const w = world(on, files, providers.map((_, i) => `52${i}`))
+    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+    for (const provider of providers) expect((await ui.find({ key: `disk:${KIDS}/${provider}` }))?.text).toContain('5m  running')
+    await ui.unmount()
+  })
+
+  test('a finished worker with a running reviewer sorts above the finished rows and shows the reviewer unclicked', async ($, on) => {
+    const worker = `${KIDS}/w-done`
+    const reviewer = `${KIDS}/w-done-r1`
+    const files: Record<string, string> = {
+      ...under(worker, { ...run('openai', '531'), cwd: '/wt/w', agent: 'worker-high', 'start-epoch': epoch(30), done: '', 'exit-code': '0', 'end-epoch': epoch(20) }),
+      ...under(reviewer, { ...run('openai', '532'), cwd: '/wt/w', agent: 'reviewer' }),
+    }
+    for (let i = 1; i <= 6; i++) Object.assign(files, under(`${KIDS}/done-${i}`, { ...run('openai', `54${i}`), done: '', 'exit-code': '0', 'end-epoch': epoch(i) }))
+    const w = world(on, files, ['532'])
+    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+    const keys = (await ui.findAll({})).map(node => node.key ?? '').filter(key => key.startsWith('disk:'))
+    expect(keys.slice(0, 2)).toEqual([`disk:${worker}`, `disk:${reviewer}`])
+    expect(keys.filter(key => key.includes('/done-'))).toHaveLength(5)
+    await ui.unmount()
   })
 
   test('keeps up to five finished rows from each source', async ($, on) => {
@@ -306,7 +356,6 @@ describe('workers pane', () => {
     expect(w.lists.filter(path => path === dir)).toHaveLength(1)
     expect(w.reads.filter(path => path === `${dir}/pid`)).toHaveLength(1)
     expect(w.lists.filter(path => path === `${KIDS}/a-run`)).toHaveLength(2)
-    expect(w.lists.filter(path => path === `${KIDS}/d-foreign`)).toHaveLength(1)
   })
 
   describe('avatars', () => {

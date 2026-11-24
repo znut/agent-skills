@@ -12,6 +12,7 @@ import {
   labelOf,
   lines,
   localEnvValue,
+  parentDir,
   chainLinks,
   prMark,
   sortPrs,
@@ -114,12 +115,16 @@ async function gitCommonDir($: $): Promise<string | null> {
 }
 
 const childrenDirOf = (options: PluginOptions) => String(options.childrenDir ?? '').replace(/\/+$/, '')
+// The run-record folder's current name; a childrenDir set to its older name (`kimi-children`) still
+// finds the runs written under the new one beside it.
+const RUN_RECORDS = 'run-records'
 
 async function resolveRoots($: $, options: PluginOptions): Promise<Root[]> {
   return perRoot($, 'roots', async () => {
     const children = childrenDirOf(options)
     const common = await gitCommonDir($)
-    return [...(children ? [{ dir: children, isPanel: false }] : []), ...(common ? [{ dir: `${common}/.review-panel`, isPanel: true }] : [])]
+    const records = children ? [...new Set([children, `${parentDir(children)}/${RUN_RECORDS}`])] : []
+    return [...records.map(dir => ({ dir, isPanel: false })), ...(common ? [{ dir: `${common}/.review-panel`, isPanel: true }] : [])]
   })
 }
 
@@ -149,11 +154,18 @@ const DISCOVER_RUNS = String.raw`
   close $find or $found or die 'find failed';
 `
 
+// Another session's run names its owner: that session's role marker, else its id's first 8 characters.
+async function ownerOf($: $, owner: string, sid: string): Promise<string> {
+  if (owner === sid) return ''
+  const role = /[/]|\.\./.test(owner) ? '' : firstLine(await readText($, `${ROLE_DIR}/${owner}`))
+  return role || owner.slice(0, 8)
+}
+
 async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, sid: string): Promise<Probe | null> {
   const names = new Map(entries.map(entry => [entry.name, entry]))
   if (!sid || !names.has('pid') || !names.has('owner-session')) return null
-  if (await readText($, `${dir}/owner-session`) !== sid) return null
   const field = (name: string) => (names.has(name) ? readText($, `${dir}/${name}`) : Promise.resolve(''))
+  const owner = await ownerOf($, await field('owner-session'), sid)
   const [pid, provider, model, start, end, exitCode, cwd, agent] = await Promise.all([
     field('pid'),
     field('provider'),
@@ -172,7 +184,7 @@ async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, si
     run: {
       dir,
       kind: kindOf(provider, isPanel),
-      label: labelOf(dir, isPanel),
+      label: owner ? `[${owner}] ${labelOf(dir, isPanel)}` : labelOf(dir, isPanel),
       cwd,
       isReviewer: isPanel || agent === 'reviewer',
       model: [provider, model].filter(Boolean).join('/'),
@@ -480,15 +492,16 @@ function rowsFor(runs: Run[], agents: AgentInfo[], now: number): Row[] {
     if (root !== row) { root.children.push(row); nested.add(row) }
   }
   const top = all.filter(row => !nested.has(row))
-  const running = top.filter(row => row.status === 'running')
-  const finishedDisk = top.filter(row => row.diskRun && row.status !== 'running').slice(0, RECENT_DONE)
-  const finishedNative = top.filter(row => !row.diskRun && row.status !== 'running').slice(-RECENT_DONE).reverse()
+  // a finished worker with a running reviewer sorts with the running rows, never under a cap
+  const isLive = (row: Row) => isRunning(row) || row.children.some(isRunning)
+  const running = top.filter(isLive)
+  const finishedDisk = top.filter(row => row.diskRun && !isLive(row)).slice(0, RECENT_DONE)
+  const finishedNative = top.filter(row => !row.diskRun && !isLive(row)).slice(-RECENT_DONE).reverse()
   // MAX_ROWS caps the finished rows only: a running row is never dropped
-  const shown = [...running, ...[...finishedDisk, ...finishedNative].slice(0, Math.max(0, MAX_ROWS - running.length))]
-  // a running child whose worker rolled off the list stays visible at the top
-  const orphans = all.filter(row => nested.has(row) && row.status === 'running' && !shown.includes(rootOf(row)))
-  return [...shown, ...orphans]
+  return [...running, ...[...finishedDisk, ...finishedNative].slice(0, Math.max(0, MAX_ROWS - running.length))]
 }
+
+const isRunning = (row: Row) => row.status === 'running'
 
 // The main checkout of the session's clone: its git common dir's parent.
 async function repoRoot($: $): Promise<string | null> {
@@ -660,11 +673,15 @@ function selectedRow(rows: Row[], key: string | null): Row | null {
   return allRows(rows).find(row => row.key === key) ?? null
 }
 
+// An expanded row lists its children up to CHILD_CAP; a finished row lists its running children
+// open or not, so a running run never hides under a finished one.
 function visibleRows(rows: Row[], open: string[]) {
-  return rows.flatMap(row => [
-    { row, isChild: false },
-    ...(open.includes(row.key) ? row.children.slice(0, CHILD_CAP).map(child => ({ row: child, isChild: true })) : []),
-  ])
+  return rows.flatMap(row => {
+    const capped = open.includes(row.key) ? row.children.slice(0, CHILD_CAP) : []
+    const live = isRunning(row) ? [] : row.children.filter(child => isRunning(child) && !capped.includes(child))
+    const children = [...live, ...capped]
+    return [{ row, isChild: false }, ...children.map(child => ({ row: child, isChild: true }))]
+  })
 }
 
 const tailOf = ($: $, row: Row) => row.diskRun ? readTail($, row.diskRun) : readNativeTail($, row.agentId ?? '')

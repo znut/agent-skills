@@ -10,7 +10,7 @@
     "childrenDir": {
       "type": "string",
       "title": "Child run directory",
-      "description": "Folder of child out-dirs (<dir>/<slug>/). Empty: the pane lists no child runs from disk.",
+      "description": "Folder of child out-dirs (<dir>/<slug>/); the run-records folder beside it is read too. Empty: the pane lists no child runs from disk.",
       "default": ""
     }
   }
