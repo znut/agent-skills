@@ -154,18 +154,11 @@ const DISCOVER_RUNS = String.raw`
   close $find or $found or die 'find failed';
 `
 
-// Another session's run names its owner: that session's role marker, else its id's first 8 characters.
-async function ownerOf($: $, owner: string, sid: string): Promise<string> {
-  if (owner === sid) return ''
-  const role = /[/]|\.\./.test(owner) ? '' : firstLine(await readText($, `${ROLE_DIR}/${owner}`))
-  return role || owner.slice(0, 8)
-}
-
 async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, sid: string): Promise<Probe | null> {
   const names = new Map(entries.map(entry => [entry.name, entry]))
   if (!sid || !names.has('pid') || !names.has('owner-session')) return null
+  if (await readText($, `${dir}/owner-session`) !== sid) return null
   const field = (name: string) => (names.has(name) ? readText($, `${dir}/${name}`) : Promise.resolve(''))
-  const owner = await ownerOf($, await field('owner-session'), sid)
   const [pid, provider, model, start, end, exitCode, cwd, agent] = await Promise.all([
     field('pid'),
     field('provider'),
@@ -184,7 +177,7 @@ async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, si
     run: {
       dir,
       kind: kindOf(provider, isPanel),
-      label: owner ? `[${owner}] ${labelOf(dir, isPanel)}` : labelOf(dir, isPanel),
+      label: labelOf(dir, isPanel),
       cwd,
       isReviewer: isPanel || agent === 'reviewer',
       model: [provider, model].filter(Boolean).join('/'),

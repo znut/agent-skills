@@ -43,7 +43,7 @@ describe('workers pane', () => {
       expect(await row(`${KIDS}/c-dead`)).toContain('dead')
       expect(await row(`${KIDS}/e-failed`)).toContain('failed')
       expect(await row(`${PANEL}/0123abcdef/code`)).toContain('claude-panel rev 0123abcd/code  claude/opus')
-      expect(await row(`${KIDS}/d-foreign`)).toContain('gpt [sid-othe] d-foreign  openai/sol')
+      expect(await ui.find({ key: `disk:${KIDS}/d-foreign` })).toBeUndefined()
       await ui.unmount()
     }
   })
@@ -126,20 +126,6 @@ describe('workers pane', () => {
     const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
     expect((await ui.find({ key: `disk:${fresh}` }))?.text).toContain('gpt monitor-sha-7301  openai/sol  5m  running')
     expect((await ui.find({ key: `disk:${old}` }))?.text).toContain('done')
-    await ui.unmount()
-  })
-
-  test("another session's run is listed under its role marker, else its short id", async ($, on) => {
-    const product = `${KIDS}/7259-type-to-pick`
-    const unmarked = `${KIDS}/7217-catalog`
-    const w = world(on, {
-      ...under(product, run('openai', '511', 'sid-product')),
-      ...under(unmarked, run('antigravity', '512', 'abcdef0123-unmarked')),
-      '/tmp/cc-session-roles/sid-product': 'tl-product\n',
-    }, ['511', '512'])
-    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    expect((await ui.find({ key: `disk:${product}` }))?.text).toContain('gpt [tl-product] 7259-type-to-pick  openai/sol  5m  running')
-    expect((await ui.find({ key: `disk:${unmarked}` }))?.text).toContain('agy [abcdef01] 7217-catalog')
     await ui.unmount()
   })
 
@@ -356,6 +342,7 @@ describe('workers pane', () => {
     expect(w.lists.filter(path => path === dir)).toHaveLength(1)
     expect(w.reads.filter(path => path === `${dir}/pid`)).toHaveLength(1)
     expect(w.lists.filter(path => path === `${KIDS}/a-run`)).toHaveLength(2)
+    expect(w.lists.filter(path => path === `${KIDS}/d-foreign`)).toHaveLength(1)
   })
 
   describe('avatars', () => {

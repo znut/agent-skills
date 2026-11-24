@@ -31,7 +31,7 @@ const CODEX_EVENTS = [
   .join('\n')
 
 // Runs: a-run live, b-done finished, c-dead gone without done, d-foreign another
-// session's (dead, no role marker), e-failed non-zero exit, plus one
+// session's, e-failed non-zero exit, plus one
 // live claude review panel.
 export const RUN_FILES: Record<string, string> = {
   ...under(`${KIDS}/a-run`, { ...run('openai', '101'), 'result.jsonl': CODEX_EVENTS }),
