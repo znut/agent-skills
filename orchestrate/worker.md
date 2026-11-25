@@ -71,8 +71,9 @@ change.
 - `BLOCK`: fix every finding, rerun the checks, commit, push, and start a
   fresh reviewer with the last reviewed SHA and the open findings; it reviews
   the delta since that SHA. One fold only: after a second `BLOCK`, push what
-  you have, open no further PR, and return every finding; the manager sends
-  the branch to the next worker type.
+  you have, open no further PR, and return every finding. The manager's TL
+  check decides them; there is no third round
+  ([SKILL.md §Worker types](SKILL.md#worker-types)).
 - `ERROR`: start another reviewer. An error uses no attempt.
 
 Leave your worktree in place; the manager removes it after delivery. Never

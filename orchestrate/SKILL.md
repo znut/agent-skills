@@ -119,10 +119,23 @@ the absolute path of [worker.md](worker.md). Nothing else.
 
 The repo rules name logical worker types in order and a reviewer type.
 Provider agent files choose their models and effort; this skill never names a
-model. Start with the first type. A worker gets one fold: after its second
-`BLOCK`, a new worker of the next type continues from the pushed branch with
-every finding. If the last type also gets a second `BLOCK`, stop and report
-the commits, checks, and findings.
+model. Start with the first type.
+
+A PR gets two review rounds, never more. Round 1: the worker fixes every
+`BLOCK`. Round 2: `PASS` → the PR goes to the ready check; `BLOCK` → the TL
+check decides each open finding, with no third round. NEVER send the branch to
+another worker for a round 3 — every extra round finds new edges and spends
+commits on them. The TL check:
+
+- **Accept**: an edge, a display nit, or a finding outside the ticket's named
+  scope. Record the reason on the ticket and in a PR comment, then ready.
+- **Follow-up**: a real defect outside the slice. Cut a ticket, then ready.
+- **Park**: a real defect inside the slice, such as a money, data, or
+  security error. Leave the PR draft and report; a fresh start needs the
+  user's go.
+
+NEVER widen scope mid-PR: a new ask or a reviewer's out-of-scope finding
+becomes its own ticket, not more work on the branch.
 
 ## Check the PR before it is ready
 
