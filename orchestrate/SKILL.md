@@ -64,6 +64,14 @@ background tasks, then resume the same worker with the result while its
 transcript lives. Start a fresh worker from the saved state only when the
 resume fails.
 
+A watcher that wakes with no event (a timeout) is a work check, not an idle
+re-arm. Before re-arming, go through open work: the chains file, the
+handoff note, unanswered asks, PRs waiting on checks, and tickets queued
+behind a merge. Continue anything that does not need the user. Re-arm
+without acting only when every open item is waiting on the user or an
+external system. The user should not have to wake the session to restart
+work it could have done.
+
 ## Dispatch chains
 
 When the user approves a dispatch, or a report names ongoing work, the manager MUST rewrite `<state>/chains/<session-id>` (`<state>` per [session-bus.md §State directory](session-bus.md#state-directory)): one line per chain, its issue numbers space-separated in dispatch order (`4545 4549 4552`); remove a chain's line once its last issue is Done. The `agent-ui` pane draws the file as its chain row, and nothing else writes it, so a skipped rewrite shows the user a stale plan.
