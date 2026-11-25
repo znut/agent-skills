@@ -31,8 +31,9 @@ repo rules, and the repo rules win over this file.
   product behaviour the Goal needs is undefined everywhere.
 - Make one small change that satisfies the ticket. Write a test only where
   the repo's test rule keeps it; NEVER one that re-asserts a lower layer,
-  mocks the repo's own code, or asserts copy. Comment only where the code
-  cannot state the reason itself.
+  mocks the repo's own code, or asserts copy. Write no comments in any file
+  type: a comment is a second copy of a fact and goes stale. Only the forms
+  the repo's lint allows survive.
 - Branch as `feat/<slug>`, `fix/<slug>`, or `chore/<slug>`. Run the repo's
   checks for the changed paths; fix or report each failure. Stage only task
   files. Commit before review.
