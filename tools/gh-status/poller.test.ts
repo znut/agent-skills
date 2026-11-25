@@ -2,7 +2,31 @@ import { describe, expect, it } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { appendCiEvents, type CiRun, ciTransitions, conflictTransition, parseFreeGb, PRUNE_AFTER_MS, pruneOld } from "./poller.ts"
+import { appendCiEvents, checkRollupState, type CiRun, ciTransitions, conflictTransition, parseFreeGb, PRUNE_AFTER_MS, pruneOld } from "./poller.ts"
+
+describe("checkRollupState", () => {
+	const cancelled = { state: "CANCELLED", count: 1 }
+	const success = { state: "SUCCESS", count: 1 }
+	const zeroFailures = { state: "FAILURE", count: 0 }
+
+	it("recognizes a failed rollup whose only adverse conclusion is cancellation", () => {
+		expect(checkRollupState({
+			state: "FAILURE",
+			contexts: { checkRunCountsByState: [cancelled, success, zeroFailures], statusContextCountsByState: [] },
+		})).toBe("CANCELLED")
+	})
+
+	it("preserves check failures and status errors when another check was cancelled", () => {
+		expect(checkRollupState({
+			state: "FAILURE",
+			contexts: { checkRunCountsByState: [cancelled, { state: "TIMED_OUT", count: 1 }], statusContextCountsByState: [] },
+		})).toBe("FAILURE")
+		expect(checkRollupState({
+			state: "ERROR",
+			contexts: { checkRunCountsByState: [cancelled], statusContextCountsByState: [{ state: "ERROR", count: 1 }] },
+		})).toBe("ERROR")
+	})
+})
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const OLD = new Date(Date.now() - PRUNE_AFTER_MS - DAY_MS).toISOString()

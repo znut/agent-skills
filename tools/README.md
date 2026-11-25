@@ -63,7 +63,7 @@ per-config by name (`bun tools/board-snapshot/board-snapshot.mjs <name>`).
 
 - `status/pr-<n>.json` (current snapshot per PR), `status/state.json`
 - `events/pr-<n>.log` — the PR's timeline, append-only JSONL: merged, closed,
-  checks-success, checks-failure, approved, changes-requested, commented,
+  checks-success, checks-failure, checks-cancelled, approved, changes-requested, commented,
   ready-stale, conflict. One watcher per PR sees every event.
 - `events/ci.log` — repo CI health, JSONL `{at, type, run, branch, workflow,
   minutes?, detail?}`: main-red, ci-queued, ci-slow, host-strain. Past 256 KiB it rotates to

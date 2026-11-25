@@ -12,7 +12,7 @@
  *   status/state.json       — full snapshot of the last poll + comment cursors
  *   events/pr-<n>.log       — the PR's timeline, append-only JSONL
  *     {at, type, id?, actor?, body?, kind?, path?, line?, sha?}: merged,
- *     closed, checks-success, checks-failure, approved, changes-requested,
+ *     closed, checks-success, checks-failure, checks-cancelled, approved, changes-requested,
  *     commented, ready-stale, conflict. One watcher per PR plus a line cursor sees
  *     every event; transitions are detected against the previous snapshot.
  *   events/pr-<n>.merged    — marker, touched once, for watchers that key
@@ -76,7 +76,18 @@ query($owner: String!, $name: String!) {
         reviewDecision
         mergeable
         commits(last: 1) {
-          nodes { commit { oid statusCheckRollup { state } } }
+          nodes {
+            commit {
+              oid
+              statusCheckRollup {
+                state
+                contexts(first: 1) {
+                  checkRunCountsByState { state count }
+                  statusContextCountsByState { state count }
+                }
+              }
+            }
+          }
         }
         comments(last: 1) {
           totalCount
@@ -101,6 +112,12 @@ type RepoConfig = {
 	board?: { owner: string; projectNumber: number }
 }
 
+type CheckCount = { state: string; count: number }
+type CheckRollup = {
+	state: string
+	contexts: { checkRunCountsByState: CheckCount[]; statusContextCountsByState: CheckCount[] }
+}
+
 type Pr = {
 	number: number
 	state: "OPEN" | "CLOSED" | "MERGED"
@@ -112,7 +129,7 @@ type Pr = {
 	updatedAt: string
 	reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null
 	mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN"
-	commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: { state: string } | null } }> }
+	commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: CheckRollup | null } }> }
 	comments: { totalCount: number; nodes: Array<{ updatedAt: string }> }
 	reviews: { totalCount: number; nodes: Array<{ updatedAt: string; state: string; body: string | null; author: { login: string } | null }> }
 }
@@ -243,6 +260,19 @@ type Snapshot = {
 	mergeable?: string | null
 }
 
+const NON_FAILURE_CHECK_STATES = new Set([
+	"CANCELLED", "SUCCESS", "NEUTRAL", "SKIPPED", "IN_PROGRESS", "PENDING", "QUEUED", "WAITING",
+])
+
+export function checkRollupState(rollup: CheckRollup | null | undefined): string | null {
+	if (!rollup || (rollup.state !== "FAILURE" && rollup.state !== "ERROR")) return rollup?.state ?? null
+	const { checkRunCountsByState, statusContextCountsByState } = rollup.contexts
+	const hasCancellation = checkRunCountsByState.some(({ state, count }) => count > 0 && state === "CANCELLED")
+	const hasFailure = checkRunCountsByState.some(({ state, count }) => count > 0 && !NON_FAILURE_CHECK_STATES.has(state))
+		|| statusContextCountsByState.some(({ state, count }) => count > 0 && (state === "FAILURE" || state === "ERROR"))
+	return hasCancellation && !hasFailure ? "CANCELLED" : rollup.state
+}
+
 /**
  * Merge-state transition. UNKNOWN (GitHub still computing), or any other
  * value, keeps the stored state, so a conflict fires once per MERGEABLE -> CONFLICTING change.
@@ -361,7 +391,7 @@ type TimelineEvent = {
 	// lets a session skip fires for events it posted itself (self-echo
 	// exclusion; watch-lane matches against the role's posted-ids file).
 	id?: number
-	type: "merged" | "closed" | "checks-success" | "checks-failure" | "approved" | "changes-requested" | "commented" | "ready-stale" | "conflict"
+	type: "merged" | "closed" | "checks-success" | "checks-failure" | "checks-cancelled" | "approved" | "changes-requested" | "commented" | "ready-stale" | "conflict"
 	actor?: string
 	body?: string
 	kind?: string
@@ -552,7 +582,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 	const nextCursors: Record<string, { count: number; lastAt: string | null }> = {}
 
 	for (const pr of prs) {
-		const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null
+		const rollup = checkRollupState(pr.commits.nodes[0]?.commit.statusCheckRollup)
 		const sha = pr.commits.nodes[0]?.commit.oid ?? null
 
 		const commentsTotal = pr.comments.totalCount
@@ -581,7 +611,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 			mergedAt: pr.mergedAt,
 			branch: pr.headRefName,
 			title: pr.title,
-			checks: rollup, // SUCCESS | FAILURE | PENDING | ERROR | EXPECTED | null
+			checks: rollup,
 			reviewDecision: pr.reviewDecision, // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | null
 			mergeable: merge.mergeable, // MERGEABLE | CONFLICTING | null; UNKNOWN keeps the last known
 			commentCount, // issue comments + reviews combined
@@ -615,6 +645,8 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 		const headMoved = !!sha && prev?.headOid !== sha
 		if (rollup === "SUCCESS") {
 			if (prev?.checks !== "SUCCESS" || headMoved) await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "checks-success", sha })
+		} else if (rollup === "CANCELLED") {
+			if (prev?.checks !== "CANCELLED" || headMoved) await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "checks-cancelled", sha })
 		} else if (rollup === "FAILURE" || rollup === "ERROR") {
 			if ((prev?.checks !== "FAILURE" && prev?.checks !== "ERROR") || headMoved) await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "checks-failure", sha })
 		}
