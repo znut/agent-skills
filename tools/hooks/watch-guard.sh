@@ -39,5 +39,5 @@ if pgrep -f "watch-lane.sh $role" > /dev/null 2>&1; then
 	exit 0
 fi
 
-echo "watch-guard: no '$role' watcher alive. Before stopping, arm one persistent Monitor task running 'bash scripts/watch-lane.sh $role [pr#...]'; on fire, sweep and archive, then re-arm. Never loop-wrap it: a re-fire before the sweep kills the watcher." >&2
+echo "watch-guard: no '$role' watcher alive. Arm 'bash scripts/watch-lane.sh $role' as background Bash; never loop it." >&2
 exit 2
