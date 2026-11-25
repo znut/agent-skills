@@ -64,13 +64,7 @@ background tasks, then resume the same worker with the result while its
 transcript lives. Start a fresh worker from the saved state only when the
 resume fails.
 
-A watcher that wakes with no event (a timeout) is a work check, not an idle
-re-arm. Before re-arming, go through open work: the chains file, the
-handoff note, unanswered asks, PRs waiting on checks, and tickets queued
-behind a merge. Continue anything that does not need the user. Re-arm
-without acting only when every open item is waiting on the user or an
-external system. The user should not have to wake the session to restart
-work it could have done.
+A watcher timeout is a work check: continue open work that needs no user, then re-arm.
 
 ## Dispatch chains
 
