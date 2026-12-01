@@ -78,7 +78,7 @@ absent config or marker falls back to plain `gh`.
 git config agent.pr-body-check '<command>'
 ```
 
-`pr create` and `pr edit` with `--body`/`-b` or `--body-file`/`-F` (not `-`)
+`pr create` and `pr edit` with `--body`/`-b` or `--body-file`/`-F` 
 pipe the body to `<command>` on stdin, run from the repo root. A non-zero exit
 stops the call; the command prints its own message. A repo points this at its
 body-cap script so the laptop and CI run one check.
