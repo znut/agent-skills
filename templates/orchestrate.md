@@ -101,11 +101,13 @@ Delete this section when delivery stops after commit and push.
 ### Title and body
 
 - Title form: `<form>`.
-- Body sections: `<goal, reason, decisions, open questions, artifacts>`.
+- Body sections: `<goal, reason, decisions, artifacts>`.
 - Use `Resolves #N` for each issue the merge closes.
 - Do not add file lists, diff counts, or check marks when the host already
   shows them.
 - Keep one change in each PR.
+- Open questions go to the manager in the worker return, never a PR body or
+  ticket section; the manager settles each before the PR is ready.
 
 ### Artifacts
 
@@ -122,7 +124,7 @@ Delete this section when delivery stops after commit and push.
 - Tracker: `<GitHub Projects | none | service a person updates>`.
 - Board: `<name and ID>`.
 - Title form: `<form>`.
-- Required fields: `<problem, scope, acceptance rules, open questions, ...>`.
+- Required fields: `<problem, scope, acceptance rules, ...>`.
 - Milestones: `<rules>`.
 - Link blocked work with `<tracker feature>`.
 
