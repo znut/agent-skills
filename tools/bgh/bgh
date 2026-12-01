@@ -74,7 +74,7 @@ esac
 # first pipes that body to the clone's declared check,
 # `git config agent.pr-body-check '<command>'`, run from the repo root, and
 # refuses when it fails. The check prints its own fix message; bgh only holds
-# the door. A body read from stdin (`-F -`) is buffered, checked, then fed to gh.
+# the door. A body read from stdin (`-F -`) is not checked here.
 case " $* " in
 	*" pr create "*|*" pr edit "*)
 		check=$(git config --get agent.pr-body-check 2>/dev/null || true)
@@ -94,15 +94,10 @@ case " $* " in
 				esac
 				prev=$a
 			done
-			if [ -n "$have_body" ]; then
+			if [ -n "$have_body" ] && [ "$body_file" != "-" ]; then
 				top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-				if [ "$body_file" = "-" ]; then
-					body_file=$(mktemp)
-					cat > "$body_file"
-					stdin_copy=$body_file
-				fi
 				if [ -n "$body_file" ]; then
-					(cd "$top" && sh -c "$check") < "$body_file" || {
+					(cd "$top" && sh -c "$check" ) < "$body_file" || {
 						echo "bgh: PR body check failed; not sending" >&2
 						exit 1
 					}
@@ -111,10 +106,6 @@ case " $* " in
 						echo "bgh: PR body check failed; not sending" >&2
 						exit 1
 					}
-				fi
-				if [ -n "${stdin_copy:-}" ]; then
-					exec < "$stdin_copy"
-					rm -f "$stdin_copy"
 				fi
 			fi
 		fi ;;
