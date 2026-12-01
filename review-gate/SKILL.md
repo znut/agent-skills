@@ -26,8 +26,7 @@ either changed.
 
 ## Read the rules
 
-Load `/comm`; its registers are the bar for every added comment and for the
-PR body when a writing focus is yours. Read the worker rules and the
+Read the worker rules and the
 checklist the task names with `git show <frozen-default-sha>:<path>`. If the
 repo has no rules or checklist yet (the first rules PR), the task supplies the
 approved setup facts, and the checks are correctness, auth and access
@@ -53,14 +52,8 @@ is a finding.
 - Apply the checklist sections whose path tags match the changed paths and
   every section marked `always`. Run each extra skill the checklist maps to
   a changed file type.
-- Report real flaws, one line each:
-
-  ```text
-  path:line: <severity>: <rule> — <problem>. <fix>.
-  ```
-
-  The checklist decides which severities block. Propose a new checklist
-  entry only when the same mistake could recur.
+- Report only what the checklist blocks, one line each, naming the defect,
+  not a fix: `path:line: BLOCK: <rule> — <problem>.`
 
 ## Return the verdict
 
@@ -71,14 +64,11 @@ blockers:
   - path:line: <place>
     rule: <rule>
     problem: <problem>
-    fix: <fix>
-should_fix: [<same shape>]
-checklist_candidates: [<candidate>]
 error: <why the review could not finish, or null>
 ```
 
 `BLOCK` when `blockers` has an item. `PASS` only after the full scan and
-review; it may carry nonblocking findings. `ERROR` when a tool, a dirty
+review, with no other findings. `ERROR` when a tool, a dirty
 worktree, a moved SHA, or a missing input stops the review; an error uses no
 review attempt.
 

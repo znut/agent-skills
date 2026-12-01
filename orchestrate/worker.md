@@ -68,7 +68,8 @@ checklist, and the changed paths. Do not name the model that wrote the
 change.
 
 - `PASS` from every reviewer: stop editing and report.
-- `BLOCK`: fix every finding, rerun the checks, commit, push, and start a
+- `BLOCK`: fix only the named defects, smallest edit, no new mechanism;
+  rerun the checks, commit, push, and start a
   fresh reviewer with the last reviewed SHA and the open findings; it reviews
   the delta since that SHA. One fold only: after a second `BLOCK`, push what
   you have, open no further PR, and return every finding. The manager's TL
@@ -92,4 +93,3 @@ worktree: left
 awaiting: <external id or URL, one exact check command, ordered remaining work; only with awaiting_external>
 ```
 
-Put each open question in the PR body.
