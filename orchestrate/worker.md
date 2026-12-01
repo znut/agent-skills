@@ -25,8 +25,8 @@ repo rules, and the repo rules win over this file.
   `## TL decisions` or `## Notes`; the reviewer judges against the same. Read
   them before the first edit, and re-read the ticket on a resume that says it
   changed. When the ticket, an ADR, a doc or the prompt disagrees with the
-  PRD, the PRD wins: build to the PRD, note the conflict under
-  `## Open questions` in the PR body, and keep building. An unanswered
+  PRD, the PRD wins: build to the PRD, return the conflict in
+  `open_questions` for the manager, and keep building; never a PR body section. An unanswered
   question never stops the rest of the task. Return `blocked` only when the
   product behaviour the Goal needs is undefined everywhere.
 - Make one small change that satisfies the ticket. Write a test only where
