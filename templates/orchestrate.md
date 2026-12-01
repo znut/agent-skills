@@ -106,8 +106,6 @@ Delete this section when delivery stops after commit and push.
 - Do not add file lists, diff counts, or check marks when the host already
   shows them.
 - Keep one change in each PR.
-- Open questions go to the manager in the worker return, never a PR body or
-  ticket section; the manager settles each before the PR is ready.
 
 ### Artifacts
 

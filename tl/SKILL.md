@@ -80,8 +80,7 @@ design, change a product decision without the user and PM, or merge.
 ## Open questions and decisions
 
 Resolve each open question before delivery or create a linked ticket with an
-owner, and record the result on the ticket; a PR body carries no open
-questions section. A decision, including the answer to a
+owner, and record the result on the ticket. A decision, including the answer to a
 worker's `blocked` question, lands under the ticket's `## TL decisions` before
 the dispatch or resume; the resume says only that the ticket changed. When a
 ticket lacks a product choice, conflicts with an approved design, or outgrows
