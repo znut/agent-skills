@@ -993,6 +993,7 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 	let reviews = 0;
 	let blocks = 0;
 	let firstReview: FirstReview = null;
+	const reviewedShas = new Map<string, boolean>(); // reviewed commit -> any BLOCK on it, as ez-opd counts rounds/blocks per commit
 	let tip = wt.base;
 	let prUrl: string | null = null;
 	const reviewLog: { round: number; verdict: string | null; findings: string }[] = [];
@@ -1049,6 +1050,7 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 			reviewLog.push({ round: reviews, verdict: v.verdict, findings: v.findings });
 			if (!v.verdict) return { status: "error", outcome: "error", message: `reviewer returned no VERDICT line: ${clipMessage(r.output, 500)}` };
 			firstReview ??= v.verdict;
+			reviewedShas.set(tip, (reviewedShas.get(tip) ?? false) || v.verdict === "block");
 			try {
 				// the row ez-opd's review_row writes: rounds = reviewed commits, blocks = BLOCK verdicts among them
 				recordRow(
@@ -1060,8 +1062,8 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 						taskClass,
 						size: params.size,
 						ticket: extractTicket(params.task),
-						rounds: reviews,
-						blocks: blocks + (v.verdict === "block" ? 1 : 0),
+						rounds: reviewedShas.size,
+						blocks: [...reviewedShas.values()].filter(Boolean).length,
 						diff: parseShortstat(git(wt.dir, ["diff", "--shortstat", wt.base, tip])),
 					}),
 				);
