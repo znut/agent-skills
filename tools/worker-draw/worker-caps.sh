@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+readonly NATIVE_STALE_DAYS=3
+readonly DRAW_LOCK="${EZOPD_RUNTIME_DIR:-}/spawn-worker-draw.lock"
+
+load_heavy_slots() {
+	local file="${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/worker-caps.json"
+	[[ -f "$file" ]] || return 1
+	HEAVY_SLOTS="$(jq -er 'if has("heavySlots") then .heavySlots else 2 end | select(type == "number" and . > 0 and . == floor)' "$file")" || {
+		echo "worker-caps: invalid heavySlots in $file" >&2
+		return 2
+	}
+}
+
+load_worker_caps() {
+	local file="${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/worker-caps.json" val key
+	[[ -f "$file" ]] || {
+		echo "worker-caps: missing caps file: $file" >&2
+		return 1
+	}
+	for key in claude codex antigravity total; do
+		val="$(jq -er --arg k "$key" '.[$k] | select(type == "number" and . >= 0 and . == floor)' "$file" 2>/dev/null)" || {
+			echo "worker-caps: missing or invalid key '$key' in $file" >&2
+			return 1
+		}
+		case "$key" in
+			claude) CLAUDE_CAP="$val" ;;
+			codex) CODEX_CAP="$val" ;;
+			antigravity) ANTIGRAVITY_CAP="$val" ;;
+			total) TOTAL_CAP="$val" ;;
+		esac
+	done
+}
+
+acquire_draw_lock() {
+	local waited=0 holder start
+	mkdir -p "$(dirname "$DRAW_LOCK")"
+	while ! mkdir "$DRAW_LOCK" 2>/dev/null; do
+		holder="$(head -n 1 "$DRAW_LOCK/pid" 2>/dev/null || true)"
+		if [[ -n "$holder" ]]; then
+			start="$(tail -n +2 "$DRAW_LOCK/pid" 2>/dev/null || true)"
+			if ! ps -p "$holder" > /dev/null 2>&1 || { [[ -n "$start" ]] && [[ "$start" != "$(ps -o lstart= -p "$holder" 2>/dev/null)" ]]; }; then
+				rm -rf "$DRAW_LOCK"
+				continue
+			fi
+		fi
+		[[ "$waited" -lt 10 ]] || { echo "worker-caps: draw lock stuck (holder pid ${holder:-?})" >&2; return 1; }
+		sleep 1
+		waited=$((waited + 1))
+	done
+	printf '%s\n%s\n' "$$" "$(ps -o lstart= -p $$)" > "$DRAW_LOCK/pid"
+	trap 'release_draw_lock' EXIT
+}
+
+release_draw_lock() {
+	trap - EXIT
+	rm -rf "$DRAW_LOCK"
+}
+
+process_matches() {
+	local pid start state
+	pid="$(cat "$1/pid" 2>/dev/null || true)"
+	start="$(cat "$1/pid-start" 2>/dev/null || true)"
+	[[ "$pid" =~ ^[0-9]+$ ]] || return 1
+	state="$(ps -o stat= -p "$pid" 2>/dev/null)" || return 1
+	[[ "$state" != *Z* && ( -z "$start" || "$start" == "$(ps -o lstart= -p "$pid" 2>/dev/null)" ) ]]
+}
+
+is_worker() { [[ "$1" == worker || "$1" == worker-* ]]; }
+
+reap_run_tree() {
+	is_worker "$1" && [[ -z "$3" ]] || return 0
+	local lib
+	lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+	(cd "$2" && source "$lib/state-dir.sh" && source "$lib/reap-worktree.sh" && REAP_KEEP_PROXY=1 reap_worktree "$2" --apply) > /dev/null 2>&1 || true
+}
+
+worker_owner_session() {
+	printf '%s\n' "${EZOPD_OWNER_SESSION:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-${PI_SESSION_ID:-}}}}"
+}
+
+register_worker_out() {
+	local out="$1" parent key
+	mkdir -p "$RUN_RECORD_DIR"
+	parent="$(cd "$RUN_RECORD_DIR" && pwd -P)"
+	if [[ "${out##*/}" != .* ]] && { [[ "${out%/*}" -ef "$parent" ]] || [[ "${out%/*}" -ef "$RUN_RECORD_LEGACY_DIR" ]]; }; then
+		return 0
+	fi
+	mkdir -p "$parent/.external"
+	key="$(printf '%s' "$out" | shasum -a 256)"
+	[[ -L "$parent/.external/${key%% *}" ]] || ln -s "$out" "$parent/.external/${key%% *}"
+}
+
+count_workers() {
+	local d provider record counted=()
+	claude_live=0 codex_live=0 antigravity_live=0
+	for d in "$RUN_RECORD_DIR"/* "$RUN_RECORD_DIR"/.external/* "$RUN_RECORD_LEGACY_DIR"/* "$RUN_RECORD_LEGACY_DIR"/.external/*; do
+		[[ -d "$d" && ! -f "$d/done" ]] || continue
+		if [[ -f "$d/native" && ! "$d/pid" -nt "$d/native" ]]; then
+			[[ -f "$d/owner-session" ]] || continue
+			if perl -e 'exit !(-M $ARGV[0] >= $ARGV[1])' "$d/native" "$NATIVE_STALE_DAYS"; then
+				touch "$d/done"
+				continue
+			fi
+			if [[ "$(cat "$d/native")" == native ]]; then
+				provider=claude
+			else
+				provider="$(jq -r '.provider // "claude"' "$d/native")" || continue
+			fi
+		elif [[ -f "$d/pid" && -f "$d/agent" && -f "$d/provider" ]] && is_worker "$(<"$d/agent")"; then
+			provider="$(<"$d/provider")"
+			case "$provider" in claude | openai | codex | antigravity) ;; *) continue ;; esac
+			if ! process_matches "$d"; then
+				echo 137 > "$d/exit-code"
+				touch "$d/done"
+				continue
+			fi
+			[[ ! -f "$d/queue-pid" ]] || continue
+		else
+			continue
+		fi
+		for record in ${counted[@]+"${counted[@]}"}; do
+			[[ ! "$d" -ef "$record" ]] || continue 2
+		done
+		counted+=("$d")
+		case "$provider" in
+			claude) claude_live=$((claude_live + 1)) ;;
+			openai | codex) codex_live=$((codex_live + 1)) ;;
+			antigravity) antigravity_live=$((antigravity_live + 1)) ;;
+		esac
+	done
+	total_live=$((claude_live + codex_live + antigravity_live))
+}
+
+worker_capacity() {
+	load_worker_caps || return 1
+	count_workers
+	case "$1" in
+		claude) provider_live=$claude_live provider_cap=$CLAUDE_CAP ;;
+		codex) provider_live=$codex_live provider_cap=$CODEX_CAP ;;
+		antigravity) provider_live=$antigravity_live provider_cap=$ANTIGRAVITY_CAP ;;
+	esac
+	busy=""
+	if (( total_live >= TOTAL_CAP )); then
+		busy="total $total_live/$TOTAL_CAP busy (machine-wide)"
+	elif (( provider_live >= provider_cap )); then
+		busy="$1 $provider_live/$provider_cap busy (machine-wide)"
+	fi
+}
+
+worker_queued() { echo "$busy, queued" >&2; }
+
+worker_started() {
+	printf '%s %d/%d · total %d/%d\n' "$1" "$((provider_live + 1))" "$provider_cap" "$((total_live + 1))" "$TOTAL_CAP" >&2
+}
+
+record_worker_start() {
+	local out="$1" cwd="$2" head remote_rev="" local_rev="" branch
+	head="$(git -C "$cwd" rev-parse --verify HEAD 2>/dev/null)" || return 0
+	if [[ -s "$out/continues" ]] && ! git -C "$cwd" symbolic-ref -q HEAD > /dev/null; then
+		branch="$(cat "$out/continues")"
+		remote_rev="$(git -C "$cwd" rev-parse --verify "refs/remotes/origin/$branch" 2>/dev/null || true)"
+		local_rev="$(git -C "$cwd" rev-parse --verify "refs/heads/$branch" 2>/dev/null || true)"
+	fi
+	printf '%s %s %s\n' "$head" "$remote_rev" "$local_rev" > "$out/start-rev"
+}
+
+admit_native() {
+	date +%s > "$1/start-epoch"
+	perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$1/start-ms"
+	worker_started "$2" 2>&1 | tee "$1/admission" >&2
+	rm -f "$1/done"
+}
+
+require_free_record() {
+	[[ -f "$1/done" || ( ! -f "$1/native" && ! -f "$1/pid" ) ]] || {
+		echo "worker already running or queued in $1" >&2
+		return 1
+	}
+}
+
+reap_dead_queued_child() {
+	[[ -f "$1/queue-pid" ]] || return 0
+	acquire_draw_lock || return 1
+	if [[ -f "$1/queue-pid" && ! -f "$1/done" ]] && ! process_matches "$1"; then
+		echo 137 > "$1/exit-code"
+		touch "$1/done"
+	fi
+	release_draw_lock
+}
+
+stop_queued_child() {
+	acquire_draw_lock || exit 1
+	if [[ -f "$1/queue-pid" && ! -f "$1/done" ]]; then
+		echo 143 > "$1/exit-code"
+		touch "$1/done"
+		release_draw_lock
+		return 0
+	fi
+	release_draw_lock
+	return 1
+}
+
+start_child_process() {
+	perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' bash "$1" "$2" < /dev/null > /dev/null 2>&1 &
+	local pid=$!
+	[[ "$2" != _queued ]] || echo "$pid" > "$CHILD_OUT/queue-pid"
+	echo "$pid" > "$CHILD_OUT/pid"
+	ps -o lstart= -p "$pid" > "$CHILD_OUT/pid-start" || true
+}
+
+publish_child() {
+	if ! is_worker "$CHILD_AGENT"; then
+		start_child_process "$1" _child
+		echo "$CHILD_OUT"
+		return
+	fi
+	if [[ -n "$busy" ]]; then
+		worker_queued 2>&1 | tee "$CHILD_OUT/admission" >&2
+		start_child_process "$1" _queued
+		release_draw_lock
+		echo queued
+	else
+		worker_started "$2" 2>&1 | tee "$CHILD_OUT/admission" >&2
+		start_child_process "$1" _child
+		release_draw_lock
+		echo "$CHILD_OUT"
+	fi
+}
+
+queued_child_main() {
+	while :; do
+		acquire_draw_lock || { echo 1 > "$CHILD_OUT/exit-code"; touch "$CHILD_OUT/done"; return 1; }
+		if [[ -f "$CHILD_OUT/done" || ! -f "$CHILD_OUT/queue-pid" || "$(cat "$CHILD_OUT/queue-pid")" != "$$" ]]; then
+			release_draw_lock
+			return
+		fi
+		worker_capacity "$2" "$CHILD_OWNER" 2>> "$CHILD_OUT/admission" || {
+			echo 1 > "$CHILD_OUT/exit-code"
+			touch "$CHILD_OUT/done"
+			release_draw_lock
+			return 1
+		}
+		if [[ -z "$busy" ]]; then
+			worker_started "$2" 2> "$CHILD_OUT/admission"
+			start_child_process "$1" _child
+			rm -f "$CHILD_OUT/queue-pid"
+			release_draw_lock
+			return
+		fi
+		release_draw_lock
+		sleep 5
+	done
+}

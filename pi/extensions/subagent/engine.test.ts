@@ -6,7 +6,6 @@ import { execFileSync } from "node:child_process";
 import { dirtyFiles } from "./git";
 import {
 	afterPass,
-	appendRun,
 	buildDirtyPrompt,
 	buildDeliveryPrompt,
 	buildSteerPrompt,
@@ -14,12 +13,12 @@ import {
 	shq,
 	ensureCleanTree,
 	branchType,
+	buildProcessRow,
 	buildReviewPrompt,
-	buildRunRow,
+	parseDrawOutput,
+	recordProvider,
 	classifyFinish,
-	candidatesFor,
 	describeStatus,
-	drawModel,
 	extractTicket,
 	findPrUrl,
 	findReviewLinks,
@@ -30,7 +29,6 @@ import {
 	parseNeedsHelp,
 	parseVerdict,
 	planWorktree,
-	readRuns,
 	resolveSkills,
 	resolveWorktreesDir,
 	resultMessage,
@@ -40,47 +38,14 @@ import {
 	resolvePingDir,
 	writeMessage,
 	reviewerFor,
-	seededRandom,
 	skillArgs,
 	taskSlug,
 	uniqueSlug,
-	type RunRow,
 	type Size,
 } from "./engine";
 
 const A = "anthropic/claude-sonnet-5-5:high";
 const B = "openai-codex/gpt-6.1-sol:high";
-const NOW = Date.parse("2026-06-15T12:00:00Z");
-const DAY = 24 * 3600 * 1000;
-
-function row(over: Partial<RunRow> & { spec?: string; ageDays?: number }): RunRow {
-	const spec = parseModelSpec(over.spec ?? A);
-	const { spec: _s, ageDays, ...rest } = over;
-	return {
-		ts: new Date(NOW - (ageDays ?? 1) * DAY).toISOString(),
-		repo: "/r/one",
-		branch: "feat/x",
-		task: "t",
-		ticket: null,
-		size: "M",
-		provider: spec.provider,
-		model: spec.model,
-		effort: spec.effort,
-		review_rounds: 1,
-		first_review: "pass",
-		outcome: "pass",
-		tokens_in: 1,
-		tokens_out: 1,
-		tokens_cache: 0,
-		cost_usd: 1,
-		wall_s: 100,
-		why: "",
-		...rest,
-	};
-}
-
-const many = (n: number, over: Parameters<typeof row>[0]) => Array.from({ length: n }, () => row(over));
-
 describe("classifyFinish", () => {
 	const ERR = "The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.";
 	test("a first-turn provider error with empty output ends error with that message", () => {
@@ -127,7 +92,6 @@ describe("config", () => {
 
 	test("normalizeConfig applies defaults", () => {
 		const cfg = normalizeConfig({ classes: { standard: [A], strong: [B] } });
-		expect(cfg.draw).toBe("learned");
 		expect(cfg.max_review_rounds).toBe(2);
 		expect(cfg.size_class).toEqual({ S: "standard", M: "standard", L: "strong", XL: "strong" });
 		expect(cfg.skills).toEqual({ worker: [], reviewer: [] });
@@ -135,7 +99,6 @@ describe("config", () => {
 	});
 
 	test("normalizeConfig validates", () => {
-		expect(() => normalizeConfig({ draw: "greedy" })).toThrow();
 		expect(() => normalizeConfig({ max_review_rounds: 0 })).toThrow();
 		expect(() => normalizeConfig({ classes: { a: ["nonsense"] } })).toThrow();
 		expect(() => normalizeConfig({ skills: { worker: "x" } })).toThrow();
@@ -144,13 +107,12 @@ describe("config", () => {
 	test("loadConfig merges global and <repo>/.pi/subagents.json", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subagents-cfg-"));
 		const globalFile = path.join(dir, "global.json");
-		fs.writeFileSync(globalFile, JSON.stringify({ classes: { standard: [A], strong: [B] }, max_review_rounds: 2, draw: "uniform" }));
+		fs.writeFileSync(globalFile, JSON.stringify({ classes: { standard: [A], strong: [B] }, max_review_rounds: 2 }));
 		const repo = path.join(dir, "repo");
 		fs.mkdirSync(path.join(repo, ".pi"), { recursive: true });
 		fs.writeFileSync(path.join(repo, ".pi", "subagents.json"), JSON.stringify({ max_review_rounds: 4 }));
 		const cfg = loadConfig(repo, globalFile);
 		expect(cfg.max_review_rounds).toBe(4);
-		expect(cfg.draw).toBe("uniform");
 		expect(cfg.classes.standard).toEqual([A]);
 		// no per-repo file, no global file
 		expect(loadConfig(path.join(dir, "other"), globalFile).max_review_rounds).toBe(2);
@@ -168,13 +130,6 @@ describe("config", () => {
 		const cfg = normalizeConfig({});
 		expect(resolveWorktreesDir(cfg, "/src/agent-skills")).toBe("/src/agent-skills-worktrees");
 		expect(resolveWorktreesDir({ ...cfg, worktrees_dir: "~/wt/<repo-name>" }, "/src/x")).toBe(path.join(os.homedir(), "wt", "x"));
-	});
-
-	test("candidatesFor picks the size's class and explains a missing one", () => {
-		const cfg = normalizeConfig({ classes: { standard: [A], strong: [B] } });
-		expect(candidatesFor(cfg, "S")).toEqual([A]);
-		expect(candidatesFor(cfg, "XL")).toEqual([B]);
-		expect(() => candidatesFor(normalizeConfig({}), "M")).toThrow(/standard/);
 	});
 
 	test("reviewerFor uses the map, else any other provider", () => {
@@ -210,176 +165,65 @@ describe("skills", () => {
 	});
 });
 
-describe("seededRandom", () => {
-	test("same seed, same stream; different seed differs", () => {
-		const a = seededRandom("s");
-		const b = seededRandom("s");
-		const xs = [a(), a(), a()];
-		expect(xs).toEqual([b(), b(), b()]);
-		expect(seededRandom("t")()).not.toBe(xs[0]);
-		expect(xs.every((x) => x >= 0 && x < 1)).toBe(true);
-	});
-});
-
-describe("drawModel uniform", () => {
-	test("covers all candidates and is seed-deterministic", () => {
-		const draw = (seed: string) => drawModel({ candidates: [A, B], size: "M", repo: "/r", runs: [], mode: "uniform", rand: seededRandom(seed) }).spec.raw;
-		const seen = new Set(Array.from({ length: 30 }, (_, i) => draw(`seed${i}`)));
-		expect(seen).toEqual(new Set([A, B]));
-		expect(draw("x")).toBe(draw("x"));
-	});
-	test("says so in why", () => {
-		expect(drawModel({ candidates: [A], size: "S", repo: "/r", runs: [], mode: "uniform" }).why).toMatch(/uniform/);
-	});
-});
-
-describe("drawModel learned", () => {
-	const base = { candidates: [A, B], size: "M" as Size, repo: "/r/one", now: NOW, mode: "learned" as const };
-	const statsOf = (runs: RunRow[], seed: string) => drawModel({ ...base, runs, rand: seededRandom(seed) });
-
-	test("is deterministic under a seed", () => {
-		const runs = [...many(12, { spec: A }), ...many(12, { spec: B, first_review: "block" })];
-		for (const seed of ["a", "b", "c"]) expect(statsOf(runs, seed)).toEqual(statsOf(runs, seed));
-	});
-
-	test("favours the candidate with a better pass rate at equal cost/wall", () => {
-		const runs = [...many(15, { spec: A, first_review: "pass" }), ...many(15, { spec: B, first_review: "block" })];
-		let picksA = 0;
-		for (let i = 0; i < 200; i++) if (statsOf(runs, `s${i}`).spec.raw === A) picksA++;
-		expect(picksA).toBeGreaterThan(170);
-	});
-
-	test("favours the cheaper candidate at equal pass rate", () => {
-		const runs = [...many(15, { spec: A, cost_usd: 0.1 }), ...many(15, { spec: B, cost_usd: 4 })];
-		let picksA = 0;
-		for (let i = 0; i < 200; i++) if (statsOf(runs, `s${i}`).spec.raw === A) picksA++;
-		expect(picksA).toBeGreaterThan(170);
-	});
-
-	test("scope: repo+size when it has >= 5 runs", () => {
-		const runs = [...many(5, { spec: A }), ...many(5, { spec: B })];
-		const { why } = statsOf(runs, "x");
-		expect(why).toContain("scope=repo+size");
-		expect(why).toContain("n=5 ");
-	});
-
-	test("scope: falls back to repo (any size), then to all repos", () => {
-		const repoOtherSize = [...many(6, { spec: A, size: "L" }), ...many(6, { spec: B, size: "L" })];
-		expect(statsOf(repoOtherSize, "x").why).toContain("scope=repo ");
-		const otherRepo = [...many(6, { spec: A, repo: "/r/two" }), ...many(6, { spec: B, repo: "/r/two" })];
-		const w = statsOf(otherRepo, "x").why;
-		expect(w).toContain("scope=all");
-		expect(w).toMatch(/n=6 /);
-		// <5 anywhere still reports scope all
-		expect(statsOf(many(2, { spec: A }), "x").why).toContain("scope=all");
-	});
-
-	test("ignores runs older than 30 days", () => {
-		const old = [...many(20, { spec: A, ageDays: 40 }), ...many(20, { spec: B, ageDays: 40 })];
-		const { why } = statsOf(old, "x");
-		expect(why).toContain("n=0 ");
-		expect(why).toContain("a=1 b=1");
-	});
-
-	test("alpha/beta count first-review passes; blocks, errors and null are misses", () => {
-		const runs = [
-			...many(5, { spec: A, first_review: "pass" }),
-			...many(2, { spec: A, first_review: "block", outcome: "block" }),
-			row({ spec: A, first_review: null, outcome: "error" }),
-		];
-		const out = drawModel({ ...base, candidates: [A], runs, rand: seededRandom("k") });
-		expect(out.why).toContain("a=6 b=4");
-	});
-
-	test("candidate without priced runs uses the cheapest known mean", () => {
-		const runs = [...many(12, { spec: A, cost_usd: 0.3, wall_s: 50 }), ...many(12, { spec: B, cost_usd: 0, wall_s: 0 })];
-		const picked = drawModel({ ...base, candidates: [B], runs, rand: seededRandom("k") });
-		expect(picked.why).toContain("cost=1.0000"); // only B in play: nothing known -> 1
-		// B alongside A borrows A's 0.3
-		let sawFallback = false;
-		for (let i = 0; i < 100 && !sawFallback; i++) {
-			const r = drawModel({ ...base, candidates: [A, B], runs, rand: seededRandom(`q${i}`) });
-			if (r.spec.raw === B && r.why.includes("cost=0.3000") && r.why.includes("wall=50s")) sawFallback = true;
-		}
-		expect(sawFallback).toBe(true);
-	});
-
-	test("explore: unseen candidates are tried ~20% of the time even when another wins", () => {
-		// A is great with plenty of runs; B has never run anywhere.
-		const runs = many(30, { spec: A });
-		let explored = 0;
-		let b = 0;
-		const N = 1000;
-		for (let i = 0; i < N; i++) {
-			const r = statsOf(runs, `e${i}`);
-			if (r.why.includes("path=explore")) explored++;
-			if (r.spec.raw === B) b++;
-		}
-		expect(explored / N).toBeGreaterThan(0.12);
-		expect(explored / N).toBeLessThan(0.28);
-		expect(b).toBeGreaterThanOrEqual(explored); // explore always lands on the unseen B
-	});
-
-	test("explore pool: only candidates below 10 runs; none -> never explores", () => {
-		const runs = [...many(12, { spec: A }), ...many(12, { spec: B })];
-		for (let i = 0; i < 300; i++) expect(statsOf(runs, `n${i}`).why).toContain("path=score");
-		const some = [...many(12, { spec: A }), ...many(3, { spec: B })];
-		let explored = 0;
-		for (let i = 0; i < 500; i++) {
-			const r = statsOf(some, `m${i}`);
-			if (r.why.includes("path=explore")) {
-				explored++;
-				expect(r.spec.raw).toBe(B);
-			}
-		}
-		expect(explored).toBeGreaterThan(30);
-	});
-
-	test("one candidate always wins", () => {
-		expect(drawModel({ ...base, candidates: [A], runs: [], rand: seededRandom("1") }).spec.raw).toBe(A);
-	});
-
-	test("no candidates throws", () => {
-		expect(() => drawModel({ ...base, candidates: [], runs: [] })).toThrow();
-	});
-});
-
 describe("run rows", () => {
-	test("buildRunRow", () => {
-		const r = buildRunRow({
+	test("buildProcessRow is a model-runs row for one process", () => {
+		const r = buildProcessRow({
 			ts: new Date("2026-06-15T12:00:00Z"),
-			repo: "/r/one",
 			branch: "feat/a-thing",
 			task: "\n  Add a thing\nmore detail (see #42, not #7)",
 			size: "M",
-			spec: parseModelSpec(A),
-			reviewRounds: 2,
-			firstReview: "block",
-			outcome: "pass",
-			usage: { input: 100, output: 50, cacheRead: 1000, cacheWrite: 20, cost: 0.123456789 },
+			taskClass: "backend",
+			role: "worker",
+			spec: parseModelSpec("anthropic/claude-haiku-5-5:xhigh"),
+			usage: { input: 100, output: 50, cacheRead: 1000, cacheWrite: 20, cost: 0.123456789, turns: 3 },
 			wallMs: 61_234,
-			why: "learned …",
+			exit: 0,
+			why: "why text",
 		});
-		expect(r).toEqual({
+		expect(r).toMatchObject({
 			ts: "2026-06-15T12:00:00.000Z",
-			repo: "/r/one",
-			branch: "feat/a-thing",
+			kind: "run",
 			task: "Add a thing",
+			branch: "feat/a-thing",
+			task_class: "backend",
+			task_size: "m",
 			ticket: 42,
-			size: "M",
-			provider: "anthropic",
-			model: "claude-sonnet-5-5",
-			effort: "high",
-			review_rounds: 2,
-			first_review: "block",
-			outcome: "pass",
-			tokens_in: 100,
+			role: "worker",
+			provider: "ant",
+			model: "claude-haiku-5-5",
+			effort: "xhigh",
+			tokens_in: 1120,
+			tokens_cached: 1000,
 			tokens_out: 50,
-			tokens_cache: 1020,
 			cost_usd: 0.123457,
 			wall_s: 61.2,
-			why: "learned …",
+			turns: 3,
+			exit: 0,
+			status: "finished",
+			draw_why: "why text",
 		});
+	});
+
+	test("buildProcessRow: unknown provider has no row; failed exit is stopped", () => {
+		const base = { branch: "b", task: "t", size: "S" as Size, taskClass: "docs", role: "reviewer" as const, usage: {}, wallMs: 0, why: "" };
+		expect(buildProcessRow({ ...base, spec: parseModelSpec("other/x:high"), exit: 0 })).toBeNull();
+		expect(buildProcessRow({ ...base, spec: parseModelSpec("openai-codex/gpt-6.2-sol:high"), exit: 1 })).toMatchObject({ provider: "oai", role: "reviewer", status: "stopped", draw_why: null });
+	});
+
+	test("parseDrawOutput maps ant:/oai: cells to pi model specs", () => {
+		expect(parseDrawOutput("ant:claude-haiku-5-5@xhigh\nwhy class=backend\n")).toEqual({
+			spec: { raw: "anthropic/claude-haiku-5-5:xhigh", provider: "anthropic", model: "claude-haiku-5-5", effort: "xhigh" },
+			why: "why class=backend",
+		});
+		expect(parseDrawOutput("oai:gpt-6.2-sol@high\nw").spec.raw).toBe("openai-codex/gpt-6.2-sol:high");
+		expect(() => parseDrawOutput("gem:x@low\nw")).toThrow(/unexpected draw output/);
+	});
+
+	test("recordProvider follows the codex child's names", () => {
+		expect(recordProvider(parseModelSpec(A), "worker")).toBe("claude");
+		expect(recordProvider(parseModelSpec(B), "worker")).toBe("openai");
+		expect(recordProvider(parseModelSpec(B), "reviewer")).toBe("codex");
+		expect(recordProvider(parseModelSpec("x/y"), "worker")).toBeNull();
 	});
 
 	test("extractTicket: first #<digits> anywhere in the task, else null", () => {
@@ -387,21 +231,6 @@ describe("run rows", () => {
 		expect(extractTicket("first line\nsee #9 and #10")).toBe(9);
 		expect(extractTicket("no ticket, # alone, #abc")).toBeNull();
 		expect(extractTicket("")).toBeNull();
-	});
-
-	test("missing usage becomes zeros; null first_review is kept", () => {
-		const r = buildRunRow({ repo: "/r", branch: "b", task: "t", size: null, spec: parseModelSpec(B), reviewRounds: 0, firstReview: null, outcome: "error", usage: {}, wallMs: 0, why: "explicit" });
-		expect(r).toMatchObject({ tokens_in: 0, tokens_cache: 0, cost_usd: 0, wall_s: 0, first_review: null, size: null });
-	});
-
-	test("appendRun / readRuns round-trip and skip torn lines", () => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subagents-runs-"));
-		const file = path.join(dir, "nested", "runs.jsonl");
-		expect(readRuns(file)).toEqual([]);
-		appendRun(row({}), file);
-		fs.appendFileSync(file, "{torn\n");
-		appendRun(row({ branch: "feat/y" }), file);
-		expect(readRuns(file).map((r) => r.branch)).toEqual(["feat/x", "feat/y"]);
 	});
 });
 

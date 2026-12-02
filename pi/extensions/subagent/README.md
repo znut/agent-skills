@@ -6,7 +6,7 @@ need help. It has two modes:
 
 - **Managed** (`spawn_agent({ task, size })`): the engine draws the worker model,
   creates a git worktree, runs worker → fresh review → fix loop → PR or ready
-  branch, and logs one run row. See [Managed workflow](#managed-workflow).
+  branch, and records its runs. See [Managed workflow](#managed-workflow).
 - **Plain** (no `size`): spawn one process with an explicit `model`, `role`,
   `prompt_template`, `cwd`.
 
@@ -36,9 +36,8 @@ file replaces the global one). Missing keys use the defaults shown.
 
 | key                 | meaning                                                                                       | default                                  |
 | ------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `classes`           | named lists of `provider/model:effort` candidates                                              | none (required for managed mode)         |
-| `size_class`        | which class each size draws from                                                               | S,M → `standard`; L,XL → `strong`        |
-| `draw`              | `"uniform"` or `"learned"` (see below)                                                         | `"learned"`                              |
+| `classes`           | named lists of `provider/model:effort`; only the reviewer fallback reads them now (the draw is worker-draw) | none                      |
+| `size_class`        | unused by the draw now (kept as it was)                                                        | S,M → `standard`; L,XL → `strong`        |
 | `reviewer`          | worker provider → reviewer model on the *other* provider; absent → first model on another provider in the config | `{}`              |
 | `skills`            | `{worker: [], reviewer: []}`: paths, or names under `~/.pi/agent/skill-library/` and `~/.claude/skills/` | none                   |
 | `max_review_rounds` | stop after this many BLOCK verdicts and ping `needs_help`                                      | `2`                                      |
@@ -54,7 +53,8 @@ role's list, and runs with `PI_CACHE_RETENTION=short`. Effort is the `:suffix`
 (`off|minimal|low|medium|high|xhigh|max`).
 
 Env overrides (tests, experiments): `PI_SUBAGENT_CONFIG` (global config path),
-`PI_SUBAGENT_RUNS` (run log path), `PI_SUBAGENT_SEED` (seed the draw).
+`PI_SUBAGENT_SEED` (seed the draw, passed as `AGENT_DRAW_SEED`),
+`PI_SUBAGENT_WORKER_DRAW` (dir of the worker-draw scripts).
 
 ## Managed workflow
 
@@ -64,8 +64,8 @@ Env overrides (tests, experiments): `PI_SUBAGENT_CONFIG` (global config path),
 
 `spawn_agent` with `size` (`S|M|L|XL`) and no model:
 
-1. **Draw** a worker model from `classes[size_class[size]]` (an explicit `model`
-   skips the draw). The one-line `why` is in the spawn result and the run row.
+1. **Draw** a worker model with `tools/worker-draw/draw.sh` (an explicit `model`
+   skips the draw). The one-line `why` is in the spawn result.
 2. **Worktree**: `git worktree add --no-track -b <type>/<slug> <worktrees_dir>/<slug> <default tip>`.
    Type comes from a conventional prefix or leading verb (`fix`, `docs`, …, else
    `feat`); the slug is the task's first line, kebab-cased, de-duplicated with
@@ -95,34 +95,19 @@ Managed tasks default to `async: true`; `await_agent`, `send_agent_message`
 `stop` cancels the task), `agent_status`, `list_agents` and `stop_agent` all take
 the task id. Each phase shows as a child row in the widget.
 
-### Draw
+### Draw and run log
 
-`uniform` picks at random. `learned` is Thompson sampling, computed from the run
-log at draw time (nothing is stored):
-
-- success = the *first* review was PASS; anything else is a miss.
-- `score = Beta(1+passes, 1+misses) sample / (avg_cost^0.5 * avg_wall_s^0.5)`.
-  A candidate with no priced runs uses the cheapest known mean (or 1); same for wall time.
-- Per candidate, data comes from the same repo + same size; with < 5 runs, the
-  same repo at any size; with < 5, all repos. Only the last 30 days count.
-- With probability 0.2 it explores: a uniform pick among candidates with < 10
-  runs in their scope (never-run candidates first).
-
-### Run log
-
-`~/.pi/agent/subagents/runs.jsonl` (`PI_SUBAGENT_RUNS` overrides), one JSON row
-per finished managed task:
-
-```json
-{"ts":"…","repo":"/src/app","branch":"fix/handle-empty-body","task":"fix: handle empty…","ticket":123,"size":"M",
- "provider":"anthropic","model":"claude-sonnet-5-5","effort":"high","review_rounds":2,
- "first_review":"block","outcome":"pass","tokens_in":0,"tokens_out":0,"tokens_cache":0,
- "cost_usd":0.0,"wall_s":0.0,"why":"learned size=M scope=repo n=7 a=4 b=4 cost=… wall=…s score=… path=score"}
-```
-
-`ticket` is the first `#<digits>` in the task text as a number, else `null`. `outcome` is `pass | block | stopped | error`; `first_review` is `pass | block |
-null`; tokens and cost sum the worker and reviewer runs (`tokens_cache` = cache
-read + write).
+Both are [`tools/worker-draw`](../../../tools/worker-draw/README.md), shared with
+ez-opd's `spawn-worker.sh`: `draw.sh --class C --size S` prints the drawn cell and
+the why; the engine maps `ant:` to `anthropic/` and `oai:` to `openai-codex/`.
+The task class (`class`: `docs|tooling|ui|backend|schema`, default `tooling`) is a
+`spawn_agent` parameter. When a worker or reviewer process starts the engine
+writes a run record with `record.sh` (so the machine-wide worker caps count it),
+and on exit `record.sh finish` appends one row for that process to
+`model-runs.jsonl` in the state dir (`AGENT_STATE_DIR`, else ez-opd's
+`.agent/local.env` `state_dir`). The old `draw` config key, `PI_SUBAGENT_RUNS` and
+`~/.pi/agent/subagents/runs.jsonl` are gone. An explicit `model` skips the draw
+but is still recorded.
 
 ## Tests
 
@@ -130,7 +115,7 @@ read + write).
 cd pi/extensions/subagent && bun test
 ```
 
-Pure logic (config, draw, run rows, verdicts, naming) lives in `engine.ts`, so
+Pure logic (config, draw cell, run rows, verdicts, naming) lives in `engine.ts`, so
 tests need no pi.
 
 ## Plain mode: prompt templates

@@ -22,6 +22,8 @@ tools/
                               (install on PATH like bgh:
                               ln -s ~/src/agent-skills/tools/boot-report.sh ~/.local/bin/boot-report;
                               skills call `boot-report <role>`)
+  worker-draw/                worker draw + run record shared by ez-opd and the pi subagent extension
+                              (worker-draw/README.md)
   worktree-hook/              WorktreeCreate hook: agent worktrees outside the repo
   hooks/                      Claude Code hooks: watch-guard
   launchd/*.plist.template    launchd service templates, rendered by install.sh
