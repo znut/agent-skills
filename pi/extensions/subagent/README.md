@@ -41,6 +41,7 @@ file replaces the global one). Missing keys use the defaults shown.
 | `reviewer`          | worker provider → reviewer model on the *other* provider; absent → first model on another provider in the config | `{}`              |
 | `skills`            | `{worker: [], reviewer: []}`: paths, or names under `~/.pi/agent/skill-library/` and `~/.claude/skills/` | none                   |
 | `max_review_rounds` | stop after this many BLOCK verdicts and ping `needs_help`                                      | `2`                                      |
+| `reply_timeout_ms`  | how long a subagent waits for a parent reply to its own `needs_help` ping (milliseconds)    | `300000` (5 minutes)                   |
 | `worktrees_dir`     | where worktrees go; `<repo-parent>` / `<repo-name>` / leading `~` expand                       | `<repo-parent>/<repo-name>-worktrees`    |
 
 A model the provider refuses (for example "not supported when using Codex with a
@@ -173,7 +174,13 @@ appears only when there is no output.
 
 ### agent_ping
 
-Called by a subagent to report `done`, `needs_help`, or `error` without exiting.
+Called by a subagent to report `done`, `needs_help`, or `error`. Use an
+async spawn for a conversation: when the subagent pings `needs_help` for its
+own ID, the parent gets a follow-up ping (or sees the status via `await_agent`)
+and can answer with `send_agent_message`. The worker stays in its current turn,
+receives the reply as the tool result, and goes back to `running`. On abort or
+timeout (default 5 minutes, set by `reply_timeout_ms`), the worker is told to
+stop and report the blocker; its status stays `needs_help`.
 
 ```json
 { "agent_id": "...", "status": "done", "message": "..." }
@@ -199,7 +206,12 @@ Parent:
 { "agent_id": "...", "type": "steer", "content": "Use approach B" }
 ```
 
-The subagent does not need to call any special tool to receive the message.
+If the target is no longer running and no managed task can deliver the message,
+the tool returns an error. Spawn a new agent with the answer instead.
+
+A subagent waiting in `agent_ping` receives the first pending message as its
+tool result, not as an injected user message. Otherwise, the subagent doesn't
+need to call a tool to receive a message.
 `steer` and `stop` are delivered with `deliverAs: "steer"`: right after the
 current tool call finishes, before the next model request (so a steer during a
 long `sleep`/test run lands before the agent writes its reply). `context` is a

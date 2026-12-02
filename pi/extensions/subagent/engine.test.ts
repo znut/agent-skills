@@ -37,6 +37,8 @@ import {
 	scanAgentDirs,
 	findAgentDir,
 	readAndDeleteMessages,
+	waitForReply,
+	messageNotDelivered,
 	resolvePingDir,
 	writeMessage,
 	reviewerFor,
@@ -45,6 +47,40 @@ import {
 	uniqueSlug,
 	type Size,
 } from "./engine";
+
+describe("waiting for a parent reply", () => {
+	test("claims only the first reply and leaves later messages for normal delivery", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-reply-"));
+		try {
+			const waiting = waitForReply(() => readAndDeleteMessages(dir, 1)[0], 1000, 5);
+			const reply = { type: "context", content: "Use the existing config" };
+			const later = { type: "steer", content: "Run the whole suite" };
+			writeMessage(dir, reply);
+			writeMessage(dir, later);
+			expect(await waiting).toEqual({ kind: "reply", message: reply });
+			expect(readAndDeleteMessages(dir)).toEqual([later]);
+			expect(readAndDeleteMessages(dir)).toEqual([]);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("times out rather than waiting forever", async () => {
+		expect(await waitForReply(() => undefined, 10, 2)).toEqual({ kind: "timeout" });
+	});
+
+	test("abort stops consumption, including when already aborted", async () => {
+		const controller = new AbortController();
+		const waiting = waitForReply(() => undefined, 1000, 5, controller.signal);
+		controller.abort();
+		expect(await waiting).toEqual({ kind: "aborted" });
+		expect(await waitForReply(() => { throw new Error("must not consume"); }, 1000, 5, controller.signal)).toEqual({ kind: "aborted" });
+	});
+
+	test("a dead agent error says how to recover", () => {
+		expect(messageNotDelivered("id", "needs_help")).toBe("id is not running (needs_help); message not delivered — spawn a new agent with the answer");
+	});
+});
 
 const A = "anthropic/claude-sonnet-5-5:high";
 const B = "openai-codex/gpt-6.1-sol:high";
@@ -98,6 +134,12 @@ describe("config", () => {
 		expect(cfg.size_class).toEqual({ S: "standard", M: "standard", L: "strong", XL: "strong" });
 		expect(cfg.skills).toEqual({ worker: [], reviewer: [] });
 		expect(cfg.worktrees_dir).toBe("<repo-parent>/<repo-name>-worktrees");
+	});
+
+	test("help replies default to five minutes and support an override", () => {
+		expect(normalizeConfig({}).reply_timeout_ms).toBe(300_000);
+		expect(normalizeConfig({ reply_timeout_ms: 10 }).reply_timeout_ms).toBe(10);
+		expect(() => normalizeConfig({ reply_timeout_ms: 0 })).toThrow(/reply_timeout_ms/);
 	});
 
 	test("normalizeConfig validates", () => {

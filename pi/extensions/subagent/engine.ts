@@ -36,6 +36,7 @@ export interface Config {
 	reviewer: Record<string, string>;
 	skills: { worker: string[]; reviewer: string[] };
 	max_review_rounds: number;
+	reply_timeout_ms: number;
 	/** May contain `<repo-parent>` / `<repo-name>` placeholders and a leading `~`. */
 	worktrees_dir: string;
 }
@@ -75,6 +76,7 @@ export function parseModelSpec(raw: string): ModelSpec {
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_SIZE_CLASS: Record<Size, string> = { S: "standard", M: "standard", L: "strong", XL: "strong" };
+export const DEFAULT_REPLY_TIMEOUT_MS = 5 * 60 * 1000;
 export const DEFAULT_WORKTREES_DIR = "<repo-parent>/<repo-name>-worktrees";
 
 /** Shallow merge: every top-level key in `repo` replaces the one in `global`. */
@@ -111,6 +113,10 @@ export function normalizeConfig(raw: Record<string, unknown>): Config {
 	if (typeof max !== "number" || !Number.isInteger(max) || max < 1) {
 		throw new Error("subagents config: max_review_rounds must be an integer >= 1");
 	}
+	const replyTimeout = raw.reply_timeout_ms ?? DEFAULT_REPLY_TIMEOUT_MS;
+	if (typeof replyTimeout !== "number" || !Number.isInteger(replyTimeout) || replyTimeout < 1 || replyTimeout > 2_147_483_647) {
+		throw new Error("subagents config: reply_timeout_ms must be an integer between 1 and 2147483647");
+	}
 	const wt = raw.worktrees_dir ?? DEFAULT_WORKTREES_DIR;
 	if (typeof wt !== "string") throw new Error("subagents config: worktrees_dir must be a string");
 	return {
@@ -119,6 +125,7 @@ export function normalizeConfig(raw: Record<string, unknown>): Config {
 		reviewer,
 		skills: { worker: stringList(rawSkills.worker, "skills.worker"), reviewer: stringList(rawSkills.reviewer, "skills.reviewer") },
 		max_review_rounds: max,
+		reply_timeout_ms: replyTimeout,
 		worktrees_dir: wt,
 	};
 }
@@ -732,6 +739,41 @@ export interface AgentMessage {
 	content?: string;
 }
 
+export function messageNotDelivered(id: string, lastStatus: string): string {
+	return `${id} is not running (${lastStatus}); message not delivered — spawn a new agent with the answer`;
+}
+
+type ReplyResult = { kind: "reply"; message: AgentMessage } | { kind: "timeout" | "aborted" };
+
+export function waitForReply(
+	take: () => AgentMessage | undefined,
+	timeoutMs: number,
+	pollMs: number,
+	signal?: AbortSignal,
+): Promise<ReplyResult> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) {
+			resolve({ kind: "aborted" });
+			return;
+		}
+		const finish = (result: ReplyResult) => {
+			clearInterval(poll);
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", abort);
+			resolve(result);
+		};
+		const abort = () => finish({ kind: "aborted" });
+		const check = () => {
+			const message = take();
+			if (message) finish({ kind: "reply", message });
+		};
+		const poll = setInterval(check, pollMs);
+		const timer = setTimeout(() => finish({ kind: "timeout" }), timeoutMs);
+		signal?.addEventListener("abort", abort, { once: true });
+		check();
+	});
+}
+
 let messageSeq = 0;
 
 /**
@@ -770,13 +812,15 @@ function claimMessage(file: string): AgentMessage | null {
 }
 
 /**
- * Claim and return every pending message, exactly once each, in send order
+ * Claim and return up to `limit` pending messages, exactly once each, in send order
  * (filename order). A legacy `message.json` is read first if present.
  */
-export function readAndDeleteMessages(dir: string): AgentMessage[] {
+export function readAndDeleteMessages(dir: string, limit = Infinity): AgentMessage[] {
 	const out: AgentMessage[] = [];
+	if (limit <= 0) return out;
 	const legacy = claimMessage(path.join(dir, "message.json"));
 	if (legacy) out.push(legacy);
+	if (out.length >= limit) return out;
 	const mdir = path.join(dir, "messages");
 	let names: string[] = [];
 	try {
@@ -785,6 +829,7 @@ export function readAndDeleteMessages(dir: string): AgentMessage[] {
 		/* no messages dir yet */
 	}
 	for (const n of names) {
+		if (out.length >= limit) break;
 		const m = claimMessage(path.join(mdir, n));
 		if (m) out.push(m);
 	}

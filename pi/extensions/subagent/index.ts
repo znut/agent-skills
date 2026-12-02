@@ -48,6 +48,9 @@ import {
 	classifyFinish,
 	findAgentDir,
 	readAndDeleteMessages,
+	waitForReply,
+	messageNotDelivered,
+	DEFAULT_REPLY_TIMEOUT_MS,
 	resolvePingDir,
 	writeMessage,
 	type AgentMessage,
@@ -207,7 +210,9 @@ function writeResult(dir: string, result: unknown): void {
 }
 
 function writeStatus(dir: string, status: { status: string; message?: string }): void {
-	fs.writeFileSync(path.join(dir, "status.json"), JSON.stringify(status, null, 2), "utf-8");
+	const tmp = path.join(dir, `status.${process.pid}.tmp`);
+	fs.writeFileSync(tmp, JSON.stringify(status, null, 2), "utf-8");
+	fs.renameSync(tmp, path.join(dir, "status.json"));
 }
 
 function readStatus(dir: string): { status: string; message?: string } | null {
@@ -322,6 +327,8 @@ function formatSteerMessage(message: AgentMessage): string {
 }
 
 const STEER_POLL_MS = 1000;
+// Local to the child: a blocked ping owns the mailbox until it takes one reply.
+const waitingForReply = new Set<string>();
 
 function startSteerWatcher(pi: ExtensionAPI, ctx: any): void {
 	const ownId = process.env.PI_EXT_SUBAGENT_ID;
@@ -329,6 +336,7 @@ function startSteerWatcher(pi: ExtensionAPI, ctx: any): void {
 	if (!ownDir) return;
 	ensureAgentDir(ownDir);
 	const consume = () => {
+		if (waitingForReply.has(ownDir)) return;
 		for (const message of readAndDeleteMessages(ownDir)) {
 			const text = formatSteerMessage(message);
 			try {
@@ -403,26 +411,22 @@ function sendNotification(
 	}
 }
 
-function watchStatus(pi: ExtensionAPI, agentId: string, state: AgentState): void {
-	const statusPath = path.join(state.dir, "status.json");
+type AgentStatus = NonNullable<ReturnType<typeof readStatus>>;
+
+function watchStatus(pi: ExtensionAPI, agentId: string, state: AgentState, onStatus?: (status: AgentStatus) => void): void {
 	const terminalStatuses = new Set(["done", "needs_help", "error"]);
-	if (fs.existsSync(statusPath)) {
+	const observe = () => {
 		const status = readStatus(state.dir);
-		if (status) {
-			if (terminalStatuses.has(status.status)) state.terminalNotified = true;
-			sendNotification(pi, state, agentId, status);
-		}
-		return;
-	}
-	state.watcher = fs.watch(state.dir, (eventType, filename) => {
-		if (filename !== "status.json" || !fs.existsSync(statusPath)) return;
-		const status = readStatus(state.dir);
-		if (!status) return;
-		if (status.status === state.lastStatus) return;
+		if (!status || status.status === state.lastStatus) return;
 		state.lastStatus = status.status;
-		if (terminalStatuses.has(status.status)) state.terminalNotified = true;
-		sendNotification(pi, state, agentId, status);
+		state.terminalNotified = terminalStatuses.has(status.status);
+		onStatus?.(status);
+		if (status.status !== "running") sendNotification(pi, state, agentId, status);
+	};
+	state.watcher = fs.watch(state.dir, (_eventType, filename) => {
+		if (filename === "status.json") observe();
 	});
+	observe();
 }
 
 // ---------------------------------------------------------------------------
@@ -466,7 +470,7 @@ async function finalizeAgent(pi: ExtensionAPI, agentId: string, state: AgentStat
 	state.watcher = undefined;
 
 	const existingStatus = readStatus(state.dir);
-	if (!existingStatus || emptyReturn) {
+	if (!existingStatus || existingStatus.status === "running" || (emptyReturn && existingStatus.status !== "needs_help")) {
 		writeStatus(state.dir, { status, message });
 	}
 	const reported = readStatus(state.dir);
@@ -768,6 +772,8 @@ const REVIEWER_TOOLS = "read,bash,grep,find,ls";
 /** The reviewer is a leaf: no spawning or signalling. */
 const REVIEWER_EXCLUDED_TOOLS = "spawn_agent,await_agent,agent_ping,send_agent_message,agent_status,list_agents,stop_agent";
 
+class WorkerNeedsHelp extends Error {}
+
 class StoppedError extends Error {
 	constructor() {
 		super("stopped by parent");
@@ -816,7 +822,20 @@ function isRunning(id: string): boolean | null {
 	const task = tasks.get(id);
 	if (task) return !task.finished;
 	const state = agents.get(id);
-	return state ? !state.process.killed : null;
+	return state ? processIsRunning(state) : null;
+}
+
+function processIsRunning(state: AgentState): boolean {
+	const proc = state.process;
+	return proc.pid !== undefined && !proc.killed && proc.exitCode === null && proc.signalCode === null;
+}
+
+function replyTimeout(cwd: string): number {
+	try {
+		return loadConfig(repoRoot(cwd) ?? cwd).reply_timeout_ms;
+	} catch {
+		return DEFAULT_REPLY_TIMEOUT_MS;
+	}
 }
 
 function readDoc(file: string): string | null {
@@ -946,6 +965,14 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 			onUpdate: () => refreshTask(task),
 		});
 		task.child = { id: launched.agentId, dir: launched.dir, role, state: launched.state };
+		if (role === "worker") {
+			watchStatus(pi, launched.agentId, launched.state, (status) => {
+				if (status.status === "needs_help" || status.status === "running") {
+					writeStatus(task.dir, status);
+					if (status.status === "needs_help") sendNotification(pi, task.state, task.id, status);
+				}
+			});
+		}
 		refreshTask(task);
 		const procSpec = role === "worker" ? spec : reviewerSpec;
 		const procStarted = Date.now();
@@ -986,6 +1013,10 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 		totals = addUsage(totals, result.usage);
 		task.child = undefined;
 		if (task.abort.signal.aborted) throw new StoppedError();
+		const status = readStatus(launched.dir);
+		if (role === "worker" && status?.status === "needs_help") {
+			throw new WorkerNeedsHelp(status.message ?? "Worker stopped while waiting for a parent reply");
+		}
 		return result;
 	};
 
@@ -1113,7 +1144,9 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 			end =
 				e instanceof StoppedError || task.abort.signal.aborted
 					? { status: "stopped", outcome: "stopped", message: "stopped by parent" }
-					: { status: "error", outcome: "error", message: `engine error: ${(e as Error).message}` };
+					: e instanceof WorkerNeedsHelp
+						? { status: "needs_help", outcome: "stopped", message: e.message }
+						: { status: "error", outcome: "error", message: `engine error: ${(e as Error).message}` };
 		}
 		task.finished = true;
 		task.state.finishedAt = Date.now();
@@ -1145,16 +1178,16 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 	return { task, done, summary };
 }
 
-/** Deliver a manager message to a managed task. Returns false if `id` is not a managed task. */
+/** Deliver a manager message to an active managed task. */
 function messageTask(id: string, message: AgentMessage): boolean {
 	const task = tasks.get(id);
-	if (!task) return false;
+	if (!task || task.finished || task.abort.signal.aborted) return false;
 	if (message.type === "stop") {
 		task.state.collected = true; // the manager asked for this; no echo notification
 		task.abort.abort();
 		return true;
 	}
-	if (task.child?.role === "worker") writeMessage(task.child.dir, message);
+	if (task.child?.role === "worker" && processIsRunning(task.child.state)) writeMessage(task.child.dir, message);
 	else task.pending.push(formatSteerMessage(message));
 	return true;
 }
@@ -1325,7 +1358,7 @@ export default function (pi: ExtensionAPI) {
 
 			const status = await new Promise<{ status: string; message?: string }>((resolve, reject) => {
 				const existing = readStatus(dir);
-				if (existing) {
+				if (existing && existing.status !== "running") {
 					resolve(existing);
 					return;
 				}
@@ -1337,7 +1370,7 @@ export default function (pi: ExtensionAPI) {
 				const watcher = fs.watch(dir, (eventType, filename) => {
 					if (filename !== "status.json" || !fs.existsSync(statusPath)) return;
 					const s = readStatus(dir);
-					if (s) {
+					if (s && s.status !== "running") {
 						clearTimeout(timer);
 						watcher.close();
 						resolve(s);
@@ -1346,7 +1379,7 @@ export default function (pi: ExtensionAPI) {
 			});
 
 			const result = readResult(dir);
-			if (state) {
+			if (state && isRunning(params.agent_id) !== true) {
 				state.collected = true;
 				cleanup(params.agent_id);
 			}
@@ -1362,9 +1395,9 @@ export default function (pi: ExtensionAPI) {
 		name: "agent_ping",
 		label: "Agent ping",
 		description:
-			"Signal the parent session. A subagent calls this to report done, needs_help, or error without exiting. The parent receives a follow-up ping in TUI mode; in print/json mode the parent calls await_agent.",
+			"Signal the parent session with done, needs_help, or error. A subagent pinging needs_help for its own id waits for send_agent_message and receives the reply as this tool's result. On timeout (default 5 minutes) it stays needs_help. The parent receives a follow-up ping in TUI mode; in print/json mode the parent calls await_agent.",
 		parameters: PingParams,
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			// Only the caller's own id, or an agent owned by this session's tree.
 			const dir = resolvePingDir(SUBAGENTS_ROOT, params.agent_id, {
 				selfId: process.env.PI_EXT_SUBAGENT_ID,
@@ -1379,6 +1412,26 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 			ensureAgentDir(dir);
+			if (params.status === "needs_help" && params.agent_id === process.env.PI_EXT_SUBAGENT_ID) {
+				const details = { agent_id: params.agent_id, status: "needs_help" };
+				if (waitingForReply.has(dir)) {
+					return { content: [{ type: "text", text: "Already waiting for a parent reply." }], details, isError: true };
+				}
+				waitingForReply.add(dir);
+				try {
+					writeStatus(dir, { status: params.status, message: params.message });
+					const reply = await waitForReply(() => readAndDeleteMessages(dir, 1)[0], replyTimeout(ctx.cwd), STEER_POLL_MS, signal);
+					if (reply.kind === "reply") {
+						writeStatus(dir, { status: "running" });
+						const text = reply.message.type === "stop" ? formatSteerMessage(reply.message) : (reply.message.content ?? "");
+						return { content: [{ type: "text", text }], details: { ...details, status: "running" } };
+					}
+					const reason = reply.kind === "timeout" ? "Timed out waiting for a parent reply" : "Waiting for a parent reply was aborted";
+					return { content: [{ type: "text", text: `${reason}. Stop work and report the blocker in your final response.` }], details };
+				} finally {
+					waitingForReply.delete(dir);
+				}
+			}
 			writeStatus(dir, { status: params.status, message: params.message });
 			return {
 				content: [
@@ -1396,13 +1449,24 @@ export default function (pi: ExtensionAPI) {
 		name: "send_agent_message",
 		label: "Send agent message",
 		description:
-			"Send a one-way message to a running subagent. The subagent's own extension instance injects the message as a user message, so it cannot be ignored. Typical types: steer (change direction), stop (abort and exit), context (add missing context).",
+			"Send a message to a running subagent or active managed task. If the subagent is waiting in agent_ping, the message is returned as its reply instead of being injected as a user message. If the target is no longer running and no managed task can deliver it, returns an error. Types: steer (change direction), stop (abort and exit), context (add missing context).",
 		parameters: SendMessageParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const dir = ownedAgentDir(ctx, params.agent_id);
 			if (!dir) throw new Error(`No subagent ${params.agent_id} belongs to this Pi session`);
 			const message = { type: params.type, content: params.content };
-			if (!messageTask(params.agent_id, message)) writeMessage(dir, message);
+			if (!messageTask(params.agent_id, message)) {
+				const state = agents.get(params.agent_id);
+				if (!state || !processIsRunning(state)) {
+					const lastStatus = readStatus(dir)?.status ?? readLive(dir)?.status ?? "unknown";
+					return {
+						content: [{ type: "text", text: messageNotDelivered(params.agent_id, lastStatus) }],
+						details: { agent_id: params.agent_id, type: params.type },
+						isError: true,
+					};
+				}
+				writeMessage(dir, message);
+			}
 			return {
 				content: [{ type: "text", text: `Sent ${params.type} message to ${params.agent_id}` }],
 				details: { agent_id: params.agent_id, type: params.type },
