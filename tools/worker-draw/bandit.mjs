@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -488,7 +489,13 @@ if (import.meta.main) {
 		process.exit(2)
 	}
 	const here = dirname(fileURLToPath(import.meta.url))
-	const registry = JSON.parse(readFileSync(process.env.MODELS_JSON ?? join(here, "models.json"), "utf8"))
+	const configPath = (name, override) => {
+		if (override) return override
+		const home = process.env.AGENT_TOOLS_HOME ?? join(homedir(), ".config", "agent-tools")
+		const real = join(home, "config", "worker-draw", `${name}.json`)
+		return existsSync(real) ? real : join(here, `${name}.example.json`)
+	}
+	const registry = JSON.parse(readFileSync(configPath("models", process.env.MODELS_JSON), "utf8"))
 	const seed = process.env.AGENT_DRAW_SEED ?? process.env.EZOPD_DRAW_SEED
 	let providerWeights = {}
 	try {

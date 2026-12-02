@@ -1,4 +1,9 @@
 
+_provider_draw_config() {
+	local real="${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/config/worker-draw/provider-draw.json"
+	if [[ -f "$real" ]]; then printf '%s\n' "$real"; else printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/provider-draw.example.json"; fi
+}
+
 provider_quota_snapshot() {
 	local loaded value
 	case "$1" in
@@ -67,7 +72,7 @@ provider_draw_weights() {
 	if [[ "$#" -eq 1 ]]; then
 		bounded="$(jq -c 'map_values(1)' <<<"$shares")"
 	else
-		bounded="$(jq -c --slurpfile settings "$(dirname "${BASH_SOURCE[0]}")/provider-draw.json" '
+		bounded="$(jq -c --slurpfile settings "$(_provider_draw_config)" '
 			def spread($total):
 				add as $sum | length as $n |
 				map_values($total * (if $sum == 0 then 1 / $n else . / $sum end));

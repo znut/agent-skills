@@ -5,6 +5,7 @@
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDrawOutput, type ModelSpec, type Size } from "./engine";
@@ -25,10 +26,22 @@ function script(name: string, args: string[], cwd: string, env: NodeJS.ProcessEn
 	return r.stdout;
 }
 
+/** Providers this pi can run, from its logins in ~/.pi/agent/auth.json (contents never printed). */
+export function loginProviders(): string[] {
+	let auth: Record<string, unknown> = {};
+	try {
+		auth = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".pi", "agent", "auth.json"), "utf-8"));
+	} catch {}
+	const out: string[] = [];
+	if (auth.anthropic) out.push("ant");
+	if (auth["openai-codex"]) out.push("oai");
+	return out;
+}
+
 export function drawWorker(cwd: string, taskClass: TaskClass, size: Size): { spec: ModelSpec; why: string } {
 	const seed = process.env.PI_SUBAGENT_SEED;
 	const env = seed ? { ...process.env, AGENT_DRAW_SEED: seed } : process.env;
-	return parseDrawOutput(script("draw.sh", ["--class", taskClass, "--size", size.toLowerCase()], cwd, env));
+	return parseDrawOutput(script("draw.sh", ["--class", taskClass, "--size", size.toLowerCase(), "--providers", loginProviders().join(",")], cwd, env));
 }
 
 export function recordDir(cwd: string, name: string): string {

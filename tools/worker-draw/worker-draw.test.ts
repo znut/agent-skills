@@ -34,6 +34,17 @@ describe("draw.sh", () => {
 	});
 });
 
+describe("draw.sh --providers", () => {
+	test("only listed providers are drawn", () => {
+		const e = env(tmp(), tmp(), { AGENT_DRAW_SEED: "abc" });
+		const a = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "ant"]);
+		expect(a.status).toBe(0);
+		expect(a.stdout.startsWith("ant:")).toBe(true);
+		const o = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "oai"]);
+		expect(o.stdout.startsWith("oai:")).toBe(true);
+	});
+});
+
 describe("record.sh", () => {
 	test("append writes one JSON row to model-runs.jsonl", () => {
 		const state = tmp();

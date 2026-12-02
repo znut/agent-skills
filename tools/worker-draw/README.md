@@ -7,13 +7,20 @@ log to, the same state. Needs `bun`, `jq`, `bash`.
 ## Copied from ez-opd
 
 From `services/scripts/lib/` at ez-opd commit `d0f845d36d4308a104139ab13dc9e7b1b9536cb0`:
-`bandit.mjs`, `models.json`, `models.sh`, `provider-draw.json`,
+`bandit.mjs`, `models.example.json`, `models.sh`, `provider-draw.example.json`,
 `provider-quota.mjs`, `provider-quota.sh`, `provider-gate.sh`, `worker-caps.sh`,
 `state-dir.sh`; and from `model-runs.sh` the locked `append` (inside `record.sh`).
 Logic is as it was. The only edits are the env names below.
 
-New: `draw.sh`, `record.sh`, `codex-available.sh` (the `codex_cli_ready` check
-that `provider-gate.sh` gets from `codex-child.sh`), `worker-draw.test.ts`.
+New: `draw.sh`, `record.sh`, `worker-draw.test.ts`. The codex CLI check of
+`provider-gate.sh` is gone: the caller says which providers it can run (`--providers`).
+
+## Config
+
+`models.json` and `provider-draw.json` are not in git. Every reader uses
+`$AGENT_TOOLS_HOME/config/worker-draw/<name>.json` (`AGENT_TOOLS_HOME` defaults
+to `~/.config/agent-tools`) and falls back to `models.example.json` /
+`provider-draw.example.json` beside the scripts. Copy an example there to change it.
 
 ## Env
 
@@ -28,10 +35,15 @@ Also read (unchanged): `AGENT_TOOLS_HOME/worker-caps.json`, `EZOPD_RUNTIME_DIR`
 
 ## draw.sh
 
-`draw.sh --class docs|tooling|ui|backend|schema --size s|m|l|xl [--exclude-branch B]`
+`draw.sh --class docs|tooling|ui|backend|schema --size s|m|l|xl [--exclude-branch B] [--providers ant,oai]`
 
 The draw block of `spawn-worker.sh --dry-run`: available providers, cells from
-the registry × efforts, provider weights, bandit draw. Line 1 is the cell
+the registry × efforts, provider weights, bandit draw. `--providers` names the providers the caller can run (`ant`, `oai`); only their
+cells are drawn, quota, caps and the bandit as before. `oai` is runnable iff listed.
+Without it every provider counts as runnable (no codex CLI check; ez-opd will pass
+its own check's result when it switches). The pi extension passes it from
+`~/.pi/agent/auth.json`: `ant` for an anthropic entry, `oai` for openai-codex.
+Line 1 is the cell
 (`ant:<id>@<effort>`), line 2 the why. Only `native` (`ant:`) and `gpt`
 (`oai:`) are drawn, so with antigravity signed in the weights differ from
 `--dry-run`'s.

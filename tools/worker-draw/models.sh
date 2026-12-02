@@ -1,5 +1,7 @@
 
-MODELS_JSON="${MODELS_JSON:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/models.json}"
+_models_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MODELS_JSON="${MODELS_JSON:-${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/config/worker-draw/models.json}"
+[[ -f "$MODELS_JSON" ]] || MODELS_JSON="$_models_dir/models.example.json"
 
 model_names() {
 	jq -r --arg p "$1" '.[$p][] | .name' "$MODELS_JSON"

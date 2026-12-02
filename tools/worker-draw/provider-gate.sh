@@ -51,10 +51,17 @@ provider_available() {
 	provider_cli_available "$1"
 }
 
+# oai is runnable iff the caller listed it in --providers (DRAW_PROVIDERS, comma
+# list). Unset: no check (ez-opd will pass its own codex check's result).
+provider_listed() {
+	[[ -z "${DRAW_PROVIDERS+x}" ]] && return 0
+	case ",$DRAW_PROVIDERS," in *",$1,"*) return 0 ;; *) return 1 ;; esac
+}
+
 provider_cli_available() {
 	case "$1" in
 		native) return 0 ;;
-		gpt) bash "$CODEX_CHILD" available ;;
+		gpt) provider_listed oai ;;
 		agy) bash "$AGY_CHILD" available ;;
 	esac
 }
