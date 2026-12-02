@@ -152,7 +152,7 @@ const afterQuotaStops = (snapshot, at, state) => {
 }
 
 const fromAgy = (env) => {
-	let state = env.AGENT_STATE_DIR ?? env.EZOPD_STATE_DIR
+	let state = env.AGENT_STATE_DIR || env.EZOPD_STATE_DIR
 	if (!state) {
 		try {
 			state = stateDirFor(fileURLToPath(new URL("../..", import.meta.url)))
@@ -193,7 +193,7 @@ const fromAgy = (env) => {
 
 export const quotaSnapshot = (provider, env = process.env) => {
 	if (provider === "native") {
-		const file = env.EZOPD_QUOTA_CLAUDE_FILE ?? join(env.AGENT_STATE_DIR ?? env.EZOPD_STATE_DIR ?? "", "providers/claude-quota.json")
+		const file = env.EZOPD_QUOTA_CLAUDE_FILE ?? join(env.AGENT_STATE_DIR || env.EZOPD_STATE_DIR || "", "providers/claude-quota.json")
 		return fromClaude(file)
 	}
 	if (provider === "gpt") return fromOpenAI(env.EZOPD_QUOTA_CODEX_DIR ?? join(env.HOME ?? "", ".codex/sessions"))

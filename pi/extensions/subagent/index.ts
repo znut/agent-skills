@@ -968,7 +968,7 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 					spec: procSpec,
 					usage: result.usage,
 					wallMs: Date.now() - procStarted,
-					exit: result.exitCode,
+					exit: task.abort.signal.aborted ? 143 : result.exitCode,
 					why: role === "worker" ? why : "",
 				});
 				if (procRow) recordFinish(root, record, procRow);

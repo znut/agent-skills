@@ -499,8 +499,8 @@ if (import.meta.main) {
 	}
 	const base = {
 		excludeBranch,
-		log: readLines(join(process.env.AGENT_STATE_DIR ?? process.env.EZOPD_STATE_DIR ?? "", "model-runs.jsonl")),
-		handoffs: readLines(join(process.env.AGENT_STATE_DIR ?? process.env.EZOPD_STATE_DIR ?? "", "model-runs-handoffs.jsonl")),
+		log: readLines(join(process.env.AGENT_STATE_DIR || process.env.EZOPD_STATE_DIR || "", "model-runs.jsonl")),
+		handoffs: readLines(join(process.env.AGENT_STATE_DIR || process.env.EZOPD_STATE_DIR || "", "model-runs-handoffs.jsonl")),
 		registry,
 		now: Date.now(),
 	}

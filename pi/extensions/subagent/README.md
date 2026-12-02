@@ -107,7 +107,7 @@ and on exit `record.sh finish` appends one row for that process to
 `model-runs.jsonl` in the state dir (`AGENT_STATE_DIR`, else ez-opd's
 `.agent/local.env` `state_dir`). The old `draw` config key, `PI_SUBAGENT_RUNS` and
 `~/.pi/agent/subagents/runs.jsonl` are gone. An explicit `model` skips the draw
-but is still recorded.
+is still recorded when its provider is `anthropic` or `openai-codex`, and not otherwise.
 
 ## Tests
 
