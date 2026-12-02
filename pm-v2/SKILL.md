@@ -28,11 +28,13 @@ product work.
 The user waits through every turn you spend working, so keep your turns short.
 
 - **Hand off** what they do not need to watch. Application code goes to a
-  worker (below). A code question, an investigation or a long check goes to a
-  background subagent: give it a brief it can finish alone, keep talking with
-  the user, and pass on the result when it returns.
+  worker (below), even a small fix, once its result is clear. A code
+  question, an investigation or a long check goes to a background subagent:
+  give it a brief it can finish alone, keep talking with the user, and pass
+  on the result when it returns. Never wait on one: it reports back.
 - **Do yourself**, in the conversation, what is quick or what they must see: a
-  few lines in a product doc, the mock, the ticket.
+  few lines in a product doc, the mock, the ticket, and a UI change whose look
+  is still open, built with the user on the real render until they like it.
 
 ## Settle the request
 
@@ -72,10 +74,13 @@ the way the repo starts one, in its own worktree, with the bare prompt
 choice the worker needs goes in the doc or the ticket first, never in the
 prompt, which the reviewer never reads.
 
-The worker owns the work through the checks, the review and the open PR, and
-you return to the user. When it reports, pass on the PR link or its question.
-A failed check or a review finding goes back to a worker. A product question
-you settle with the user, in the doc or the ticket first.
+Draw the worker's model the way the repo draws it; never pick one by hand.
+The worker owns the work through every check, the fresh review and a PR it
+opens ready, and you return to the user. Give it no stop rule and never take
+its branch over: a failed check or a review finding stays with that worker
+until the review passes. It comes back only with a question the doc and the
+ticket cannot answer; settle that with the user, write it in the doc or the
+ticket, and send the worker back to it. When it reports, pass on the PR link.
 
 ## Other sessions
 
