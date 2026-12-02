@@ -35,6 +35,14 @@ describe("draw.sh", () => {
 });
 
 describe("record.sh", () => {
+	test("append writes one JSON row to model-runs.jsonl", () => {
+		const state = tmp();
+		const r = bash("record.sh", env(state, tmp()), ["append", '{"kind":"review","blocks":0}']);
+		expect(r.status).toBe(0);
+		expect(fs.readFileSync(path.join(state, "model-runs.jsonl"), "utf-8")).toBe('{"kind":"review","blocks":0}\n');
+		expect(bash("record.sh", env(state, tmp()), ["append", "nope"]).status).not.toBe(0);
+	});
+
 	const live = (e: NodeJS.ProcessEnv) =>
 		spawnSync("bash", ["-c", `source "${here}/state-dir.sh"; source "${here}/worker-caps.sh"; count_workers; echo "$claude_live"`], { env: e, cwd: os.tmpdir(), encoding: "utf-8" }).stdout.trim();
 

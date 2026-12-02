@@ -48,3 +48,8 @@ export function recordStart(
 export function recordFinish(cwd: string, dir: string, row: Record<string, unknown>): void {
 	script("record.sh", ["finish", dir, JSON.stringify(row)], cwd);
 }
+
+/** Append one row (a kind:review row) to model-runs.jsonl through record.sh's copied `append`. */
+export function recordRow(cwd: string, row: Record<string, unknown>): void {
+	script("record.sh", ["append", JSON.stringify(row)], cwd);
+}

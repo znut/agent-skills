@@ -30,6 +30,9 @@ import { Type } from "typebox";
 import {
 	addUsage,
 	buildProcessRow,
+	buildReviewRow,
+	extractTicket,
+	parseShortstat,
 	recordProvider,
 	afterPass,
 	buildDeliveryPrompt,
@@ -66,8 +69,8 @@ import {
 	type Size,
 	type Usage,
 } from "./engine";
-import { drawWorker, recordDir, recordFinish, recordStart, TASK_CLASSES, type TaskClass } from "./worker-draw";
-import { canOpenPr, commitCount, createWorktree, diffRange, dirtyFiles, headSha, repoRoot } from "./git";
+import { drawWorker, recordDir, recordFinish, recordRow, recordStart, TASK_CLASSES, type TaskClass } from "./worker-draw";
+import { canOpenPr, commitCount, createWorktree, diffRange, dirtyFiles, git, headSha, repoRoot } from "./git";
 
 // ---------------------------------------------------------------------------
 // Defaults (can be overridden per repo or per spawn)
@@ -1046,6 +1049,25 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 			reviewLog.push({ round: reviews, verdict: v.verdict, findings: v.findings });
 			if (!v.verdict) return { status: "error", outcome: "error", message: `reviewer returned no VERDICT line: ${clipMessage(r.output, 500)}` };
 			firstReview ??= v.verdict;
+			try {
+				// the row ez-opd's review_row writes: rounds = reviewed commits, blocks = BLOCK verdicts among them
+				recordRow(
+					root,
+					buildReviewRow({
+						task: path.basename(wt.dir),
+						branch: wt.branch,
+						sha: tip,
+						taskClass,
+						size: params.size,
+						ticket: extractTicket(params.task),
+						rounds: reviews,
+						blocks: blocks + (v.verdict === "block" ? 1 : 0),
+						diff: parseShortstat(git(wt.dir, ["diff", "--shortstat", wt.base, tip])),
+					}),
+				);
+			} catch {
+				/* a log failure must not hide the verdict */
+			}
 			if (v.verdict === "pass") {
 				// Steering that arrived during the review was never reviewed: apply it, then review again.
 				if (afterPass(task.pending.length) === "deliver") break;

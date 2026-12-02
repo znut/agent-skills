@@ -5,6 +5,8 @@
 #     worker-caps.sh counts it and releases it once the pid is dead
 # record.sh finish <run-record-dir> <row-json>
 #     append the row to model-runs.jsonl (locked) and mark the record done
+# record.sh append <row-json>
+#     append one row to model-runs.jsonl (locked), e.g. a kind:review row
 # `append` below is copied from ez-opd's scripts/lib/model-runs.sh.
 
 set -uo pipefail
@@ -88,6 +90,7 @@ start() {
 case "${1:-}" in
 	path) [[ -n "${2:-}" ]] || die "usage: record.sh path <name>"; printf '%s/%s\n' "$RUN_RECORD_DIR" "$2" ;;
 	finish) [[ $# -eq 3 ]] || die "usage: record.sh finish <run-record-dir> <row-json>"; finish "$2" "$3" ;;
+	append) [[ $# -eq 2 ]] || die "usage: record.sh append <row-json>"; jq -e 'type == "object"' <<< "$2" > /dev/null 2>&1 || die "row must be a JSON object"; append "$(jq -c . <<< "$2")" ;;
 	"" | -*) die "usage: record.sh <run-record-dir> --pid P --provider X --agent worker|reviewer | finish <dir> <row-json> | path <name>" ;;
 	*) start "$@" ;;
 esac

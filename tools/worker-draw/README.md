@@ -45,3 +45,5 @@ the registry × efforts, provider weights, bandit draw. Line 1 is the cell
   lives and marks it done (exit-code 137) once it is dead.
 - `record.sh finish <dir> <row-json>`: appends the row to `model-runs.jsonl` with
   the locked `append` (once per record) and marks the record `done`.
+
+- `record.sh append <row-json>`: appends one row (the `kind:review` row after each reviewer verdict) to `model-runs.jsonl`.

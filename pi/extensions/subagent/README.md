@@ -108,6 +108,7 @@ and on exit `record.sh finish` appends one row for that process to
 `.agent/local.env` `state_dir`). The old `draw` config key, `PI_SUBAGENT_RUNS` and
 `~/.pi/agent/subagents/runs.jsonl` are gone. An explicit `model` skips the draw
 is still recorded when its provider is `anthropic` or `openai-codex`, and not otherwise.
+After each reviewer verdict it also appends a `kind:review` row (rounds, blocks, diff) in the format of ez-opd's `review_row`, so a first-review PASS scores as a pass.
 
 ## Tests
 

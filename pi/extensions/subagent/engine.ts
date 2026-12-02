@@ -294,6 +294,45 @@ export function buildProcessRow(i: ProcessRowInput): Record<string, unknown> | n
 	};
 }
 
+/** `git diff --shortstat` text to the `diff` object of a review row (ez-opd's `review_row`); null when empty. */
+export function parseShortstat(text: string): { files: number; insertions: number; deletions: number } | null {
+	if (!text.trim()) return null;
+	const n = (re: RegExp) => Number.parseInt(text.match(re)?.[1] ?? "0", 10);
+	return { files: n(/(\d+) file/), insertions: n(/(\d+) insertion/), deletions: n(/(\d+) deletion/) };
+}
+
+export interface ReviewRowInput {
+	ts?: Date;
+	/** worktree directory name, as ez-opd's `basename $(git rev-parse --show-toplevel)` */
+	task: string;
+	branch: string;
+	sha: string;
+	taskClass: string;
+	size: Size;
+	ticket: number | null;
+	/** reviewed commits so far, and how many of those verdicts were BLOCK */
+	rounds: number;
+	blocks: number;
+	diff: { files: number; insertions: number; deletions: number } | null;
+}
+
+/** A `kind: "review"` model-runs row in the format of ez-opd's `review_row` (scripts/lib/model-runs.sh). */
+export function buildReviewRow(i: ReviewRowInput): Record<string, unknown> {
+	return {
+		ts: (i.ts ?? new Date()).toISOString().replace(/\.\d+Z$/, "Z"),
+		kind: "review",
+		task: i.task,
+		branch: i.branch,
+		task_class: i.taskClass || null,
+		task_size: i.size.toLowerCase(),
+		ticket: i.ticket,
+		sha: i.sha,
+		rounds: i.rounds,
+		blocks: i.blocks,
+		diff: i.diff,
+	};
+}
+
 export function addUsage(total: Usage, add: Usage): Usage {
 	return {
 		input: (total.input ?? 0) + (add.input ?? 0),
