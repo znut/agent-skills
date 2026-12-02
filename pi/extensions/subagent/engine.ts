@@ -1,5 +1,5 @@
 /**
- * Pure engine logic for the subagent extension: config, model draw, run log,
+ * Pure engine logic for the subagent extension: config, draw cell parsing, run rows,
  * verdict parsing, slug/worktree naming, skill resolution and prompt builders.
  *
  * Nothing in here talks to pi or spawns processes, so `bun test` can import it
@@ -33,35 +33,11 @@ export interface ModelSpec {
 export interface Config {
 	classes: Record<string, string[]>;
 	size_class: Record<Size, string>;
-	draw: "uniform" | "learned";
 	reviewer: Record<string, string>;
 	skills: { worker: string[]; reviewer: string[] };
 	max_review_rounds: number;
 	/** May contain `<repo-parent>` / `<repo-name>` placeholders and a leading `~`. */
 	worktrees_dir: string;
-}
-
-export interface RunRow {
-	ts: string;
-	repo: string;
-	branch: string;
-	task: string;
-	/** First `#<digits>` in the task text, as a number. */
-	ticket: number | null;
-	size: Size | null;
-	provider: string;
-	model: string;
-	effort: string | null;
-	review_rounds: number;
-	first_review: FirstReview;
-	outcome: Outcome;
-	tokens_in: number;
-	tokens_out: number;
-	/** cache read + cache write tokens */
-	tokens_cache: number;
-	cost_usd: number;
-	wall_s: number;
-	why: string;
 }
 
 export interface Usage {
@@ -128,8 +104,6 @@ export function normalizeConfig(raw: Record<string, unknown>): Config {
 		classes[name] = specs;
 	}
 	const size_class = { ...DEFAULT_SIZE_CLASS, ...((raw.size_class ?? {}) as Record<string, string>) } as Record<Size, string>;
-	const draw = (raw.draw ?? "learned") as string;
-	if (draw !== "uniform" && draw !== "learned") throw new Error(`subagents config: draw must be "uniform" or "learned"`);
 	const reviewer = (raw.reviewer ?? {}) as Record<string, string>;
 	for (const spec of Object.values(reviewer)) parseModelSpec(spec);
 	const rawSkills = (raw.skills ?? {}) as { worker?: unknown; reviewer?: unknown };
@@ -142,7 +116,6 @@ export function normalizeConfig(raw: Record<string, unknown>): Config {
 	return {
 		classes,
 		size_class,
-		draw,
 		reviewer,
 		skills: { worker: stringList(rawSkills.worker, "skills.worker"), reviewer: stringList(rawSkills.reviewer, "skills.reviewer") },
 		max_review_rounds: max,
@@ -182,18 +155,6 @@ export function resolveWorktreesDir(cfg: Config, repoRoot: string): string {
 		.replaceAll("<repo-name>", path.basename(repoRoot));
 	if (dir === "~" || dir.startsWith("~/")) dir = path.join(os.homedir(), dir.slice(1));
 	return path.resolve(repoRoot, dir);
-}
-
-/** Candidates for a size, or throw a message that tells the user what to configure. */
-export function candidatesFor(cfg: Config, size: Size): string[] {
-	const cls = cfg.size_class[size];
-	const list = cfg.classes[cls];
-	if (!list || list.length === 0) {
-		throw new Error(
-			`no models configured for size ${size}: class "${cls}" is missing or empty (see subagents.json; example in pi/extensions/subagent/example.json)`,
-		);
-	}
-	return list;
 }
 
 /** The reviewer model for a worker: the `reviewer` map, else any configured model on a different provider. */
@@ -256,172 +217,8 @@ export function skillArgs(paths: string[]): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// RNG + draw
+// Draw cell + run rows (the draw and the run log are tools/worker-draw)
 // ---------------------------------------------------------------------------
-
-/** mulberry32 over an FNV-1a hash of the seed string. */
-export function seededRandom(seed: string): () => number {
-	let h = 2166136261;
-	for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-	let a = h >>> 0;
-	return () => {
-		a = (a + 0x6d2b79f5) >>> 0;
-		let t = Math.imul(a ^ (a >>> 15), 1 | a);
-		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
-
-/** Marsaglia-Tsang; every shape used here is >= 1. */
-function sampleGamma(shape: number, rand: () => number): number {
-	const d = shape - 1 / 3;
-	const c = 1 / Math.sqrt(9 * d);
-	for (;;) {
-		const x = Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
-		const v = (1 + c * x) ** 3;
-		if (v > 0 && Math.log(1 - rand()) < 0.5 * x * x + d - d * v + d * Math.log(v)) return d * v;
-	}
-}
-
-export function sampleBeta(a: number, b: number, rand: () => number): number {
-	const x = sampleGamma(a, rand);
-	return x / (x + sampleGamma(b, rand));
-}
-
-export const DRAW_WINDOW_DAYS = 30;
-export const MIN_SCOPE_RUNS = 5;
-export const EXPLORE_BELOW_RUNS = 10;
-export const EXPLORE_P = 0.2;
-const COST_POWER = 0.5;
-const WALL_POWER = 0.5;
-const DAY_MS = 24 * 3600 * 1000;
-
-export interface DrawInput {
-	candidates: string[];
-	size: Size;
-	repo: string;
-	runs: RunRow[];
-	now?: number;
-	rand?: () => number;
-	mode?: "uniform" | "learned";
-}
-
-export interface DrawResult {
-	spec: ModelSpec;
-	why: string;
-}
-
-type Scope = "repo+size" | "repo" | "all";
-
-interface Ranked {
-	spec: ModelSpec;
-	scope: Scope;
-	n: number;
-	alpha: number;
-	beta: number;
-	cost: number;
-	wall: number;
-	score: number;
-}
-
-function sameModel(row: RunRow, spec: ModelSpec): boolean {
-	return row.provider === spec.provider && row.model === spec.model && (row.effort ?? null) === spec.effort;
-}
-
-function mean(values: number[]): number | null {
-	return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
-}
-
-/**
- * Pick a model for a task. `uniform` is a random pick. `learned` is Thompson
- * sampling on first-review pass rate, divided by sqrt(avg cost * avg wall).
- * Odds are computed from the run log here; nothing is stored.
- */
-export function drawModel(input: DrawInput): DrawResult {
-	const rand = input.rand ?? Math.random;
-	const now = input.now ?? Date.now();
-	const specs = input.candidates.map(parseModelSpec);
-	if (specs.length === 0) throw new Error("no candidates to draw from");
-
-	if (input.mode === "uniform") {
-		const spec = specs[Math.floor(rand() * specs.length)];
-		return { spec, why: `uniform pick among ${specs.length} candidate(s) for size ${input.size}` };
-	}
-
-	const recent = input.runs.filter((r) => now - Date.parse(r.ts) <= DRAW_WINDOW_DAYS * DAY_MS);
-	const stats = specs.map((spec) => {
-		const own = recent.filter((r) => sameModel(r, spec));
-		const bySize = own.filter((r) => r.repo === input.repo && r.size === input.size);
-		const byRepo = own.filter((r) => r.repo === input.repo);
-		const [scope, rows]: [Scope, RunRow[]] =
-			bySize.length >= MIN_SCOPE_RUNS ? ["repo+size", bySize] : byRepo.length >= MIN_SCOPE_RUNS ? ["repo", byRepo] : ["all", own];
-		const passes = rows.filter((r) => r.first_review === "pass").length;
-		return {
-			spec,
-			scope,
-			n: rows.length,
-			alpha: 1 + passes,
-			beta: 1 + rows.length - passes,
-			cost: mean(rows.map((r) => r.cost_usd).filter((c) => c > 0)),
-			wall: mean(rows.map((r) => r.wall_s).filter((w) => w > 0)),
-		};
-	});
-	const knownCosts = stats.flatMap((s) => (s.cost == null ? [] : [s.cost]));
-	const knownWalls = stats.flatMap((s) => (s.wall == null ? [] : [s.wall]));
-	const costFallback = knownCosts.length ? Math.min(...knownCosts) : 1;
-	const wallFallback = knownWalls.length ? Math.min(...knownWalls) : 1;
-
-	const ranked: Ranked[] = stats
-		.map((s) => {
-			const cost = s.cost ?? costFallback;
-			const wall = s.wall ?? wallFallback;
-			const sample = sampleBeta(s.alpha, s.beta, rand);
-			return { spec: s.spec, scope: s.scope, n: s.n, alpha: s.alpha, beta: s.beta, cost, wall, score: sample / (cost ** COST_POWER * wall ** WALL_POWER) };
-		})
-		.sort((a, b) => b.score - a.score);
-
-	const under = ranked.filter((r) => r.n < EXPLORE_BELOW_RUNS);
-	const unseen = under.filter((r) => r.n === 0);
-	const pool = unseen.length ? unseen : under;
-	const explore = pool.length > 0 && rand() < EXPLORE_P;
-	const best = explore ? pool[Math.floor(rand() * pool.length)] : ranked[0];
-	const why =
-		`learned size=${input.size} scope=${best.scope} n=${best.n} a=${best.alpha} b=${best.beta} ` +
-		`cost=${best.cost.toFixed(4)} wall=${best.wall.toFixed(0)}s score=${best.score.toFixed(4)} path=${explore ? "explore" : "score"}`;
-	return { spec: best.spec, why };
-}
-
-// ---------------------------------------------------------------------------
-// Run log
-// ---------------------------------------------------------------------------
-
-export function runsPath(): string {
-	return process.env.PI_SUBAGENT_RUNS || path.join(os.homedir(), ".pi", "agent", "subagents", "runs.jsonl");
-}
-
-export function readRuns(file: string = runsPath()): RunRow[] {
-	let text: string;
-	try {
-		text = fs.readFileSync(file, "utf-8");
-	} catch {
-		return [];
-	}
-	const rows: RunRow[] = [];
-	for (const line of text.split("\n")) {
-		if (!line.trim()) continue;
-		try {
-			rows.push(JSON.parse(line) as RunRow);
-		} catch {
-			/* skip a torn line */
-		}
-	}
-	return rows;
-}
-
-export function appendRun(row: RunRow, file: string = runsPath()): void {
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.appendFileSync(file, `${JSON.stringify(row)}\n`, "utf-8");
-}
 
 export function firstLine(text: string, max = 200): string {
 	const line = text.split("\n").find((l) => l.trim().length > 0) ?? "";
@@ -435,41 +232,104 @@ export function extractTicket(text: string): number | null {
 	return m ? Number.parseInt(m[1], 10) : null;
 }
 
-export interface RunRowInput {
+const CELL_PROVIDER: Record<string, string> = { ant: "anthropic", oai: "openai-codex" };
+const ROW_PROVIDER: Record<string, string> = { anthropic: "ant", "openai-codex": "oai" };
+
+/** `draw.sh` output: the cell (`ant:<id>@<effort>`) on line 1, the why on line 2. */
+export function parseDrawOutput(out: string): { spec: ModelSpec; why: string } {
+	const [cell = "", why = ""] = out.split("\n");
+	const m = cell.trim().match(/^(ant|oai):(.+)@([a-z]+)$/);
+	if (!m) throw new Error(`unexpected draw output: ${cell.trim() || "(empty)"}`);
+	return { spec: parseModelSpec(`${CELL_PROVIDER[m[1]]}/${m[2]}:${m[3]}`), why: why.trim() };
+}
+
+/** The `--provider` of `record.sh` (as ez-opd's codex child names it), or null for a provider it does not know. */
+export function recordProvider(spec: ModelSpec, role: "worker" | "reviewer"): string | null {
+	if (spec.provider === "anthropic") return "claude";
+	if (spec.provider === "openai-codex") return role === "reviewer" ? "codex" : "openai";
+	return null;
+}
+
+export interface ProcessRowInput {
 	ts?: Date;
-	repo: string;
 	branch: string;
 	task: string;
-	size: Size | null;
+	size: Size;
+	taskClass: string;
+	role: "worker" | "reviewer";
 	spec: ModelSpec;
-	reviewRounds: number;
-	firstReview: FirstReview;
-	outcome: Outcome;
-	usage: Usage;
+	usage: Usage & { turns?: number };
 	wallMs: number;
+	exit: number;
 	why: string;
 }
 
-export function buildRunRow(i: RunRowInput): RunRow {
+/** One model-runs.jsonl row for one worker or reviewer process, or null for a provider the log does not know. */
+export function buildProcessRow(i: ProcessRowInput): Record<string, unknown> | null {
+	const provider = ROW_PROVIDER[i.spec.provider];
+	if (!provider) return null;
 	return {
 		ts: (i.ts ?? new Date()).toISOString(),
-		repo: i.repo,
-		branch: i.branch,
+		kind: "run",
 		task: firstLine(i.task),
+		branch: i.branch,
+		lane: null,
+		task_class: i.taskClass,
+		task_size: i.size.toLowerCase(),
 		ticket: extractTicket(i.task),
-		size: i.size,
-		provider: i.spec.provider,
+		role: i.role,
+		agent: i.role,
+		provider,
 		model: i.spec.model,
 		effort: i.spec.effort,
-		review_rounds: i.reviewRounds,
-		first_review: i.firstReview,
-		outcome: i.outcome,
-		tokens_in: i.usage.input ?? 0,
+		tokens_in: (i.usage.input ?? 0) + (i.usage.cacheRead ?? 0) + (i.usage.cacheWrite ?? 0),
+		tokens_cached: i.usage.cacheRead ?? 0,
 		tokens_out: i.usage.output ?? 0,
-		tokens_cache: (i.usage.cacheRead ?? 0) + (i.usage.cacheWrite ?? 0),
 		cost_usd: Math.round((i.usage.cost ?? 0) * 1e6) / 1e6,
 		wall_s: Math.round(i.wallMs / 100) / 10,
-		why: i.why,
+		turns: i.usage.turns ?? 0,
+		exit: i.exit,
+		status: i.exit === 0 ? "finished" : "stopped",
+		draw_why: i.why || null,
+	};
+}
+
+/** `git diff --shortstat` text to the `diff` object of a review row (ez-opd's `review_row`); null when empty. */
+export function parseShortstat(text: string): { files: number; insertions: number; deletions: number } | null {
+	if (!text.trim()) return null;
+	const n = (re: RegExp) => Number.parseInt(text.match(re)?.[1] ?? "0", 10);
+	return { files: n(/(\d+) file/), insertions: n(/(\d+) insertion/), deletions: n(/(\d+) deletion/) };
+}
+
+export interface ReviewRowInput {
+	ts?: Date;
+	/** worktree directory name, as ez-opd's `basename $(git rev-parse --show-toplevel)` */
+	task: string;
+	branch: string;
+	sha: string;
+	taskClass: string;
+	size: Size;
+	ticket: number | null;
+	/** reviewed commits so far, and how many of those verdicts were BLOCK */
+	rounds: number;
+	blocks: number;
+	diff: { files: number; insertions: number; deletions: number } | null;
+}
+
+/** A `kind: "review"` model-runs row in the format of ez-opd's `review_row` (scripts/lib/model-runs.sh). */
+export function buildReviewRow(i: ReviewRowInput): Record<string, unknown> {
+	return {
+		ts: (i.ts ?? new Date()).toISOString().replace(/\.\d+Z$/, "Z"),
+		kind: "review",
+		task: i.task,
+		branch: i.branch,
+		task_class: i.taskClass || null,
+		task_size: i.size.toLowerCase(),
+		ticket: i.ticket,
+		sha: i.sha,
+		rounds: i.rounds,
+		blocks: i.blocks,
+		diff: i.diff,
 	};
 }
 

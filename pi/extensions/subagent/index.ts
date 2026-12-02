@@ -29,18 +29,19 @@ import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
 	addUsage,
-	appendRun,
+	buildProcessRow,
+	buildReviewRow,
+	extractTicket,
+	parseShortstat,
+	recordProvider,
 	afterPass,
 	buildDeliveryPrompt,
 	ensureCleanTree,
 	buildFixPrompt,
 	buildSteerPrompt,
 	buildReviewPrompt,
-	buildRunRow,
 	buildWorkerPrompt,
-	candidatesFor,
 	describeStatus,
-	drawModel,
 	findPrUrl,
 	findReviewLinks,
 	loadConfig,
@@ -55,12 +56,10 @@ import {
 	parseModelSpec,
 	parseNeedsHelp,
 	parseVerdict,
-	readRuns,
 	resolveSkills,
 	resolveWorktreesDir,
 	resultMessage,
 	reviewerFor,
-	seededRandom,
 	skillArgs,
 	SIZES,
 	type Config,
@@ -70,7 +69,8 @@ import {
 	type Size,
 	type Usage,
 } from "./engine";
-import { canOpenPr, commitCount, createWorktree, diffRange, dirtyFiles, headSha, repoRoot } from "./git";
+import { drawWorker, recordDir, recordFinish, recordRow, recordStart, TASK_CLASSES, type TaskClass } from "./worker-draw";
+import { canOpenPr, commitCount, createWorktree, diffRange, dirtyFiles, git, headSha, repoRoot } from "./git";
 
 // ---------------------------------------------------------------------------
 // Defaults (can be overridden per repo or per spawn)
@@ -847,6 +847,7 @@ function plainSkillArgs(cwd: string, role: string): string[] {
 interface ManagedParams {
 	task: string;
 	size: Size;
+	class?: TaskClass;
 	model?: string;
 	prompt_template?: string;
 	tools?: string;
@@ -868,21 +869,14 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 	const root = repoRoot(cwd);
 	const cfg: Config = loadConfig(root);
 
+	const taskClass: TaskClass = params.class ?? "tooling";
 	let spec: ModelSpec;
 	let why: string;
 	if (params.model) {
 		spec = parseModelSpec(params.model);
 		why = "explicit model";
 	} else {
-		const seed = process.env.PI_SUBAGENT_SEED;
-		({ spec, why } = drawModel({
-			candidates: candidatesFor(cfg, params.size),
-			size: params.size,
-			repo: root,
-			runs: readRuns(),
-			mode: cfg.draw,
-			rand: seed ? seededRandom(seed) : undefined,
-		}));
+		({ spec, why } = drawWorker(root, taskClass, params.size));
 	}
 	const reviewerSpec = reviewerFor(spec, cfg);
 	const workerSkills = skillArgs(resolveSkills(cfg.skills.worker, { base: root }));
@@ -953,7 +947,38 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 		});
 		task.child = { id: launched.agentId, dir: launched.dir, role, state: launched.state };
 		refreshTask(task);
+		const procSpec = role === "worker" ? spec : reviewerSpec;
+		const procStarted = Date.now();
+		let record: string | null = null;
+		try {
+			const provider = recordProvider(procSpec, role);
+			if (provider && launched.state.process.pid) {
+				record = recordDir(root, `pi-${launched.agentId}`);
+				recordStart(root, record, { pid: launched.state.process.pid, provider, role, model: procSpec.model, effort: procSpec.effort, worktree: wt.dir });
+			}
+		} catch {
+			record = null; /* a record failure must not stop the task */
+		}
 		const result = await launched.promise;
+		if (record) {
+			try {
+				const procRow = buildProcessRow({
+					branch: wt.branch,
+					task: params.task,
+					size: params.size,
+					taskClass,
+					role,
+					spec: procSpec,
+					usage: result.usage,
+					wallMs: Date.now() - procStarted,
+					exit: task.abort.signal.aborted ? 143 : result.exitCode,
+					why: role === "worker" ? why : "",
+				});
+				if (procRow) recordFinish(root, record, procRow);
+			} catch {
+				/* a log failure must not hide the result */
+			}
+		}
 		await finalizeAgent(pi, launched.agentId, launched.state, result);
 		launched.state.collected = true;
 		cleanup(launched.agentId);
@@ -968,6 +993,7 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 	let reviews = 0;
 	let blocks = 0;
 	let firstReview: FirstReview = null;
+	const reviewedShas = new Map<string, boolean>(); // reviewed commit -> any BLOCK on it, as ez-opd counts rounds/blocks per commit
 	let tip = wt.base;
 	let prUrl: string | null = null;
 	const reviewLog: { round: number; verdict: string | null; findings: string }[] = [];
@@ -1024,6 +1050,26 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 			reviewLog.push({ round: reviews, verdict: v.verdict, findings: v.findings });
 			if (!v.verdict) return { status: "error", outcome: "error", message: `reviewer returned no VERDICT line: ${clipMessage(r.output, 500)}` };
 			firstReview ??= v.verdict;
+			reviewedShas.set(tip, (reviewedShas.get(tip) ?? false) || v.verdict === "block");
+			try {
+				// the row ez-opd's review_row writes: rounds = reviewed commits, blocks = BLOCK verdicts among them
+				recordRow(
+					root,
+					buildReviewRow({
+						task: path.basename(wt.dir),
+						branch: wt.branch,
+						sha: tip,
+						taskClass,
+						size: params.size,
+						ticket: extractTicket(params.task),
+						rounds: reviewedShas.size,
+						blocks: [...reviewedShas.values()].filter(Boolean).length,
+						diff: parseShortstat(git(wt.dir, ["diff", "--shortstat", wt.base, tip])),
+					}),
+				);
+			} catch {
+				/* a log failure must not hide the verdict */
+			}
 			if (v.verdict === "pass") {
 				// Steering that arrived during the review was never reviewed: apply it, then review again.
 				if (afterPass(task.pending.length) === "deliver") break;
@@ -1070,26 +1116,7 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 					: { status: "error", outcome: "error", message: `engine error: ${(e as Error).message}` };
 		}
 		task.finished = true;
-		const wallMs = Date.now() - startedAt;
 		task.state.finishedAt = Date.now();
-		const row = buildRunRow({
-			repo: root,
-			branch: wt.branch,
-			task: params.task,
-			size: params.size,
-			spec,
-			reviewRounds: reviews,
-			firstReview,
-			outcome: end.outcome,
-			usage: totals,
-			wallMs,
-			why,
-		});
-		try {
-			appendRun(row);
-		} catch {
-			/* a log failure must not hide the result */
-		}
 		writeResult(dir, {
 			...end,
 			...baseInfo,
@@ -1099,7 +1126,6 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 			reviewer: reviewerSpec.raw,
 			reviews: reviewLog,
 			usage: totals,
-			row,
 			output: end.message,
 		});
 		writeStatus(dir, { status: end.status, message: end.message });
@@ -1144,6 +1170,9 @@ const SpawnParams = Type.Object({
 		}),
 	),
 	task: Type.String({ description: "Self-contained task contract passed to the subagent" }),
+	class: Type.Optional(
+		StringEnum(TASK_CLASSES, { description: "Managed mode: task class the draw scores on (default tooling)" }),
+	),
 	size: Type.Optional(
 		StringEnum(["S", "M", "L", "XL"] as const, {
 			description: "Managed mode: task size. Draws the worker model from the size's class, then worktree -> worker -> fresh review -> fix loop -> PR/branch",

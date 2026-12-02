@@ -1,0 +1,121 @@
+{
+	"ant": [
+		{
+			"name": "haiku-55",
+			"id": "claude-haiku-5-5",
+			"draw": true,
+			"review": false,
+			"tier": ["standard"],
+			"usd_per_mtok": { "in": 0.5, "cached_in": 0.05, "cache_write": 0.625, "cache_write_1h": 1, "out": 2.5 }
+		},
+		{
+			"name": "sonnet",
+			"id": "claude-sonnet-5-5",
+			"review": true,
+			"tier": ["standard"],
+			"usd_per_mtok": { "in": 2, "cached_in": 0.2, "cache_write": 2.5, "cache_write_1h": 4, "out": 10 }
+		},
+		{
+			"name": "opus",
+			"id": "claude-opus-5-5",
+			"draw": false,
+			"review": false,
+			"tier": ["standard", "strong"],
+			"usd_per_mtok": { "in": 4, "cached_in": 0.2, "cache_write": 5, "cache_write_1h": 8, "out": 20 }
+		},
+		{
+			"name": "fable",
+			"id": "claude-fable-5-1",
+			"draw": false,
+			"review": false,
+			"tier": ["strong"],
+			"usd_per_mtok": { "in": 10, "cached_in": 0.25, "cache_write": 12.5, "cache_write_1h": 20, "out": 50 }
+		}
+	],
+	"oai": [
+		{
+			"name": "luna",
+			"id": "gpt-6-luna",
+			"draw": false,
+			"review": false,
+			"tier": ["standard"],
+			"usd_per_mtok": { "in": 0.1, "cached_in": 0.01, "cache_write": 0.125, "cache_write_1h": null, "out": 0.5 }
+		},
+		{
+			"name": "terra",
+			"id": "gpt-6.1-terra",
+			"draw": false,
+			"review": false,
+			"tier": ["standard"],
+			"usd_per_mtok": { "in": 1, "cached_in": 0.05, "cache_write": 1.25, "cache_write_1h": null, "out": 5 }
+		},
+		{
+			"name": "sol",
+			"id": "gpt-6.1-sol",
+			"draw": false,
+			"review": false,
+			"tier": ["standard", "strong"],
+			"usd_per_mtok": { "in": 2, "cached_in": 0.1, "cache_write": 2.5, "cache_write_1h": null, "out": 10 }
+		},
+		{
+			"name": "sol-62",
+			"id": "gpt-6.2-sol",
+			"review": true,
+			"tier": ["standard", "strong"],
+			"usd_per_mtok": { "in": 2, "cached_in": 0.1, "cache_write": 2.5, "cache_write_1h": null, "out": 10 }
+		},
+		{
+			"name": "astra",
+			"id": "gpt-6-astra",
+			"draw": false,
+			"review": false,
+			"tier": ["strong"],
+			"usd_per_mtok": { "in": 10, "cached_in": 1, "cache_write": 12.5, "cache_write_1h": null, "out": 50 }
+		},
+		{
+			"name": "astra-62",
+			"id": "gpt-6.2-astra",
+			"draw": false,
+			"review": false,
+			"tier": ["strong"],
+			"usd_per_mtok": { "in": 8, "cached_in": 0.4, "cache_write": 10, "cache_write_1h": null, "out": 40 }
+		}
+	],
+	"gem": [
+		{
+			"name": "neon",
+			"draw": false,
+			"review": false,
+			"id": "gemini-4-neon",
+			"quota_group": "gemini",
+			"tier": ["standard", "strong"],
+			"usd_per_mtok": { "in": 3, "cached_in": 0.15, "cache_write": null, "cache_write_1h": null, "out": 15 }
+		},
+		{
+			"name": "hydrogen",
+			"draw": true,
+			"review": true,
+			"id": "gemini-4-hydrogen",
+			"quota_group": "gemini",
+			"tier": ["standard"],
+			"usd_per_mtok": { "in": 1.5, "cached_in": 0.075, "cache_write": null, "cache_write_1h": null, "out": 7.5 }
+		},
+		{
+			"name": "agy-sonnet",
+			"review": true,
+			"id": "claude-sonnet-5-5",
+			"quota_group": "claude",
+			"efforts": ["low", "medium", "high"],
+			"usd_per_mtok": { "in": 2, "cached_in": 0.2, "cache_write": 2.5, "cache_write_1h": 4, "out": 10 }
+		},
+		{
+			"name": "agy-opus",
+			"draw": false,
+			"review": false,
+			"id": "claude-opus-5-5",
+			"quota_group": "claude",
+			"efforts": ["low", "medium", "high"],
+			"usd_per_mtok": { "in": 4, "cached_in": 0.2, "cache_write": 5, "cache_write_1h": 8, "out": 20 }
+		}
+	]
+}
