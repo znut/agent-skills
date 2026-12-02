@@ -14,7 +14,7 @@
  *
  *   PR_WATCH_DIR     explicit events directory; skips discovery
  *   PR_WATCH_TYPES   comma-separated event types to report
- *                    (default: checks-failure,changes-requested,ready-stale)
+ *                    (default: merged,conflict,checks-failure,changes-requested,ready-stale)
  *
  * With no PR_WATCH_DIR the extension looks for `<state_dir>/gh-status/events`,
  * taking `state_dir` from the working directory's `.agent/local.env`. Nothing
@@ -30,7 +30,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
-const DEFAULT_TYPES = ["merged", "checks-failure", "changes-requested", "ready-stale"]
+const DEFAULT_TYPES = ["merged", "conflict", "checks-failure", "changes-requested", "ready-stale"]
 
 export interface TimelineEntry {
 	at?: string

@@ -39,7 +39,7 @@ at `session_shutdown`.
 | Variable         | Default                                              | Meaning                                         |
 | ---------------- | ---------------------------------------------------- | ----------------------------------------------- |
 | `PR_WATCH_DIR`   | discovered                                           | Events directory; set it to skip discovery      |
-| `PR_WATCH_TYPES` | `merged,checks-failure,changes-requested,ready-stale`| Event types worth reporting                     |
+| `PR_WATCH_TYPES` | `merged,conflict,checks-failure,changes-requested,ready-stale`| Event types worth reporting                     |
 
 With no `PR_WATCH_DIR`, the extension reads `state_dir` from the working
 directory's `.agent/local.env` and looks for `<state_dir>/gh-status/events`. A
