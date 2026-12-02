@@ -7,10 +7,10 @@ pr-watch: #8318 checks-failure
 pr-watch: #8320 changes-requested — znut: Body is 17 lines; cap 15
 ```
 
-A CI failure, a review asking for changes, or a ready PR gone stale arrives as a
-follow-up message, so it never cuts into a turn. Merges and successes stay
-silent: the human reports those, and a watcher that announces every green check
-costs context all session.
+A merge, a CI failure, a review asking for changes, or a ready PR gone stale
+arrives as a follow-up message, so it never cuts into a turn. A merge is
+reported so the agent never asks for one that already happened; green checks
+and approvals stay silent, since announcing them costs context all session.
 
 The extension reads per-PR JSONL timeline files written by a repo's own PR
 poller, one line per event:
@@ -39,7 +39,7 @@ at `session_shutdown`.
 | Variable         | Default                                              | Meaning                                         |
 | ---------------- | ---------------------------------------------------- | ----------------------------------------------- |
 | `PR_WATCH_DIR`   | discovered                                           | Events directory; set it to skip discovery      |
-| `PR_WATCH_TYPES` | `checks-failure,changes-requested,ready-stale`       | Event types worth reporting                     |
+| `PR_WATCH_TYPES` | `merged,checks-failure,changes-requested,ready-stale`| Event types worth reporting                     |
 
 With no `PR_WATCH_DIR`, the extension reads `state_dir` from the working
 directory's `.agent/local.env` and looks for `<state_dir>/gh-status/events`. A

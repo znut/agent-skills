@@ -30,7 +30,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
-const DEFAULT_TYPES = ["checks-failure", "changes-requested", "ready-stale"]
+const DEFAULT_TYPES = ["merged", "checks-failure", "changes-requested", "ready-stale"]
 
 export interface TimelineEntry {
 	at?: string
