@@ -45,6 +45,8 @@ export interface Finding {
 	type: string
 	at: number
 	detail: string
+	/** Repeats of a state, such as a PR still stale, carry no sha and report once. */
+	key: string
 }
 
 /** Parse one PR timeline file into the findings worth reporting. */
@@ -71,7 +73,7 @@ export function findings(
 		if (!Number.isFinite(at) || at < opts.since) continue
 		const first = entry.body?.split("\n").find((part) => part.trim())
 		const detail = [entry.actor, first?.slice(0, 160)].filter(Boolean).join(": ")
-		out.push({ pr, type: entry.type, at, detail })
+		out.push({ pr, type: entry.type, at, detail, key: `${pr}:${entry.type}:${entry.sha ?? ""}` })
 	}
 	return out
 }
@@ -118,9 +120,8 @@ export default function (pi: ExtensionAPI) {
 			return
 		}
 		for (const found of findings(file, text, { types, since, only })) {
-			const key = `${found.pr}:${found.type}:${found.at}`
-			if (reported.has(key)) continue
-			reported.add(key)
+			if (reported.has(found.key)) continue
+			reported.add(found.key)
 			pi.sendUserMessage(`pr-watch: #${found.pr} ${found.type}${found.detail ? ` — ${found.detail}` : ""}`, {
 				deliverAs: "followUp",
 			})
