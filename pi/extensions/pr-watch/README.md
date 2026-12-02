@@ -1,0 +1,58 @@
+# pr watch
+
+Reports pull-request trouble into the session, without polling:
+
+```
+pr-watch: #8318 checks-failure
+pr-watch: #8320 changes-requested — znut: Body is 17 lines; cap 15
+```
+
+A CI failure, a review asking for changes, or a ready PR gone stale arrives as a
+follow-up message, so it never cuts into a turn. Merges and successes stay
+silent: the human reports those, and a watcher that announces every green check
+costs context all session.
+
+The extension reads per-PR JSONL timeline files written by a repo's own PR
+poller, one line per event:
+
+```
+events/pr-8318.log → {"at":"2026-12-02T05:37:37.797Z","type":"checks-failure","sha":"7248437"}
+```
+
+Any producer writing that shape works. A line with no `at`, an unknown type, or
+an event older than the session start is skipped.
+
+## Install
+
+Symlink into pi's extension dir (same pattern as the sibling extensions):
+
+```bash
+mkdir -p ~/.pi/agent/extensions/pr-watch
+ln -sf "$PWD/index.ts" ~/.pi/agent/extensions/pr-watch/index.ts
+```
+
+Then `/reload` (or restart pi). The watcher starts at `session_start` and stops
+at `session_shutdown`.
+
+## Configuration
+
+| Variable         | Default                                              | Meaning                                         |
+| ---------------- | ---------------------------------------------------- | ----------------------------------------------- |
+| `PR_WATCH_DIR`   | discovered                                           | Events directory; set it to skip discovery      |
+| `PR_WATCH_TYPES` | `checks-failure,changes-requested,ready-stale`       | Event types worth reporting                     |
+
+With no `PR_WATCH_DIR`, the extension reads `state_dir` from the working
+directory's `.agent/local.env` and looks for `<state_dir>/gh-status/events`. A
+repo without that file, or without that directory, leaves the extension quiet.
+
+## Command
+
+`/pr-watch 8318 8320` reports only those PRs; `/pr-watch` with no argument
+restores every PR in the directory. Use it when a repo has more open PRs than
+you are responsible for.
+
+## Test
+
+```bash
+bun test pi/extensions/pr-watch/index.test.ts
+```
