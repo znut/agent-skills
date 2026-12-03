@@ -9,6 +9,14 @@
  * % = used, reset times in local tz. The segment turns warning-colored when a
  * window has <=15% left. Polls every QUOTA_POLL_SECONDS (default 60) plus a
  * throttled refresh after each agent turn.
+ *
+ * It also shows the Antigravity gemini and Claude+GPT pools from the draw's
+ * cached snapshot, as ~/.claude/hooks/statusline.sh does, with no network:
+ *
+ *   gem 5h:86%(3pm) wk:47%(sat 3pm) agy-c wk:100%(sat 5am)
+ *
+ * The cache is $EZOPD_STATE_DIR/providers/agy-quota.json (default state dir
+ * ~/src/ez-opd/state). A missing or unreadable cache shows nothing.
  */
 
 import * as fs from "node:fs";
@@ -20,6 +28,8 @@ const STATUS_KEY = "plan-quota";
 const OPENAI_USAGES_URL = "https://chatgpt.com/backend-api/wham/usage";
 const FETCH_TIMEOUT_MS = 10_000;
 const TURN_REFRESH_MIN_MS = 20_000;
+const AGY_STATUS_KEY = "plan-quota-agy";
+const AGY_REREAD_MS = 30_000;
 
 interface QuotaWindow {
 	used: number;
@@ -208,6 +218,119 @@ export function lowestRemainingPct(snap: QuotaSnapshot): number {
 	return min;
 }
 
+// --- Antigravity pools: the draw's cached snapshot, read like statusline.sh ---
+
+export interface AgyWindow {
+	pct: number;
+	/** Reset as epoch seconds; absent when unknown or already past. */
+	reset?: number;
+}
+
+export interface AgyPool {
+	label: string;
+	five?: AgyWindow;
+	week?: AgyWindow;
+}
+
+const AGY_POOLS = [
+	{ key: "gemini", label: "gem" },
+	{ key: "claude", label: "agy-c" },
+] as const;
+
+export function agyQuotaPath(env: NodeJS.ProcessEnv = process.env): string {
+	const stateDir =
+		env.EZOPD_STATE_DIR || path.join(os.homedir(), "src", "ez-opd", "state");
+	return path.join(stateDir, "providers", "agy-quota.json");
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function finiteNum(v: unknown): number | null {
+	if (typeof v === "number") return Number.isFinite(v) ? v : null;
+	if (typeof v === "string" && v.trim() !== "") {
+		const n = Number(v);
+		return Number.isFinite(n) ? n : null;
+	}
+	return null;
+}
+
+function parseAgyWindow(v: unknown, nowSec: number): AgyWindow | undefined {
+	if (!isObject(v)) return undefined;
+	const used = finiteNum(v.used);
+	if (used === null) return undefined;
+	const reset = finiteNum(v.reset);
+	// A reset no Date can hold shows no time, as `date -r` prints nothing for it.
+	const resetSec =
+		reset === null || Number.isNaN(new Date(reset * 1000).getTime()) ? null : Math.trunc(reset);
+	// A window that already reset reads 0, not the stale snapshot.
+	if (resetSec !== null && resetSec <= nowSec) return { pct: 0 };
+	return resetSec === null ? { pct: used } : { pct: used, reset: resetSec };
+}
+
+/** The gemini then Claude+GPT pools in the snapshot; a cache with no `groups` is the gemini pool alone. */
+export function parseAgyQuota(payload: unknown, nowSec: number): AgyPool[] {
+	if (!isObject(payload)) return [];
+	const pools: AgyPool[] = [];
+	for (const { key, label } of AGY_POOLS) {
+		const group = isObject(payload.groups)
+			? payload.groups[key]
+			: payload.groups == null && key === "gemini"
+				? payload
+				: undefined;
+		if (!isObject(group)) continue;
+		const five = parseAgyWindow(group.five, nowSec);
+		const week = parseAgyWindow(group.week, nowSec);
+		if (!five && !week) continue;
+		pools.push({ label, ...(five ? { five } : {}), ...(week ? { week } : {}) });
+	}
+	return pools;
+}
+
+export function readAgyQuota(file = agyQuotaPath(), nowMs = Date.now()): AgyPool[] {
+	try {
+		return parseAgyQuota(JSON.parse(fs.readFileSync(file, "utf-8")), Math.floor(nowMs / 1000));
+	} catch {
+		return [];
+	}
+}
+
+/** statusline.sh's `date '+%-I%p'` (5h) and `'+%a %-I%p'` (weekly), lowercased, local tz. */
+function fmtAgyReset(epochSec: number, withWeekday: boolean): string {
+	const d = new Date(epochSec * 1000);
+	const parts = new Intl.DateTimeFormat("en-US", {
+		hour: "numeric",
+		hour12: true,
+		...(withWeekday ? { weekday: "short" as const } : {}),
+	}).formatToParts(d);
+	const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+	const time = `${get("hour")}${get("dayPeriod")}`.toLowerCase();
+	return withWeekday ? `${get("weekday").toLowerCase()} ${time}` : time;
+}
+
+/** printf '%.0f': a tie rounds to the even integer. */
+export function roundPct(v: number): number {
+	const r = Math.round(v);
+	return Math.abs(v % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+function fmtAgyWindow(label: string, w: AgyWindow, withWeekday: boolean): string {
+	const reset = w.reset === undefined ? "" : `(${fmtAgyReset(w.reset, withWeekday)})`;
+	return `${label}:${roundPct(w.pct)}%${reset}`;
+}
+
+export function formatAgyPool(pool: AgyPool): string {
+	const parts = [pool.label];
+	if (pool.five) parts.push(fmtAgyWindow("5h", pool.five, false));
+	if (pool.week) parts.push(fmtAgyWindow("wk", pool.week, true));
+	return parts.join(" ");
+}
+
+function agyPoolHot(pool: AgyPool): boolean {
+	return [pool.five, pool.week].some((w) => w !== undefined && roundPct(w.pct) >= 85);
+}
+
 export default function (pi: ExtensionAPI) {
 	let timer: ReturnType<typeof setInterval> | null = null;
 	let lastFetch = 0;
@@ -233,6 +356,23 @@ export default function (pi: ExtensionAPI) {
 		ui.setStatus(
 			STATUS_KEY,
 			renderProvider("oai", openai),
+		);
+	};
+
+	let agyTimer: ReturnType<typeof setInterval> | null = null;
+	const renderAgy = () => {
+		if (!ui) return;
+		const pools = readAgyQuota();
+		ui.setStatus(
+			AGY_STATUS_KEY,
+			pools.length === 0
+				? undefined
+				: pools
+						.map((pool) => {
+							const text = formatAgyPool(pool);
+							return agyPoolHot(pool) ? ui!.theme.fg("warning", text) : text;
+						})
+						.join(" "),
 		);
 	};
 
@@ -298,6 +438,8 @@ export default function (pi: ExtensionAPI) {
 		const configuredPollSeconds = process.env.QUOTA_POLL_SECONDS ?? 60;
 		const pollSec = Math.max(0, Number(configuredPollSeconds) || 0);
 		if (pollSec > 0) timer = setInterval(() => void refresh(), pollSec * 1000);
+		renderAgy();
+		agyTimer = setInterval(renderAgy, AGY_REREAD_MS);
 	});
 
 	pi.on("after_provider_response", (event, ctx) => {
@@ -311,6 +453,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_end", () => {
+		renderAgy();
 		if (!ui || Date.now() - lastFetch < TURN_REFRESH_MIN_MS) return;
 		void refresh();
 	});
@@ -318,7 +461,10 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => {
 		if (timer) clearInterval(timer);
 		timer = null;
+		if (agyTimer) clearInterval(agyTimer);
+		agyTimer = null;
 		if (ui) ui.setStatus(STATUS_KEY, undefined);
+		if (ui) ui.setStatus(AGY_STATUS_KEY, undefined);
 		ui = null;
 	});
 }
