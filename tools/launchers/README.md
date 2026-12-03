@@ -27,6 +27,21 @@ uses, not from a throwaway worktree: the links point at the clone.
 
 `reap-worktree.sh` and `watch-wait.sh` are libraries the launchers source.
 
+## Worker contract
+
+The file passed to `spawn-worker --prompt-file` must include the absolute path
+`$AGENT_WORKTREES_DIR/<task>`. For a sibling repository, dispatch from that
+checkout with `AGENT_WORKTREES_DIR` set to its absolute worktrees directory.
+Use this contract shape.
+
+```text
+Work on #N, lane L. Worktree <abs path>, detached at origin/main <sha>; branch <b>. Follow AGENTS.md.
+```
+
+`WORKTREE_PATH_REQUIRED` names the expected path and stops the dispatch before
+it draws a provider or creates a worktree or run record. The same check runs
+with `--dry-run`. The launcher passes the contract through verbatim.
+
 ## Run records
 
 `spawn-worker` and the child runners write the run record

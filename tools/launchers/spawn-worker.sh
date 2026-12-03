@@ -54,6 +54,22 @@ case "$task_size" in s | m | l | xl) ;; *) die "--size must be s, m, l or xl" ;;
 [[ -n "$prompt_file" ]] || die "--prompt-file is required"
 [[ -s "$prompt_file" ]] || die "--prompt-file \"$prompt_file\" not found or empty"
 prompt_file="$(cd "$(dirname "$prompt_file")" && pwd -P)/$(basename "$prompt_file")"
+[[ -n "$AGENT_WORKTREES_DIR" ]] || die "worktrees dir unresolved (run inside a git checkout)"
+[[ "$AGENT_WORKTREES_DIR" == /* ]] || die "AGENT_WORKTREES_DIR must be absolute"
+worktree="${AGENT_WORKTREES_DIR%/}/$task"
+
+contract_has_worktree() {
+	local line before="(^|[[:space:]\"'\`<(])" after="($|[[:space:]\"'\`>)]|[.,;:]($|[[:space:]]))"
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		if [[ "$line" =~ $before"$worktree"$after ]]; then
+			return 0
+		fi
+	done < "$prompt_file"
+	return 1
+}
+
+contract_has_worktree || die "WORKTREE_PATH_REQUIRED: contract must contain $worktree"$'\n'"Work on #N, lane L. Worktree <abs path>, detached at origin/main <sha>; branch <b>. Follow AGENTS.md."
+
 ticket="$(sed -n 's/^Work on #\([0-9][0-9]*\).*/\1/p' "$prompt_file" | head -n1)"
 if [[ -n "$gpt" ]]; then
 	model_id oai "$gpt" > /dev/null 2>&1 || die "--gpt must be one of: $(model_names oai | paste -sd, -)"
@@ -76,7 +92,7 @@ esac
 ensure_worktree() {
 	mkdir -p "$out"
 	require_free_record "$out" || exit 1
-	cwd="${AGENT_WORKTREES_DIR:?spawn-worker: worktrees dir unresolved (run inside a git checkout)}/$task"
+	cwd="$worktree"
 	if [[ ! -d "$cwd" ]]; then
 		cwd="$(printf '{"name":"%s"}' "$task" | bash "$SCRIPT_DIR/worktree-create.sh" 2> "$out/worktree-create.log")" \
 			|| die "worktree-create.sh failed for \"$task\": $(cat "$out/worktree-create.log")"
@@ -130,9 +146,8 @@ native_line() {
 
 compatible_review=""
 if [[ -n "${AGENT_AUTHOR_GUARD_FILE:-}" ]]; then
-	target="${AGENT_WORKTREES_DIR:-}/$task"
-	if [[ -n "${AGENT_WORKTREES_DIR:-}" && -d "$target" ]]; then
-		compatible_review="$(test -f "$target/$AGENT_AUTHOR_GUARD_FILE" && echo yes || true)"
+	if [[ -d "$worktree" ]]; then
+		compatible_review="$(test -f "$worktree/$AGENT_AUTHOR_GUARD_FILE" && echo yes || true)"
 	else
 		base="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
 		compatible_review="$(git cat-file -e "$base:$AGENT_AUTHOR_GUARD_FILE" 2>/dev/null && echo yes || true)"

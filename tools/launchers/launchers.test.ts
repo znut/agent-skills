@@ -114,13 +114,52 @@ describe("heavy-slot", () => {
 	});
 });
 
-describe("spawn-worker --dry-run", () => {
+describe("spawn-worker", () => {
+	test("refuses missing and different worktree paths before creating a worktree or run record", () => {
+		const w = world();
+		w.fake("codex", "exit 1");
+		w.fake("agy", "exit 1");
+		const prompt = path.join(w.root, "prompt.md");
+		const worktree = path.join(w.worktrees, "t1");
+		const args = ["--task", "t1", "--class", "docs", "--size", "s", "--prompt-file", prompt];
+		fs.writeFileSync(prompt, "Work on #12, lane platform. Follow AGENTS.md.\n");
+		for (const mode of [[], ["--dry-run"], ["--agent", "worker-low", "--gpt", oaiModel]]) {
+			const r = w.run("spawn-worker.sh", [...args, ...mode]);
+			expect(r.status).toBe(1);
+			expect(r.stderr).toContain("WORKTREE_PATH_REQUIRED");
+			expect(r.stderr).toContain(`contract must contain ${worktree}\n`);
+			expect(r.stdout).toBe("");
+		}
+		fs.writeFileSync(prompt, `Work on #12, lane platform. Worktree ${worktree}-other, detached at origin/main abc123; branch feat/t1. Follow AGENTS.md.\n`);
+		expect(w.run("spawn-worker.sh", args).stderr).toContain("WORKTREE_PATH_REQUIRED");
+		expect(fs.readdirSync(w.runtime)).toEqual([]);
+		expect(fs.existsSync(w.worktrees)).toBe(false);
+	});
+
+	test("accepts a sibling worktree path and preserves the native prompt verbatim", () => {
+		const w = world();
+		w.fake("codex", "exit 1");
+		w.fake("agy", "exit 1");
+		const siblingWorktrees = path.join(w.root, "sibling repo-worktrees");
+		const worktree = path.join(siblingWorktrees, "t1");
+		git(w.repo, "worktree", "add", "--detach", worktree, "origin/main");
+		const prompt = path.join(w.root, "prompt.md");
+		const contract = `Work on #12, lane platform. Worktree ${worktree}, detached at origin/main abc123; branch feat/t1. Follow AGENTS.md.`;
+		fs.writeFileSync(prompt, contract);
+		const r = w.run("spawn-worker.sh", ["--task", "t1", "--class", "docs", "--size", "s", "--prompt-file", prompt], {
+			env: { AGENT_WORKTREES_DIR: siblingWorktrees, AGENT_DRAW_SEED: "x" },
+		});
+		expect(r.status).toBe(0);
+		expect(r.stdout).toContain(`worktree=${worktree} prompt=`);
+		expect(fs.readFileSync(path.join(w.runtime, "run-records", "t1", "prompt"), "utf-8")).toBe(contract);
+	});
+
 	test("draws a cell and counts the running workers against the caps", () => {
 		const w = world();
 		w.fake("codex", "exit 1");
 		w.fake("agy", "exit 1");
 		const prompt = path.join(w.root, "prompt.md");
-		fs.writeFileSync(prompt, "Work on #12\n");
+		fs.writeFileSync(prompt, `Work on #12, lane platform. Worktree ${w.worktrees}/t1, detached at origin/main abc123; branch feat/t1. Follow AGENTS.md.\n`);
 		const child = spawn("sleep", ["30"], { stdio: "ignore" });
 		const sleeper = String(child.pid);
 		try {
@@ -247,7 +286,7 @@ describe("repos sharing one state", () => {
 	test("a dispatch onto a live run record leaves that record alone", () => {
 		const w = world();
 		const prompt = path.join(w.root, "prompt.md");
-		fs.writeFileSync(prompt, "Work on #12\n");
+		fs.writeFileSync(prompt, `Work on #12, lane platform. Worktree ${w.worktrees}/setup, detached at origin/main abc123; branch feat/setup. Follow AGENTS.md.\n`);
 		const child = spawn("sleep", ["30"], { stdio: "ignore" });
 		const out = path.join(w.runtime, "run-records", "setup");
 		try {
