@@ -20,6 +20,7 @@ Independent, invoked by the user:
 | `tech-debt`   | Weekly debt revisit: gathers friction signals, settles candidates with the user, and cuts tickets.  |
 | `intake`      | Stakeholder interview on the stakeholder's own machine, filed as issues. See `intake/INSTALL.md`.   |
 | `pm-v2`       | Product manager: settles choices with the user, locks the mock, starts a worker on a ready ticket.  |
+| `upload-screenshot` | Uploads synthetic UI screenshots to R2 and prints Markdown for the PR body. |
 
 Composed on top of `comm` and `orchestrate`:
 
@@ -43,6 +44,30 @@ you use:
 - Codex: `~/.codex/skills/`
 
 A link lets a pull in this repo update the installed skill at once.
+
+In cloud environments, install the agent-skills skills in the environment's
+setup script using the same links for the harness that runs the task.
+
+## Upload screenshot
+
+Run [`upload-screenshot/upload-screenshot.sh`](upload-screenshot/upload-screenshot.sh)
+from the target checkout. It accepts `<pr-number> <image-file> [label]` or
+`--pair <pr-number> <before-image> <after-image> [label-prefix]`. It needs
+Bun and one image converter (`cwebp`, ImageMagick, or macOS `sips`). It prints
+the public URL and Markdown. Upload only synthetic screenshots.
+
+- Set `R2_ACCOUNT_ID`, `R2_BUCKET`, and `R2_PUBLIC_HOST` (a hostname without a
+  scheme). Provide `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` together.
+- Environment values take precedence. On a laptop, the script reads missing
+  values from `~/.config/<repo>/r2-screenshots.env`, a shell assignment file.
+  `<repo>` is the repository name in the checkout's GitHub `origin`. If that
+  file is absent, the script uses the legacy `~/.config/ezopd-r2-screenshots.env`.
+- On macOS, if neither credential is set in the environment or config file,
+  the script reads the two named credential accounts from the
+  `<repo>-r2-screenshots` Keychain service. EZ-OPD services and the legacy
+  config use the existing `ezopd-r2-screenshots` service.
+- In cloud tasks, inject all five variables in the environment. Set the
+  credentials in the environment's secret settings.
 
 ## Set up a repo
 
