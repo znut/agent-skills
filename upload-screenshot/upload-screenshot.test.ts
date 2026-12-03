@@ -69,7 +69,6 @@ test("uses all five environment values without a GitHub remote or local config",
 test("takes missing values from the GitHub repository config and keeps environment overrides", () => {
 	git("remote", "set-url", "origin", "https://github.com/test-owner/test-repo");
 	writeConfig("test-repo/r2-screenshots.env");
-	writeConfig("ezopd-r2-screenshots.env", { ...settings, R2_BUCKET: "legacy-bucket" });
 	const result = run(["pr-42", "after.png", "Example Label"], {
 		R2_ACCOUNT_ID: "env-account",
 		R2_PUBLIC_HOST: "env.example",
@@ -81,8 +80,8 @@ test("takes missing values from the GitHub repository config and keeps environme
 	);
 });
 
-test("falls back to legacy config and publishes before and after URLs", () => {
-	writeConfig("ezopd-r2-screenshots.env");
+test("publishes before and after URLs using the repository config", () => {
+	writeConfig("test-repo/r2-screenshots.env");
 	const result = run(["--pair", "42", "before.png", "after.png", "Example"]);
 	expect(result.exitCode).toBe(0);
 	expect(result.stdout.toString()).toContain("![Example-before](https://config.example/pr-42/test-uuid-example-before.webp)");
@@ -90,23 +89,24 @@ test("falls back to legacy config and publishes before and after URLs", () => {
 	expect(readFileSync(calls, "utf8").trimEnd().split("\n")).toHaveLength(2);
 });
 
-test("uses the existing EZ-OPD Keychain service after the config file moves", () => {
-	git("remote", "set-url", "origin", "git@github.com:EZ-OPD/ez-opd-services.git");
-	mkdirSync(join(dir, ".config", "ez-opd-services"));
-	writeConfig("ez-opd-services/r2-screenshots.env", {
+test("requires the repository config when only the legacy file is present", () => {
+	writeConfig("ezopd-r2-screenshots.env");
+	const result = run(["42", "after.png"]);
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain(join(dir, ".config", "test-repo", "r2-screenshots.env"));
+	expect(existsSync(calls)).toBe(false);
+});
+
+test("requires credentials in the environment or repository config", () => {
+	writeConfig("test-repo/r2-screenshots.env", {
 		R2_ACCOUNT_ID: "config-account",
 		R2_BUCKET: "config-bucket",
 		R2_PUBLIC_HOST: "config.example",
 	});
-	writeFileSync(join(dir, "bin", "security"), `#!/usr/bin/env bash
-[[ "$1 $2 $3 $4 $6" == 'find-generic-password -s ezopd-r2-screenshots -a -w' ]] || exit 1
-printf '%s\\n' "keychain-$5"
-`, { mode: 0o755 });
 	const result = run(["42", "after.png"]);
-	expect(result.exitCode).toBe(0);
-	expect(readFileSync(calls, "utf8")).toBe(
-		"https://config-account.r2.cloudflarestorage.com config-bucket keychain-R2_ACCESS_KEY_ID keychain-R2_SECRET_ACCESS_KEY\n",
-	);
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain("R2_ACCESS_KEY_ID");
+	expect(existsSync(calls)).toBe(false);
 });
 
 test("refuses an incomplete injected credential pair", () => {

@@ -45,13 +45,6 @@ check_credential_pair() {
 	fi
 }
 
-keychain_read() {
-	local v
-	v="$(security find-generic-password -s "$STEM" -a "$1" -w 2>/dev/null)" && [ -n "$v" ] \
-		|| die "missing keychain item: service $STEM, account $1 — store it: security add-generic-password -U -s $STEM -a $1 -w"
-	printf '%s' "$v"
-}
-
 check_credential_pair
 if [[ -z "${R2_ACCOUNT_ID:-}" || -z "${R2_BUCKET:-}" || -z "${R2_PUBLIC_HOST:-}" || -z "${R2_ACCESS_KEY_ID:-}" ]]; then
 	REMOTE="$(git remote get-url origin 2>/dev/null || true)"
@@ -60,31 +53,19 @@ if [[ -z "${R2_ACCOUNT_ID:-}" || -z "${R2_BUCKET:-}" || -z "${R2_PUBLIC_HOST:-}"
 		REPO="${BASH_REMATCH[2]%.git}"
 		[[ "$REPO" != "." && "$REPO" != ".." ]] || REPO=""
 	fi
-	LEGACY_CONFIG="$HOME/.config/ezopd-r2-screenshots.env"
-	CONFIG="${REPO:+$HOME/.config/$REPO/r2-screenshots.env}"
-	STEM="${REPO}-r2-screenshots"
-	if [[ ! -f "$CONFIG" && ( -f "$LEGACY_CONFIG" || -z "$CONFIG" ) ]]; then
-		CONFIG="$LEGACY_CONFIG"
-	fi
-	if [[ "$REPO" == ez-opd-services || "$CONFIG" == "$LEGACY_CONFIG" ]]; then
-		STEM="ezopd-r2-screenshots"
-	fi
+	[[ -n "$REPO" ]] || die "set all five R2 variables in the environment or run from a checkout with a GitHub origin"
+	CONFIG="$HOME/.config/$REPO/r2-screenshots.env"
 
 	R2_ACCOUNT_ID="${R2_ACCOUNT_ID:-$(config_value R2_ACCOUNT_ID)}"
 	R2_BUCKET="${R2_BUCKET:-$(config_value R2_BUCKET)}"
 	R2_PUBLIC_HOST="${R2_PUBLIC_HOST:-$(config_value R2_PUBLIC_HOST)}"
+	R2_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:-$(config_value R2_ACCESS_KEY_ID)}"
+	R2_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:-$(config_value R2_SECRET_ACCESS_KEY)}"
 	: "${R2_ACCOUNT_ID:?set R2_ACCOUNT_ID in the environment or $CONFIG}"
 	: "${R2_BUCKET:?set R2_BUCKET in the environment or $CONFIG}"
 	: "${R2_PUBLIC_HOST:?set R2_PUBLIC_HOST in the environment or $CONFIG}"
-
-	R2_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:-$(config_value R2_ACCESS_KEY_ID)}"
-	R2_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:-$(config_value R2_SECRET_ACCESS_KEY)}"
-	check_credential_pair
-	if [[ -z "$R2_ACCESS_KEY_ID" ]]; then
-		command -v security >/dev/null || die "set both R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in the environment or $CONFIG"
-		R2_ACCESS_KEY_ID="$(keychain_read R2_ACCESS_KEY_ID)"
-		R2_SECRET_ACCESS_KEY="$(keychain_read R2_SECRET_ACCESS_KEY)"
-	fi
+	: "${R2_ACCESS_KEY_ID:?set R2_ACCESS_KEY_ID in the environment or $CONFIG}"
+	: "${R2_SECRET_ACCESS_KEY:?set R2_SECRET_ACCESS_KEY in the environment or $CONFIG}"
 fi
 
 TMP="$(mktemp -d)"
