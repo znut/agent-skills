@@ -232,8 +232,49 @@ manager_row() {
 		+ if $reason != "" then {reason: $reason} else {} end')"
 }
 
+review_row() {
+	local branch="$1" carried_from="$2" base="$3" sha common verdicts history c f rounds=0 blocks=0 hit blocked task task_class="" diff
+	local reviewed=()
+	sha="$(git rev-parse --verify "refs/heads/$branch" 2>/dev/null)" || return 0
+	common="$(git rev-parse --path-format=absolute --git-common-dir)" || return 0
+	verdicts="$common/.review-verdicts"
+	history="$common/.review-gate/${branch//\//__}.reviewed"
+	while IFS= read -r c; do
+		hit=0 blocked=0
+		for f in "$verdicts/$c"-*.md; do
+			[[ -f "$f" ]] || continue
+			hit=1
+			[[ "$(head -n1 "$f")" != BLOCK ]] || blocked=1
+		done
+		rounds=$((rounds + hit))
+		blocks=$((blocks + blocked))
+		[[ "$hit" != 1 ]] || reviewed+=("$c")
+	done < <(
+		{
+			git rev-list "$sha" ${carried_from:+"$carried_from"} "^$base"
+			if [[ -f "$history" ]]; then cat "$history"; fi
+		} | awk 'NF && !seen[$0]++'
+	)
+	if [[ "$rounds" -gt 0 ]]; then
+		printf '%s\n' "${reviewed[@]}" > "$history"
+	fi
+	diff="$(git diff --shortstat "$base" "$sha" 2>/dev/null \
+		| jq -Rc '{files: (capture("(?<n>[0-9]+) file").n // "0" | tonumber), insertions: (capture("(?<n>[0-9]+) insertion").n // "0" | tonumber),
+			deletions: (capture("(?<n>[0-9]+) deletion").n // "0" | tonumber)}')"
+	task="$(basename "$(git rev-parse --show-toplevel)")"
+	task_class="$(read_file "$(run_record_for "$task")/class")"
+	append "$(jq -cn --arg branch "$branch" --arg task "$task" --arg sha "$sha" --arg class "$task_class" \
+		--arg size "$(read_file "$(run_record_for "$task")/size")" --arg ticket "$(record_ticket "$task")" \
+		--argjson rounds "$rounds" --argjson blocks "$blocks" --argjson diff "${diff:-null}" '
+		{ts: (now | todate), kind: "review", task: $task, branch: $branch,
+			task_class: ($class | select(. != "") // null), task_size: ($size | select(. != "") // null),
+			ticket: ($ticket | tonumber? // null),
+			sha: $sha, rounds: $rounds, blocks: $blocks, diff: $diff}')"
+}
+
 case "${1:-}" in
 	child) [[ -d "${2:-}" ]] && child_row "$2" ;;
+	review) [[ -n "${2:-}" && -n "${4:-}" ]] && review_row "$2" "$3" "$4" ;;
 	tl-return)
 		if [[ -n "${2:-}" && "${3:-}" == --reason && "${4:-}" =~ ^(bounce|stop|question)$ ]]; then manager_row tl_return "$2" "$4"
 		else echo "Usage: model-runs.sh tl-return <branch> --reason bounce|stop|question" >&2; fi

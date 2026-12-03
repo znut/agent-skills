@@ -297,3 +297,131 @@ describe("cleanup-worktrees", () => {
 		expect(patches[0]).toMatch(/^proj-dirty-[0-9a-f]{8}\.patch$/);
 	});
 });
+
+describe("review commands", () => {
+	test("runs a plain review and reuses the child-published verdict", () => {
+		const w = world();
+		const base = git(w.repo, "rev-parse", "HEAD");
+		git(w.repo, "switch", "-c", "feat/review");
+		fs.writeFileSync(path.join(w.repo, "a.txt"), "changed\n");
+		git(w.repo, "commit", "-am", "change");
+		const head = git(w.repo, "rev-parse", "HEAD");
+		const reviewDir = path.join(w.repo, ".git");
+		const verdict = path.join(reviewDir, ".review-verdicts", `${head}-${base}-code.md`);
+		const brief = path.join(reviewDir, ".review-briefs", `${head}-${base}-code.md`);
+		const bin = path.join(w.root, "bin");
+		expect(w.run("install.sh", [], { env: { BIN_DIR: bin } }).status).toBe(0);
+		w.fake("claude", `cat > /dev/null
+printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
+		const run = () => spawnSync(path.join(bin, "spawn-reviewer"), [
+			"--sync", "--sha", head, "--cwd", "proj", "--provider", "claude", "--wait", "20",
+		], { cwd: w.root, encoding: "utf-8", env: { ...w.env, AGENT_AUTHOR: "gpt", AGENT_AUTHOR_MODEL: "" } });
+		const first = run();
+		expect(first.stderr).toBe("");
+		expect(first.status).toBe(0);
+		expect(first.stdout).toContain(verdict);
+		expect(fs.readFileSync(brief, "utf-8")).toContain("+changed");
+		expect(fs.readFileSync(brief, "utf-8")).not.toContain("review-checklist.md");
+		expect(fs.readFileSync(verdict, "utf-8")).toMatch(/^PASS\nclaude\/[^\n]+ via claude-child\nConsumers:/);
+		expect(run().status).toBe(0);
+		expect(rows(w.state).filter((row) => row.role === "reviewer")).toHaveLength(1);
+	});
+
+	test("filters a named focus by its pathspecs and marks only after its PASS", () => {
+		const w = world();
+		const base = git(w.repo, "rev-parse", "HEAD");
+		git(w.repo, "switch", "-c", "feat/focused");
+		fs.mkdirSync(path.join(w.repo, "scripts"));
+		fs.writeFileSync(path.join(w.repo, "scripts/review-focuses.sh"), "printf 'audit\\ta.txt\\naudit\\tb.txt\\n'\n");
+		fs.writeFileSync(path.join(w.repo, "scripts/review-grep.sh"), "echo scan-result\n");
+		fs.writeFileSync(path.join(w.repo, "a.txt"), "first file\n");
+		fs.writeFileSync(path.join(w.repo, "b.txt"), "second file\n");
+		git(w.repo, "add", ".");
+		git(w.repo, "commit", "-m", "focused change");
+		const head = git(w.repo, "rev-parse", "HEAD");
+		const bin = path.join(w.root, "bin");
+		expect(w.run("install.sh", [], { env: { BIN_DIR: bin } }).status).toBe(0);
+		w.fake("claude", "exit 1");
+		const review = (name: string, args: string[]) => spawnSync(path.join(bin, name), args, {
+			cwd: w.repo, encoding: "utf-8", env: { ...w.env, AGENT_AUTHOR: "gpt", AGENT_AUTHOR_MODEL: "", BRANCH_BASE: base },
+		});
+		expect(review("review-focuses", [base, head]).stdout).toBe("audit\ta.txt\naudit\tb.txt\n");
+		const brief = review("spawn-reviewer", ["--dry-run", "--sync", "--cwd", ".", "--sha", head, "--provider", "claude"]);
+		expect(brief.status).toBe(0);
+		const key = `${head}-${base}`;
+		const briefs = path.join(w.repo, ".git/.review-briefs");
+		const contents = fs.readFileSync(path.join(briefs, `${key}-audit.md`), "utf-8");
+		expect(contents).toContain("+first file");
+		expect(contents).toContain("+second file");
+		expect(contents).not.toContain("diff --git a/scripts/");
+		expect(fs.readFileSync(path.join(briefs, `${key}-added-lines.txt`), "utf-8")).toBe("scan-result\n");
+		expect(review("review-mark", ["feat/focused"]).stderr).toContain("missing audit PASS");
+		const response = path.join(w.root, "response.md");
+		fs.writeFileSync(response, "PASS\nConsumers:\n- none\n");
+		expect(review("write-verdict", [head, base, "audit", response]).status).toBe(0);
+		expect(review("review-mark", ["feat/focused"]).status).toBe(0);
+		expect(rows(w.state).at(-1)).toMatchObject({ kind: "review", sha: head, rounds: 1, blocks: 0 });
+		expect(fs.readFileSync(path.join(w.repo, ".git/.review-gate/feat__focused"), "utf-8").trim()).toBe(head);
+	});
+});
+
+test("review-claude gives a restricted reviewer its inputs in a repo without rule files", () => {
+	const w = world();
+	const base = git(w.repo, "rev-parse", "HEAD");
+	const checkout = path.join(w.root, "native");
+	git(w.repo, "worktree", "add", "-b", "feat/native", checkout);
+	fs.writeFileSync(path.join(checkout, "a.txt"), "native change\n");
+	git(checkout, "commit", "-am", "change");
+	const head = git(checkout, "rev-parse", "HEAD");
+	const contract = path.join(w.root, "contract.md");
+	const comm = path.join(w.root, "comm.md");
+	fs.writeFileSync(contract, "Review the committed change.\n");
+	fs.writeFileSync(comm, "Return the verdict.\n");
+	w.fake("claude", `set -euo pipefail
+if [[ "$*" == "auth status --json" ]]; then
+	echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","apiProvider":"firstParty"}'
+	exit
+fi
+run="" prompt="" session="" restricted=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--add-dir) run="$2"; shift ;;
+		--session-id) session="$2"; shift ;;
+		--restricted) restricted=1 ;;
+		-p) prompt="$2"; shift ;;
+	esac
+	shift
+done
+[[ "$restricted" == 1 && "$run" == "$EXPECTED_REVIEW_ROOT/$session" ]]
+test -s "$run/diff.patch"
+test -s "$run/rules/comm.md"
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/fixture"
+jq -cn --arg session "$session" --arg cwd "$PWD" --arg prompt "$prompt" '
+	{type:"user", sessionId:$session, cwd:$cwd, message:{content:$prompt}},
+	{type:"assistant", sessionId:$session, cwd:$cwd, effort:"high", message:{model:"claude-sonnet-test"}},
+	{type:"agent-setting", sessionId:$session, agentSetting:"codex-reviewer"}
+' > "$CLAUDE_CONFIG_DIR/projects/fixture/$session.jsonl"
+jq -cn --arg session "$session" '{
+	session_id:$session, is_error:false, subtype:"success", modelUsage:{"claude-sonnet-test":{provider:"firstParty"}},
+	result:"PASS", structured_output:{status:"PASS", consumers:[], findings:[], not_built_yet:[]}
+}'`);
+	const bin = path.join(w.root, "bin");
+	expect(w.run("install.sh", [], { env: { BIN_DIR: bin } }).status).toBe(0);
+	const common = path.join(w.repo, ".git");
+	const native = spawnSync(path.join(bin, "review-claude"), [
+		"--focus", "code", "--worktree", checkout, "--base-sha", base, "--rules-sha", base,
+		"--reviewed-sha", head, "--contract-file", contract, "--comm-file", comm,
+	], {
+		cwd: w.repo, encoding: "utf-8",
+		env: {
+			...w.env, AGENT_AUTHOR: "gpt", AGENT_AUTHOR_MODEL: "",
+			CLAUDE_CONFIG_DIR: path.join(w.root, "claude-config"),
+			EXPECTED_REVIEW_ROOT: path.join(common, ".review-claude", head, "code"),
+		},
+	});
+	expect(native.stderr).toBe("");
+	expect(native.status).toBe(0);
+	expect(JSON.parse(native.stdout)).toMatchObject({ status: "PASS", reviewed_sha: head });
+	const verdict = path.join(common, ".review-verdicts", `${head}-${base}-code.md`);
+	expect(fs.readFileSync(verdict, "utf-8")).toMatch(/^PASS\n.*"provider":"anthropic".*"model":"claude-sonnet-test"/);
+});

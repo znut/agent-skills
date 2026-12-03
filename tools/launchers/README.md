@@ -12,7 +12,7 @@ each provider you draw (`codex`, `agy`, `claude`).
 tools/launchers/install.sh
 ```
 
-Links each entry point into `~/.local/bin` (`BIN_DIR` overrides) without the
+Links each launcher and [review command](../review/README.md) into `~/.local/bin` (`BIN_DIR` overrides) without the
 `.sh`, as `boot-report` is linked. Run it from the clone the skills install
 uses, not from a throwaway worktree: the links point at the clone.
 
@@ -58,6 +58,4 @@ worktree when that file exists.
 
 ## Not here yet
 
-The reviewer launcher and verdicts, the hooks that log native Claude runs, and
-the review-panel archive of `cleanup-worktrees` stay with the repos that still
-carry them until their own tickets.
+The hooks that log native Claude runs stay with their repositories.

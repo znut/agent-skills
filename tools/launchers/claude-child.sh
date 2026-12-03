@@ -8,6 +8,7 @@ readonly CLAUDE_CHILD_SCRIPT_DIR
 source "$CLAUDE_CHILD_SCRIPT_DIR/../worker-draw/state-dir.sh"
 source "$CLAUDE_CHILD_SCRIPT_DIR/../worker-draw/worker-caps.sh"
 source "$CLAUDE_CHILD_SCRIPT_DIR/reap-worktree.sh"
+source "$CLAUDE_CHILD_SCRIPT_DIR/../review/lib/publish-verdict.sh"
 
 readonly CLAUDE_ALLOWED_TOOLS="Bash(bun run *),Bash(bun install *),Bash(bunx *),Bash(git *),Bash(bgh *),Bash(gh *),Bash(jq *),Bash(curl *),Read,Edit,Write,Glob,Grep,Agent"
 
@@ -20,10 +21,13 @@ child_main() {
 	local prompt_file="$CHILD_PROMPT_FILE" owner="$CHILD_OWNER" child_code
 	local resume_args=() claude_args=()
 	[[ -n "$CHILD_RESUME" ]] && resume_args=(--resume "$CHILD_RESUME")
-	claude_args=(--agent "$agent" --model "$model" --effort "$effort" --permission-mode acceptEdits --output-format json
+	claude_args=(--model "$model" --effort "$effort" --permission-mode acceptEdits --output-format json
 		${resume_args[@]+"${resume_args[@]}"} --allowedTools "$(allowed_tools)")
 	set +e
 	cd "$cwd" || { echo 1 > "$out/exit-code"; touch "$out/done"; exit 1; }
+	if [[ "$agent" != reviewer || -f ".claude/agents/$agent.md" ]]; then
+		claude_args+=(--agent "$agent")
+	fi
 	if is_worker "$agent"; then record_worker_start "$out" "$cwd"; fi
 	date +%s > "$out/start-epoch"
 	local unset_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_API_KEY
@@ -39,6 +43,7 @@ child_main() {
 	child_code=$?
 	echo "$child_code" > "$out/exit-code"
 	date +%s > "$out/end-epoch"
+	publish_reviewer_exit "$agent" "$out"
 	bash "$CLAUDE_CHILD_SCRIPT_DIR/model-runs.sh" child "$out"
 	reap_worker_run "$agent" "$cwd" ""
 	touch "$out/done"

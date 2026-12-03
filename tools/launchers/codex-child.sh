@@ -11,6 +11,7 @@ source "$DRAW_DIR/state-dir.sh"
 source "$DRAW_DIR/models.sh"
 source "$DRAW_DIR/worker-caps.sh"
 source "$CODEX_CHILD_DIR/reap-worktree.sh"
+source "$CODEX_CHILD_DIR/../review/lib/publish-verdict.sh"
 source "$CODEX_CHILD_DIR/watch-wait.sh"
 
 codex_cli_ready() {
@@ -69,6 +70,7 @@ child_main() {
 	child_code=$?
 	echo "$child_code" > "$out/exit-code"
 	date +%s > "$out/end-epoch"
+	publish_reviewer_exit "$agent" "$out"
 	bash "$CODEX_CHILD_DIR/model-runs.sh" child "$out"
 	reap_worker_run "$agent" "$cwd" ""
 	touch "$out/done"

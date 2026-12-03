@@ -8,3 +8,8 @@ for name in spawn-worker codex-child agy-child claude-child model-runs worktree-
 	ln -sfn "$here/$name.sh" "$bin_dir/$name"
 	echo "$bin_dir/$name -> $here/$name.sh"
 done
+
+for name in spawn-reviewer review-mark review-focuses wait-verdicts write-verdict archive-review-panel review-claude; do
+	ln -sfn "$here/../review/$name.sh" "$bin_dir/$name"
+	echo "$bin_dir/$name -> $here/../review/$name.sh"
+done

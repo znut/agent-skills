@@ -128,6 +128,7 @@ child_main() {
 	esac
 	echo "$child_code" > "$out/exit-code"
 	date +%s > "$out/end-epoch"
+	publish_reviewer_exit "$agent" "$out"
 	if [[ ! -f "$out/fault" ]] || { [[ "$outcome" == quota ]] && is_worker "$agent"; }; then
 		bash "$AGY_CHILD_DIR/model-runs.sh" child "$out"
 	fi
