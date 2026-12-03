@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import { expandHome } from "./fs-util.mjs"
 
@@ -8,6 +9,22 @@ import { expandHome } from "./fs-util.mjs"
 // leaking any operator's real project configs or local var/ output.
 export function agentToolsHome() {
 	return expandHome(process.env.AGENT_TOOLS_HOME || "~/.config/agent-tools")
+}
+
+export function agentEnvPath(env = process.env) {
+	return join(env.AGENT_TOOLS_HOME || join(env.HOME || homedir(), ".config/agent-tools"), "agent.env")
+}
+
+export function agentStateDir(env = process.env) {
+	if (env.AGENT_STATE_DIR) return env.AGENT_STATE_DIR
+	let text
+	try {
+		text = readFileSync(agentEnvPath(env), "utf8")
+	} catch {
+		return undefined
+	}
+	const value = text.split("\n").find(line => line.startsWith("state_dir="))?.slice("state_dir=".length).replace(/\r$/, "")
+	return value?.replace(/^~\//, () => `${env.HOME || homedir()}/`) || undefined
 }
 
 export function configDir() {

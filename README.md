@@ -110,8 +110,7 @@ this session's id, and reads each run's kind from its `provider` file alone.
 Running rows come first and are never capped; a finished worker whose reviewer
 still runs sorts with them and shows that reviewer. Review panels come from the clone's git common
 directory (`.review-panel/`), gh-status and board state from
-`state_dir` in the main checkout's `.agent/local.env`
-([session-bus.md §State directory](orchestrate/session-bus.md#state-directory)), and
+the [state directory](orchestrate/session-bus.md#state-directory), and
 ticket links from the GitHub repository of the session clone's `origin` remote
 (no GitHub remote, no link). The avatars draw as terminal
 pictures, which kitty and Ghostty show.

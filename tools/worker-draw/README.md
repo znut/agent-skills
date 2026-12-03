@@ -25,25 +25,26 @@ to `~/.config/agent-tools`) and falls back to `models.example.json` /
 
 ## Env
 
-The state dir is set once per machine in `$AGENT_TOOLS_HOME/agent.env`
-(`AGENT_TOOLS_HOME` defaults to `~/.config/agent-tools`), so every repo and
-worktree shares it: `key=value` lines, a leading `~/` read as `$HOME`. Its one
-key is `state_dir`, e.g. `state_dir=~/src/ez-opd/state`. With neither
-`AGENT_STATE_DIR` nor that key, the scripts stop with one line naming the file.
-They export the state paths under the names ez-opd's scripts read
-(`EZOPD_STATE_DIR`, `EZOPD_GH_STATUS_DIR`, `EZOPD_SESSION_BUS_DIR`,
-`EZOPD_SELF_EVENTS_DIR`, `EZOPD_RUNTIME_DIR`, `RUN_RECORD_DIR`), plus
-`EZOPD_WORKTREES_DIR`: kept when set, else `<primary checkout>-worktrees`
-beside the checkout you run in (e.g. `~/src/ez-opd/services-worktrees`).
+The scripts read the [state directory](../../orchestrate/session-bus.md#state-directory)
+and stop with a message naming `agent.env` when it is unset.
 
-| name | meaning |
+| Export | Value |
 |---|---|
-| `AGENT_STATE_DIR` | state dir (`model-runs.jsonl`, `providers/`). Read first; else `state_dir` in `agent.env`. |
-| `AGENT_DRAW_SEED` | seed the draw. Read first; `EZOPD_DRAW_SEED` still works. |
-| `AGENT_PROVIDER_WEIGHTS` | JSON provider weights for `bandit.mjs`. Read first; `EZOPD_PROVIDER_WEIGHTS` still works. `draw.sh` sets it. |
+| `AGENT_STATE_DIR` | State directory containing `model-runs.jsonl` and `providers/`. |
+| `AGENT_WORKTREES_DIR` | Inherited `AGENT_WORKTREES_DIR`, then `EZOPD_WORKTREES_DIR`, then `<primary checkout>-worktrees` in a Git checkout. |
+| `AGENT_GH_STATUS_DIR` | `gh-status/` under the state directory. |
+| `AGENT_SESSION_BUS_DIR` | `session-bus/` under the state directory. |
+| `AGENT_SELF_EVENTS_DIR` | `self-events/` under the state directory. |
+| `AGENT_RUNTIME_DIR` | Inherited `AGENT_RUNTIME_DIR`, then `EZOPD_RUNTIME_DIR`, then `${TMPDIR:-/tmp}/agent-tools`. |
+| `RUN_RECORD_DIR` | `run-records/` under the runtime directory. |
 
-Also read (unchanged): `AGENT_TOOLS_HOME/worker-caps.json`, `EZOPD_RUNTIME_DIR`
-(run records live under `<runtime>/run-records`, default `$TMPDIR/ez-opd`).
+The corresponding `EZOPD_*` exports have the same values for existing launchers.
+
+| Input | Meaning |
+|---|---|
+| `AGENT_DRAW_SEED` | Seed for the draw. `EZOPD_DRAW_SEED` is also accepted. |
+| `AGENT_PROVIDER_WEIGHTS` | JSON provider weights for `bandit.mjs`, set by `draw.sh`. `EZOPD_PROVIDER_WEIGHTS` is also accepted. |
+| `$AGENT_TOOLS_HOME/worker-caps.json` | Machine-wide limits for active workers. |
 
 ## draw.sh
 

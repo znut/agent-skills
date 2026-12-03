@@ -5,9 +5,7 @@
 #
 # Read-only: prints bounded, labeled sections from the current checkout and
 # writes no state. The pm role reads only its own lane (issue logs plus PRs
-# labeled `pm`, bot-only logs dropped); TL roles get every section. Paths are
-# fixed names under `state_dir` in the main checkout's .agent/local.env
-# (orchestrate/session-bus.md §State directory).
+# labeled `pm`, bot-only logs dropped); TL roles get every section.
 set -euo pipefail
 
 role="${1:-}"
@@ -32,6 +30,7 @@ for pair in "cc:${CLAUDE_CODE_SESSION_ID:-}" "pi:${PI_SESSION_ID:-}" "codex:${CO
 		printf '%s' "$role" > "/tmp/${pair%%:*}-session-roles/$sid" 2>/dev/null || true
 done
 
+script_dir=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
@@ -42,14 +41,6 @@ trap 'rm -rf "$tmpdir"' EXIT
 # --- helpers ---------------------------------------------------------------
 
 section() { printf '\n## %s\n' "$*"; }
-
-local_env_value() { # <key> <file>: the value after the first `=`, leading ~/ as $HOME
-	local v
-	v=$(grep -m1 "^$1=" "$2" 2>/dev/null | cut -d= -f2-)
-	case $v in "~/"*) v="$HOME/${v#\~/}" ;; esac
-	v=${v%"${v##*[!/]}"}
-	printf '%s' "$v"
-}
 
 human_age() { # <seconds>
 	local s=$1
@@ -99,14 +90,13 @@ file_mtime() {
 
 # --- resolve local paths ---------------------------------------------------
 
-common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
-var_dir=$(local_env_value state_dir "${common_dir%/.git}/.agent/local.env")
-no_state='skipped: no state_dir in .agent/local.env'
-gh_status_dir='' board_snapshot_file='' session_bus_dir='' comment_cursor_dir=''
-if [ -n "$var_dir" ]; then
-	gh_status_dir=$var_dir/gh-status
+var_dir='' gh_status_dir='' board_snapshot_file='' session_bus_dir='' comment_cursor_dir=''
+no_state='skipped: set AGENT_STATE_DIR or state_dir in agent.env'
+if source "$script_dir/worker-draw/state-dir.sh" 2>/dev/null; then
+	var_dir=$AGENT_STATE_DIR
+	gh_status_dir=$AGENT_GH_STATUS_DIR
 	board_snapshot_file=$var_dir/board-snapshot.md
-	session_bus_dir=$var_dir/session-bus
+	session_bus_dir=$AGENT_SESSION_BUS_DIR
 	comment_cursor_dir=$var_dir/comment-cursor
 fi
 

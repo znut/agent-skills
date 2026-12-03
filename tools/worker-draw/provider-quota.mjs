@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { stateDirFor } from "./bandit.mjs"
+import { agentStateDir } from "../lib/config.mjs"
 
 const MAX_AGE = 6 * 60 * 60
 
@@ -153,12 +153,7 @@ const afterQuotaStops = (snapshot, at, state) => {
 }
 
 const fromAgy = (env) => {
-	let state = env.AGENT_STATE_DIR || env.EZOPD_STATE_DIR
-	if (!state) {
-		try {
-			state = stateDirFor()
-		} catch {}
-	}
+	const state = env.AGENT_STATE_DIR || env.EZOPD_STATE_DIR || agentStateDir(env)
 	const file = env.EZOPD_QUOTA_AGY_FILE ?? (state && join(state, "providers/agy-quota.json"))
 	const at = Math.floor(Date.now() / 1000)
 	try {

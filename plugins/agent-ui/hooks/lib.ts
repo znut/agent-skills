@@ -92,11 +92,9 @@ export function resultJsonMessage(text: string): string {
   return typeof result === 'string' ? result : ''
 }
 
-// One key of `.agent/local.env`: `key=value` lines (a `#` line never starts with a key), the
-// value everything after the first `=`, a leading `~/` read as $HOME; null when absent or empty.
 export function localEnvValue(text: string, key: string, home: string): string | null {
   const line = text.split('\n').find(one => one.startsWith(`${key}=`))
-  const value = line?.slice(key.length + 1).trim().replace(/^~(?=\/)/, home).replace(/(.)\/+$/, '$1')
+  const value = line?.slice(key.length + 1).replace(/\r$/, '').replace(/^~(?=\/)/, () => home).replace(/(.)\/+$/, '$1')
   return value || null
 }
 

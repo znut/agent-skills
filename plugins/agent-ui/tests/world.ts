@@ -46,7 +46,7 @@ export const RUN_FILES: Record<string, string> = {
   ...under(`${KIDS}/d-foreign`, run('openai', '104', 'sid-other')),
   ...under(`${KIDS}/e-failed`, { ...run('openai', '105'), done: '', 'exit-code': '1', 'end-epoch': epoch(2) }),
   ...under(`${PANEL}/0123abcdef/code`, run('claude', '106')),
-  '/fx/repo/.agent/local.env': 'state_dir=~/state\n',
+  '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
   ...GIT_CONFIG,
 }
 
@@ -90,9 +90,9 @@ export function world(
   on: On,
   files: Record<string, string>,
   alive: readonly string[] = ALIVE,
-  fixtures: { mtimes?: Record<string, number>; agents?: World['agents']; transcripts?: World['transcripts'] } = {},
+  fixtures: { env?: Record<string, string>; mtimes?: Record<string, number>; agents?: World['agents']; transcripts?: World['transcripts'] } = {},
 ): World {
-  mock.env(on, { HOME: '/fx/home' })
+  mock.env(on, { HOME: '/fx/home', ...fixtures.env })
   const clock = mock.clock(on, { now: NOW })
   const w: World = {
     files: { ...files }, alive: new Set(alive), reads: [], clock,

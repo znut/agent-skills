@@ -16,19 +16,15 @@
  *   PR_WATCH_TYPES   comma-separated event types to report
  *                    (default: merged,conflict,checks-failure,changes-requested,ready-stale)
  *
- * With no PR_WATCH_DIR the extension looks for `<state_dir>/gh-status/events`,
- * taking `state_dir` from the working directory's `.agent/local.env`. Nothing
- * found means the extension stays quiet.
- *
  * `/pr-watch 8318 8320` narrows reporting to those PRs; `/pr-watch` alone
  * restores every PR in the directory.
  */
 
 import { type FSWatcher, watch } from "node:fs"
 import { readFile, readdir, stat } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
+import { agentStateDir } from "../../../tools/lib/config.mjs"
 
 const DEFAULT_TYPES = ["merged", "conflict", "checks-failure", "changes-requested", "ready-stale"]
 
@@ -78,21 +74,12 @@ export function findings(
 	return out
 }
 
-/** `<state_dir>/gh-status/events` from a repo's `.agent/local.env`, when it has one. */
 export async function discover(cwd: string): Promise<string | undefined> {
 	const explicit = process.env.PR_WATCH_DIR
 	if (explicit) return explicit
-	let env: string
-	try {
-		env = await readFile(join(cwd, ".agent/local.env"), "utf8")
-	} catch {
-		return undefined
-	}
-	const line = env.split("\n").find((row) => row.startsWith("state_dir="))
-	if (!line) return undefined
-	const raw = line.slice("state_dir=".length).trim()
-	const dir = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : resolve(cwd, raw)
-	const events = join(dir, "gh-status/events")
+	const state = agentStateDir()
+	if (!state) return undefined
+	const events = resolve(cwd, state, "gh-status/events")
 	try {
 		await stat(events)
 	} catch {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { findings } from "./index";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { discover, findings } from "./index";
 
 const types = new Set(["checks-failure", "changes-requested"]);
 const line = (at: string, type: string, extra: Record<string, unknown> = {}) =>
@@ -68,4 +71,33 @@ describe("pr-watch findings", () => {
 
 		expect(findings("pr-1.log", text, { types, since: 0 })).toHaveLength(1);
 	});
+});
+
+it("discovers events from agent.env and honors environment overrides", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pr-watch-"));
+	const prior = { AGENT_TOOLS_HOME: process.env.AGENT_TOOLS_HOME, AGENT_STATE_DIR: process.env.AGENT_STATE_DIR, PR_WATCH_DIR: process.env.PR_WATCH_DIR };
+	try {
+		process.env.AGENT_TOOLS_HOME = dir;
+		delete process.env.AGENT_STATE_DIR;
+		delete process.env.PR_WATCH_DIR;
+		expect(await discover(dir)).toBeUndefined();
+
+		const configured = join(dir, "configured=/gh-status/events");
+		const overridden = join(dir, "override/gh-status/events");
+		mkdirSync(configured, { recursive: true });
+		mkdirSync(overridden, { recursive: true });
+		writeFileSync(join(dir, "agent.env"), `# settings\r\nstate_dir=${join(dir, "configured=")}\r\n`);
+		expect(await discover(dir)).toBe(configured);
+
+		process.env.AGENT_STATE_DIR = join(dir, "override");
+		expect(await discover(dir)).toBe(overridden);
+		process.env.PR_WATCH_DIR = configured;
+		expect(await discover(dir)).toBe(configured);
+	} finally {
+		for (const [key, value] of Object.entries(prior)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

@@ -9,7 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/provider-quota.sh"
 readonly PROVIDER_DEFAULT_OUT_SECONDS=18000
 
 provider_stamp_file() {
-	printf '%s/providers/%s%s-unavailable.stamp\n' "$EZOPD_STATE_DIR" "$1" "${2:+-$2}"
+	printf '%s/providers/%s%s-unavailable.stamp\n' "$AGENT_STATE_DIR" "$1" "${2:+-$2}"
 }
 
 provider_valid() {
@@ -159,7 +159,7 @@ provider_out_summary() {
 	printf '%s\n' "$line"
 }
 
-cell_skip_file() { printf '%s/providers/cell-skips/%s@%s\n' "$EZOPD_STATE_DIR" "$1" "$2"; }
+cell_skip_file() { printf '%s/providers/cell-skips/%s@%s\n' "$AGENT_STATE_DIR" "$1" "$2"; }
 
 cell_skipped() {
 	local file epoch

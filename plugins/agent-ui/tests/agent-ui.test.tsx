@@ -254,23 +254,23 @@ describe('workers pane', () => {
     await ui.unmount()
   })
 
-  test('ready PRs come from local status files, oldest number first', async ($, on) => {
-    const root = '/fx/home/state'
+  test('ready PRs come from AGENT_STATE_DIR, oldest number first', async ($, on) => {
+    const root = '/fx/override'
     const pr = (n: number, extra: Record<string, unknown> = {}) => ({
       [`${root}/gh-status/status/pr-${n}.json`]: JSON.stringify({ number: n, state: 'OPEN', isDraft: false, title: `t${n}`, ...extra }),
     })
     const w = world(on, {
       ...RUN_FILES,
-      '/fx/repo/.agent/local.env': 'state_dir=~/state\n',
       ...pr(4391),
       ...pr(4390, { title: 'Sidebar work' }),
       ...pr(4392, { isDraft: true }),
       ...pr(4389, { state: 'MERGED' }),
-    })
+    }, undefined, { env: { AGENT_STATE_DIR: root } })
     const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
     expect((await ui.find({ type: 'Link', text: '#4390' }))?.props.href).toBe('https://github.com/acme/widgets/pull/4390')
     expect((await ui.find({ key: 'pr:4390' }))?.text).toContain('Sidebar work')
     const order = (await ui.findAll({})).map(node => /^pr:(\d+)$/.exec(node.key ?? '')?.[1]).filter(Boolean)
+    expect(w.reads).not.toContain('/fx/home/.config/agent-tools/agent.env')
     expect(order).toEqual(['4390', '4391'])
     await ui.unmount()
   })
@@ -291,7 +291,7 @@ describe('workers pane', () => {
     })
     const w = world(on, {
       ...RUN_FILES,
-      '/fx/repo/.agent/local.env': 'state_dir=~/state\n',
+      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       ...pr(1, { mergeable: 'CONFLICTING', checks: 'SUCCESS' }),
       ...pr(2, { checks: 'FAILURE' }),
       ...pr(3, { checks: 'PENDING' }),
@@ -310,7 +310,7 @@ describe('workers pane', () => {
     const p1 = `${root}/gh-status/status/pr-4420.json`
     const p2 = `${root}/gh-status/status/pr-4421.json`
     const w = world(on, {
-      '/fx/repo/.agent/local.env': 'state_dir=~/state\n',
+      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       [p1]: JSON.stringify({ number: 4420, state: 'OPEN', isDraft: false, title: 'one', headOid: '11111111abcdef' }),
       [p2]: JSON.stringify({ number: 4421, state: 'OPEN', isDraft: false, title: 'two', headOid: '22222222abcdef' }),
     })
@@ -536,7 +536,7 @@ describe('workers pane', () => {
   test('a non-git root draws no PR row; a repo root resolves afresh; a shell cwd runs no git; one root runs git once', async ($, on) => {
     const root = '/fx/home/state'
     const w = world(on, {
-      '/fx/repo/.agent/local.env': 'state_dir=~/state\n',
+      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       [`${root}/gh-status/status/pr-4390.json`]: JSON.stringify({ number: 4390, state: 'OPEN', isDraft: false, title: 'Sidebar work' }),
     })
     const strip = async () => {
@@ -571,7 +571,7 @@ describe('workers pane', () => {
   })
 })
 
-describe('local.env', () => {
+describe('agent.env', () => {
   test('a value is everything after the first =; # lines are skipped; ~/ is HOME', () => {
     const text = '# state_dir=/wrong\nother=x\nstate_dir=~/a=b/\n'
     expect(localEnvValue(text, 'state_dir', '/home/me')).toBe('/home/me/a=b')

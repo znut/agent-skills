@@ -289,6 +289,7 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
 }
 
 async function readReadyPrs($: $): Promise<PrRow[]> {
+  if (!await repoRoot($)) return []
   const state = await resolveStateDir($)
   if (!state) return []
   const cache = await refreshPrCache($, `${state}/gh-status`)
@@ -501,13 +502,14 @@ async function repoRoot($: $): Promise<string | null> {
   return (await gitCommonDir($))?.replace(/\/\.git$/, '') ?? null
 }
 
-// `state_dir` from the main checkout's `.agent/local.env`; every state path is a fixed name under
-// it. No file or no key: null, and the state-scoped sections draw nothing.
 async function resolveStateDir($: $): Promise<string | null> {
   return perRoot($, 'state', async () => {
-    const main = await repoRoot($)
-    if (!main) return null
-    return localEnvValue(await readText($, `${main}/.agent/local.env`), 'state_dir', (await $.env.get('HOME')) ?? '')
+    const state = await $.env.get('AGENT_STATE_DIR')
+    if (state) return state
+    const [home, toolsHome] = await Promise.all([$.env.get('HOME'), $.env.get('AGENT_TOOLS_HOME')])
+    const path = `${toolsHome || `${home}/.config/agent-tools`}/agent.env`
+    const text = await $.fs.read(path).catch(() => null)
+    return typeof text === 'string' ? localEnvValue(text, 'state_dir', home ?? '') : null
   })
 }
 

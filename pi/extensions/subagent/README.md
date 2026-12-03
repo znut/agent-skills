@@ -105,8 +105,8 @@ The task class (`class`: `docs|tooling|ui|backend|schema`, default `tooling`) is
 `spawn_agent` parameter. When a worker or reviewer process starts the engine
 writes a run record with `record.sh` (so the machine-wide worker caps count it),
 and on exit `record.sh finish` appends one row for that process to
-`model-runs.jsonl` in the state dir (`AGENT_STATE_DIR`, else ez-opd's
-`.agent/local.env` `state_dir`). The old `draw` config key, `PI_SUBAGENT_RUNS` and
+`model-runs.jsonl` in the [state directory](../../../orchestrate/session-bus.md#state-directory).
+The old `draw` config key, `PI_SUBAGENT_RUNS` and
 `~/.pi/agent/subagents/runs.jsonl` are gone. An explicit `model` skips the draw
 is still recorded when its provider is `anthropic` or `openai-codex`, and not otherwise.
 After each reviewer verdict it also appends a `kind:review` row (rounds, blocks, diff) in the format of ez-opd's `review_row`, so a first-review PASS scores as a pass.

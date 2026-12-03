@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { agentEnvPath, agentStateDir } from "../lib/config.mjs"
 
 const DAY_MS = 24 * 3600 * 1000
 const STALE_MS = 3 * DAY_MS
@@ -45,15 +46,9 @@ export const readLines = (path) => {
 }
 
 export const stateDirFor = () => {
-	if (process.env.AGENT_STATE_DIR) return process.env.AGENT_STATE_DIR
-	const file = join(process.env.AGENT_TOOLS_HOME || join(homedir(), ".config/agent-tools"), "agent.env")
-	let agentEnv = ""
-	try {
-		agentEnv = readFileSync(file, "utf8")
-	} catch {}
-	const configured = agentEnv.match(/^state_dir=(.+)$/m)?.[1]
-	if (!configured) throw new Error(`state-dir: set state_dir in ${file} (see tools/worker-draw/README.md §Env)`)
-	return configured.replace(/^~\//, `${homedir()}/`)
+	const configured = agentStateDir()
+	if (!configured) throw new Error(`state-dir: set state_dir in ${agentEnvPath()} (see tools/worker-draw/README.md §Env)`)
+	return configured
 }
 
 export const seededRandom = (seed) => {

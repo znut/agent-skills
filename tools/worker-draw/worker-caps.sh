@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 readonly NATIVE_STALE_DAYS=3
-readonly DRAW_LOCK="${EZOPD_RUNTIME_DIR:-}/spawn-worker-draw.lock"
+readonly DRAW_LOCK="${AGENT_RUNTIME_DIR:-${EZOPD_RUNTIME_DIR:-}}/spawn-worker-draw.lock"
 
 load_heavy_slots() {
 	local file="${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/worker-caps.json"

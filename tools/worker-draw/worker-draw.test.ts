@@ -8,7 +8,7 @@ const here = import.meta.dir;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "worker-draw-"));
 
 function env(state: string, runtime: string, extra: Record<string, string> = {}) {
-	return { ...process.env, AGENT_STATE_DIR: state, EZOPD_STATE_DIR: "", EZOPD_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: runtime, ...extra };
+	return { ...process.env, AGENT_STATE_DIR: state, EZOPD_STATE_DIR: "", AGENT_RUNTIME_DIR: runtime, EZOPD_RUNTIME_DIR: "", AGENT_TOOLS_HOME: runtime, ...extra };
 }
 
 const bash = (script: string, e: NodeJS.ProcessEnv, args: string[] = []) =>
@@ -181,9 +181,35 @@ describe("record.sh", () => {
 	const live = (e: NodeJS.ProcessEnv) =>
 		spawnSync("bash", ["-c", `source "${here}/state-dir.sh"; source "${here}/worker-caps.sh"; count_workers; echo "$claude_live"`], { env: e, cwd: os.tmpdir(), encoding: "utf-8" }).stdout.trim();
 
-	test("start writes a record worker-caps counts; finish appends the row once and marks done", () => {
+	test("record.sh uses the generic runtime default and accepts both runtime overrides", () => {
 		const state = tmp();
-		const e = env(state, tmp());
+		const runtime = tmp();
+		const e = env(state, "", { TMPDIR: runtime + "/" });
+		const run = (overrides: Record<string, string>) => bash("record.sh", { ...e, ...overrides }, ["path", "worker"]).stdout.trim();
+		expect(run({})).toBe(path.join(runtime, "agent-tools/run-records/worker"));
+		expect(run({ EZOPD_RUNTIME_DIR: runtime })).toBe(path.join(runtime, "run-records/worker"));
+		expect(run({ AGENT_RUNTIME_DIR: runtime, EZOPD_RUNTIME_DIR: state })).toBe(path.join(runtime, "run-records/worker"));
+	});
+
+	test("state-dir exports matching generic and legacy paths", () => {
+		const state = tmp();
+		const runtime = tmp();
+		const result = spawnSync("bash", ["-euc", `
+			source "$1"
+			for suffix in STATE_DIR WORKTREES_DIR GH_STATUS_DIR RUNTIME_DIR SESSION_BUS_DIR SELF_EVENTS_DIR; do
+				generic=AGENT_$suffix
+				legacy=EZOPD_$suffix
+				[ -n "\${!generic}" ] && [ "\${!generic}" = "\${!legacy}" ] || exit 1
+			done
+			printf '%s\n' "$AGENT_WORKTREES_DIR"
+		`, "bash", path.join(here, "state-dir.sh")], { env: env(state, runtime, { AGENT_WORKTREES_DIR: state, EZOPD_WORKTREES_DIR: runtime }), encoding: "utf8" });
+		expect(result.status).toBe(0);
+		expect(result.stdout.trim()).toBe(state);
+	});
+
+	test("start writes a record worker-caps counts under a legacy runtime; finish appends the row once and marks done", () => {
+		const state = tmp();
+		const e = env(state, "", { EZOPD_RUNTIME_DIR: tmp() });
 		const child = spawn("sleep", ["30"]);
 		try {
 			const dir = bash("record.sh", e, ["path", "t1"]).stdout.trim();

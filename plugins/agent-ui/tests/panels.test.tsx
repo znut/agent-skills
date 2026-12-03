@@ -119,7 +119,7 @@ describe('repo panels', () => {
   test('a non-git cwd keeps the root panels; a cwd in another repo does not change the repo; the root does', async ($, on) => {
     const w = world(on, {
       ...GIT_CONFIG,
-      '/fx/repo/.agent/local.env': 'state_dir=~/state\n',
+      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       [CONFIG]: JSON.stringify(SPECS),
       '/fx/other/.agent/pane-panels.json': JSON.stringify([{ id: 'other', title: 'Other', cmd: ['acme-panel', 'other'] }]),
     }, [])
@@ -148,7 +148,7 @@ describe('repo panels', () => {
   test('a render never waits for a panel: a run that never ends leaves the workers drawn; an end redraws', { options: { childrenDir: KIDS } }, async ($, on) => {
     const w = world(on, {
       ...RUN_FILES,
-      '/fx/repo/.agent/local.env': 'state_dir=~/state\n',
+      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       [CONFIG]: JSON.stringify(SPECS),
     })
     let release = () => {}

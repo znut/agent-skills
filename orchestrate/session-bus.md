@@ -1,12 +1,18 @@
 # Role sessions and the session bus
 
-Role sessions (PM, one TL per lane) run as separate processes and cannot message each other directly. A **session bus** — one inbox directory of small marker files per role — bridges them. No `state_dir` declared ([§State directory](#state-directory)): skip silently.
+Role sessions (PM, one TL per lane) run as separate processes and cannot message each other directly. A **session bus** — one inbox directory of small marker files per role — bridges them. Skip the bus when the [state directory](#state-directory) is unset.
 
 ## State directory
 
-Machine-local paths live in `<main checkout>/.agent/local.env`, read through Git's common directory so every worktree of the clone agrees: one `key=value` per line, `#` comments, the value everything after the first `=`, a leading `~/` read as `$HOME`. Keys: `state_dir`, `worktrees_dir`, `references_dir`. NEVER add override keys or a fallback file: each reader (`boot-report`, the `agent-ui` plugin) takes this one source, and a missing file or key skips the state-scoped work.
+The state directory comes from `AGENT_STATE_DIR` or, when unset, the
+`state_dir` key in `$AGENT_TOOLS_HOME/agent.env`. The default config directory
+is `~/.config/agent-tools`. The file uses one `key=value` per line and supports
+`#` comments. Read everything after the first `=` as the value and expand a
+leading `~/` to the home directory. Without a configured directory,
+`boot-report` skips its state sections, the agent-ui plugin omits state data,
+and pi's pr-watch skips discovery unless `PR_WATCH_DIR` is set.
 
-`<state>` is `state_dir`. Its entries are fixed names: `gh-status/`, `board-snapshot.md`, `session-bus/`, `self-events/`, `comment-cursor/`, `warm-snapshot/`, `gate/`, `chains/`, `notes/`, `rules-read/`. What a role keeps between sessions is keyed by role (`pm`, `tl-<lane>`), never by session: the inbox `<state>/session-bus/<role>-inbox/` with an `archive/` subdirectory, the handoff note `<state>/notes/<role>.md`, the rules-read stamp `<state>/rules-read/<role>.stamp`, and the comment cursor `<state>/comment-cursor/<role>.json`. `boot-report <role>` prints the paths a boot needs, such as a missing inbox or cursor and the stamp command; use those, never a guessed path.
+`<state>` is the resolved state directory. Its entries are fixed names: `gh-status/`, `board-snapshot.md`, `session-bus/`, `self-events/`, `comment-cursor/`, `warm-snapshot/`, `gate/`, `chains/`, `notes/`, `rules-read/`. What a role keeps between sessions is keyed by role (`pm`, `tl-<lane>`), never by session: the inbox `<state>/session-bus/<role>-inbox/` with an `archive/` subdirectory, the handoff note `<state>/notes/<role>.md`, the rules-read stamp `<state>/rules-read/<role>.stamp`, and the comment cursor `<state>/comment-cursor/<role>.json`. `boot-report <role>` prints the paths a boot needs, such as a missing inbox or cursor and the stamp command; use those, never a guessed path.
 
 ## Inbox
 

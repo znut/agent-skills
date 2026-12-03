@@ -41,9 +41,10 @@ at `session_shutdown`.
 | `PR_WATCH_DIR`   | discovered                                           | Events directory; set it to skip discovery      |
 | `PR_WATCH_TYPES` | `merged,conflict,checks-failure,changes-requested,ready-stale`| Event types worth reporting                     |
 
-With no `PR_WATCH_DIR`, the extension reads `state_dir` from the working
-directory's `.agent/local.env` and looks for `<state_dir>/gh-status/events`. A
-repo without that file, or without that directory, leaves the extension quiet.
+With no `PR_WATCH_DIR`, the extension looks for `gh-status/events` under the
+[state directory](../../../orchestrate/session-bus.md#state-directory).
+Discovery stays quiet if the state directory is unset or the events directory
+is missing.
 
 ## Command
 

@@ -29,6 +29,9 @@ tools/
   launchd/*.plist.template    launchd service templates, rendered by install.sh
 ```
 
+`boot-report <role>` reads the [state directory](../orchestrate/session-bus.md#state-directory)
+for the board snapshot, session inbox, and poller files.
+
 ## Config contract (`$AGENT_TOOLS_HOME/config/<name>.json`)
 
 Config files are **not** part of this repo — they live under

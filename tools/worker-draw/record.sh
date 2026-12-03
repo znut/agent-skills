@@ -31,21 +31,21 @@ with_repo() {
 
 append() {
 	[[ -n "$1" ]] || return 0
-	local lock="$EZOPD_STATE_DIR/model-runs.lock" waited=0 holder start
-	mkdir -p "$EZOPD_STATE_DIR" || return 0
+	local lock="$AGENT_STATE_DIR/model-runs.lock" waited=0 holder start
+	mkdir -p "$AGENT_STATE_DIR" || return 0
 	until mkdir "$lock" 2>/dev/null; do
 		holder="$(sed -n '1p' "$lock/pid" 2>/dev/null || true)"
 		start="$(sed -n '2p' "$lock/pid" 2>/dev/null || true)"
 		if [[ -n "$holder" ]] && { ! ps -p "$holder" >/dev/null 2>&1 || [[ -n "$start" && "$start" != "$(ps -o lstart= -p "$holder" 2>/dev/null)" ]]; }; then rm -rf "$lock"; continue; fi
 		if [[ "$waited" -ge 30 ]]; then
 			echo "model-runs: append lock timed out; appending without lock" >&2
-			printf '%s\n' "$1" >> "$EZOPD_STATE_DIR/${2:-model-runs.jsonl}"
+			printf '%s\n' "$1" >> "$AGENT_STATE_DIR/${2:-model-runs.jsonl}"
 			return 0
 		fi
 		sleep 1; waited=$((waited + 1))
 	done
 	sh -c 'printf "%s\n%s\n" "$PPID" "$(ps -o lstart= -p "$PPID")"' > "$lock/pid"
-	printf '%s\n' "$1" >> "$EZOPD_STATE_DIR/${2:-model-runs.jsonl}"
+	printf '%s\n' "$1" >> "$AGENT_STATE_DIR/${2:-model-runs.jsonl}"
 	rm -rf "$lock"
 }
 
