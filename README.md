@@ -84,8 +84,10 @@ review process, so a skill update changes every repo that links these skills.
 
 `tools/` contains optional local programs: a PR status poller that turns
 GitHub into local files, a board snapshot, a per-clone gh identity wrapper, a session boot report,
-a worktree hook, and the Claude Code watch-guard hook. Each
-documents its own setup in `tools/README.md` or its folder.
+a worktree hook, and [user-level hooks](tools/hooks/README.md). The
+[lane watcher](tools/watch/README.md), [Draw and Runs panes](tools/pane/README.md),
+and [daily summary and mailroom](tools/ops/README.md) also run from the shared
+install. See [tools/README.md](tools/README.md) for machine setup.
 
 ## Plugins
 

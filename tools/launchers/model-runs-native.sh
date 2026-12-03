@@ -1,0 +1,196 @@
+reap_native_tree() {
+	local reaper="$here/reap-worktree.sh"
+	[[ -f "$reaper" ]] || return 0
+	REAP_KEEP_PROXY=1 perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' bash -c 'source "$1" && reap_worktree "$2" --apply' _ "$reaper" "$1" < /dev/null > /dev/null 2>&1 &
+}
+
+native_record_owned() {
+	[[ -n "$2" && -f "$1/native" && ! "$1/pid" -nt "$1/native" && -f "$1/owner-session" && "$(<"$1/owner-session")" == "$2" ]]
+}
+
+native_record_matches() {
+	[[ -s "$1/prompt" ]] && jq -e --arg agent "$2" '.agent == $agent' "$1/native" >/dev/null 2>&1 && cmp -s - "$1/prompt"
+}
+
+native_prompt() {
+	local input="$1" agent cwd policy session record files=""
+	agent="$(jq -r '.tool_input.subagent_type // empty' <<< "$input")" || return 2
+	[[ "$agent" == worker-* ]] || return 0
+	cwd="$(jq -r '.cwd // empty' <<< "$input")"
+	cwd="$(git -C "${cwd:-$PWD}" rev-parse --show-toplevel 2>/dev/null)" || return 0
+	policy="$cwd/.agent/orchestrate.md"
+	# Honor the explicit setting, and recognize the existing launcher contract.
+	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*off([[:space:]]|$)' "$policy" 2>/dev/null && return 0
+	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*on([[:space:]]|$)|^Dispatch with `spawn-worker([[:space:]]|`)' "$policy" 2>/dev/null || return 0
+	session="$(jq -r '.session_id // empty' <<< "$input")" || return 2
+
+	if [[ -n "$session" ]]; then
+		for record in "$RUN_RECORD_DIR"/*; do
+			[[ ! -f "$record/done" ]] && native_record_owned "$record" "$session" || continue
+			files+=$'\n'"  $record/prompt"
+			if jq -ej '.tool_input.prompt | strings' <<< "$input" | native_record_matches "$record" "$agent"; then
+				return 0
+			fi
+		done
+	fi
+
+	if [[ -n "$files" ]]; then
+		printf 'Use the exact text of the launcher prompt file for %s. Open native runs owned by this session:%s\n' "$agent" "$files" >&2
+	else
+		printf 'Run spawn-worker for %s and use the exact text of its prompt file (%s/<task>/prompt).\n' "$agent" "$RUN_RECORD_DIR" >&2
+	fi
+	return 2
+}
+
+native_worktree() {
+	local label='(^|[[:space:]])Worktree:?[[:blank:]]+' quoted='`([^`]+)`'
+	local detached='(~?/[^[:cntrl:]]+),[[:blank:]]+detached at ' bare='(~?/[^[:space:]`,;]+)' path
+	if [[ "$1" =~ $label$quoted || "$1" =~ $label$detached || "$1" =~ $label$bare ]]; then
+		path="${BASH_REMATCH[2]}"
+		path="${path/#\~\//$HOME/}"
+		[[ "$path" == /* ]] || return 0
+		[[ -d "$path" ]] || path="${path%.}"
+		printf '%s\n' "$path"
+	fi
+}
+
+native_hook() {
+	local event="$1" input="$2" agent_type="" agent_id="" session transcript hook_cwd
+	local first prompt_json prompt candidate candidate_started task="" record="" meta='{}' started="" timestamp worktree=""
+	IFS=$'\t' read -r agent_type agent_id < <(jq -r '[.agent_type // "-", .agent_id // "-"] | @tsv' <<< "$input")
+	[[ "$agent_type" != - && "$agent_id" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || return 0
+	if [[ "$event" == subagent-start ]]; then
+		[[ "$agent_type" == worker-* ]] || return 0
+		transcript="$(jq -r '.transcript_path // empty' <<< "$input")"
+		[[ "$transcript" == *.jsonl ]] || return 0
+		transcript="${transcript%.jsonl}/subagents/agent-$agent_id.jsonl"
+	else
+		transcript="$(jq -r '.agent_transcript_path // empty' <<< "$input")"
+	fi
+	[[ -f "$transcript" ]] || return 0
+	session="${AGENT_OWNER_SESSION:-$(jq -r '.session_id // empty' <<< "$input")}"
+	first="$(jq -cn 'first(inputs | select(.type == "user" and .isMeta != true))' "$transcript" 2>/dev/null)"
+	prompt_json="$(jq -c '.message.content | if type == "string" then . else map(.text? // empty) | join("\n") end' <<< "$first" 2>/dev/null)"
+	prompt="$(jq -r . <<< "$prompt_json")"
+	if [[ "$agent_type" == worker-* && -n "$session" ]]; then
+		for candidate in "$RUN_RECORD_DIR"/*; do
+			if [[ "$event" == subagent-start ]]; then
+				[[ -f "$candidate/done" ]] || continue
+			else
+				[[ ! -f "$candidate/done" ]] || continue
+			fi
+			native_record_owned "$candidate" "$session" || continue
+			jq -ej . <<< "$prompt_json" | native_record_matches "$candidate" "$agent_type" || continue
+			candidate_started="$(read_file "$candidate/start-ms")"
+			timestamp="$(jq -r 'try (.timestamp | capture("^(?<second>[^.Z]+)(?:\\.(?<ms>[0-9]+))?Z$")
+				| ((.second + "Z" | fromdateiso8601) * 1000) + (((.ms // "") + "000")[:3] | tonumber)) // 0' <<< "$first")"
+			[[ ! "$candidate_started" =~ ^[0-9]+$ ]] || (( timestamp >= candidate_started )) || continue
+			record="$candidate"
+			started="$candidate_started"
+			task="${record##*/}"
+			meta="$(read_file "$record/native")"
+			worktree="$(jq -r '.worktree // empty' <<< "$meta")"
+			[[ -n "$worktree" ]] || worktree="$(native_worktree "$prompt")"
+			break
+		done
+	fi
+	if [[ "$event" == subagent-start ]]; then
+		[[ -n "$record" && -f "$record/done" ]] || return 0
+		touch -c "$record/native" && rm -f "$record/done"
+		return
+	fi
+	hook_cwd="$(jq -r '.cwd // empty' <<< "$input")"
+	(
+		trap '' HUP
+		native_locked "$input"
+	) < /dev/null > /dev/null 2>&1 &
+	disown
+}
+
+native_row() {
+	local input="$1" effort cursor seen=0 total prev_started prev_rev start_rev="" end_rev=""
+	cursor="$AGENT_STATE_DIR/model-runs.cursor/$agent_id"
+	[[ ! -f "$cursor" ]] || read -r seen prev_started prev_rev < "$cursor"
+	total="$(wc -l < "$transcript" | tr -d ' ')"
+	[[ "$seen" =~ ^[0-9]+$ && "$seen" -le "$total" ]] || seen=0
+	[[ "$total" -gt "$seen" ]] || return 0
+	[[ -z "$hook_cwd" ]] || cd "$hook_cwd" 2>/dev/null || true
+	if [[ -n "$record" ]]; then
+		if [[ -d "$worktree" ]]; then
+			cd "$worktree" || return 0
+			end_rev="$(git -C "$worktree" rev-parse --verify HEAD 2>/dev/null || true)"
+		fi
+		if [[ -n "$started" && "$started" == "${prev_started:-}" && -n "${prev_rev:-}" ]]; then
+			start_rev="$prev_rev"
+		else
+			start_rev="$(start_revision "$record" "$end_rev")"
+		fi
+	fi
+	effort="$(jq -r '.effort // empty' <<< "$meta")"
+	[[ -n "$effort" ]] || effort="$(git show "origin/main:.claude/agents/$agent_type.md" 2>/dev/null | sed -n 's/^effort: *//p' | head -1)"
+	local branch="" sha
+	[[ ! -d "$worktree" ]] || branch="$(branch_at "$worktree")"
+	if [[ -z "$record" ]] && sha="$(grep -oE '\b[0-9a-f]{40}\b' <<< "$prompt" | head -n1)" && [[ -n "$sha" ]]; then
+		branch="$(branch_at "${hook_cwd:-.}" "$sha")"
+	fi
+	local final status
+	final="$(tail -n "+$((seen + 1))" "$transcript" | head -n "$((total - seen))" | jq -rn '[inputs | select(.type == "assistant") | .message.content
+		| if type == "string" then . else map(.text? // empty) | join("\n") end | select(. != "")] | last // ""' 2>/dev/null)"
+	status="$(return_status "$agent_type" "$final")"
+	local question="" row
+	[[ "$status" != blocked ]] || ! open_question "$final" || question=true
+	row="$(tail -n "+$((seen + 1))" "$transcript" | head -n "$((total - seen))" \
+		| jq -cn --argjson in "$input" --argjson meta "$meta" \
+			--argjson weights "$(jq -c . "${record:+$record/draw-weights}" 2>/dev/null || echo null)" \
+			--arg why "$(read_file "${record:+$record/draw-why}")" --arg override "$(read_file "${record:+$record/override}")" \
+			--arg task "$task" --arg branch "$branch" --arg effort "$effort" --arg class "$(jq -r '.class // empty' <<< "$meta")" \
+			--arg status "$status" --arg start_rev "$start_rev" --arg end_rev "$end_rev" --arg question "$question" "
+		def ant_tokens: $ANT_TOKENS;"'
+		[inputs] as $lines
+		| ($lines | map(select(.type == "assistant" and .message.id != null and .message.usage != null
+			and .message.model != "<synthetic>"))) as $asst
+		| ($asst | group_by(.message.id) | map(.[-1].message)) as $msgs
+		| ($lines | map(.timestamp // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) as $ts
+		| ($msgs | map(.usage | ant_tokens)) as $u
+		| ([$asst[] | .message | {id, content}]
+			| group_by(.id) | map([.[].content[]?] | unique_by(tojson)) | add // []
+			| map(if .type == "text" then (.text | strings | length) elif .type == "tool_use" then (.input | tojson | length) else 0 end)
+			| add // 0) as $visible_chars
+		| {provider: "ant", model: ($msgs | last | .model // null), agent: $in.agent_type,
+			effort: ($effort | select(. != "") // null), task_class: ($class | select(. != "") // null), task: ($task | select(. != "") // null),
+			task_size: $meta.size, ticket: $meta.ticket, status: ($status | select(. != "") // null),
+			branch: ($branch | select(. != "") // null), lane: $meta.lane, draw_weights: $weights,
+			draw_why: ($why | select(. != "") // null), override: ($override | select(. != "") // null),
+			wall_s: (if ($ts | length) > 0 then ($ts | max) - ($ts | min) else null end),
+			turns: ($msgs | length), exit: null, run_id: $in.agent_id, tokens_out_exact: false,
+				start_rev: ($start_rev | select(. != "") // null), end_rev: ($end_rev | select(. != "") // null), question: ($question == "true")}
+		+ ($u | reduce .[] as $m ({}; reduce ($m | keys[]) as $k (.; .[$k] += $m[$k])))
+		| .tokens_out = ([.tokens_out, ($visible_chars / 4 | floor)] | max)')" || return 0
+	finish_run "$(read_file "${record:+$record/continues}")" "$(read_file "${record:+$record/reason}")" <<< "$row" &&
+		mkdir -p "$(dirname "$cursor")" && printf '%s %s %s\n' "$total" "$started" "$end_rev" > "$cursor"
+}
+
+native_locked() {
+	local lock waited=0 holder start
+	lock="$AGENT_STATE_DIR/model-runs.cursor/$agent_id.lock"
+	mkdir -p "$(dirname "$lock")"
+	until mkdir "$lock" 2>/dev/null; do
+		holder="$(sed -n '1p' "$lock/pid" 2>/dev/null || true)"
+		if [[ -n "$holder" ]]; then
+			start="$(sed -n '2p' "$lock/pid" 2>/dev/null || true)"
+			if ! ps -p "$holder" > /dev/null 2>&1 || [[ "$start" != "$(ps -o lstart= -p "$holder" 2>/dev/null)" ]]; then
+				rm -rf "$lock"
+				continue
+			fi
+		fi
+		[[ "$waited" -lt 30 ]] || return 0
+		sleep 1
+		waited=$((waited + 1))
+	done
+	sh -c 'echo "$PPID"; ps -o lstart= -p "$PPID"' > "$lock/pid"
+	native_row "$1"
+	if [[ -n "$record" && ! -f "$record/done" && "$(read_file "$record/start-ms")" == "$started" ]] && touch "$record/done"; then
+		[[ -z "$worktree" ]] || reap_native_tree "$worktree"
+	fi
+	rm -rf "$lock"
+}

@@ -7,7 +7,7 @@ source "$here/../worker-draw/state-dir.sh"
 if [ "$#" -eq 0 ]; then
 	mode=hook
 	input=$(cat)
-	requested=$(bun -e '
+	requested=$(bun --config=/dev/null --no-env-file -e '
 	let d="";
 	process.stdin.on("data",c=>d+=c).on("end",()=>{
 		let j;

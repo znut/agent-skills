@@ -1,23 +1,59 @@
-# Hooks
+# User hooks
 
-Watch-guard is a silent, fail-open Claude Code hook. Register it in
-`~/.claude/settings.json` or a repo's `.claude/settings.local.json`, replacing
-`<path-to>` with this repo's absolute path.
+From the permanent agent-skills checkout, run:
 
-## Watch-guard (Stop)
+```sh
+bash tools/launchers/install.sh
+bun tools/hooks/install.ts
+bun tools/hooks/install.ts --apply
+```
 
-`watch-guard.sh` refuses to end a turn in a repo that ships
-`scripts/watch-lane.sh` while no watcher process for this session's role is
-alive: a standing watcher must be re-armed after every fire.
-Other repos exit clean. The session's role comes from the marker that
-`boot-report` writes at every PM and TL boot.
-A `/tmp/cc-session-roles/<session_id>.wrapped` marker, touched at
-[wrap](../../orchestrate/session-bus.md#wrap), allows the stop for that session.
-Repo opt-out:
-`- watch_guard: off` under `## Hook settings` in `.agent/orchestrate.md`.
+The hook installer previews a diff by default. `--apply` prints the same diff
+and merges the entries into the user settings. It preserves unrelated keys,
+including Claude's `pluginConfigs`, and existing hook entries. Re-running it
+from the same checkout adds nothing. Commands point to the installing
+checkout, so run the installer from the permanent clone after the change lands.
 
-    "Stop": [
-      { "hooks": [ { "type": "command",
-        "command": "bash <path-to>/tools/hooks/watch-guard.sh",
-        "timeout": 5, "statusMessage": "watch-guard" } ] }
-    ]
+| Harness | User settings | Installed entries |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json` | WorktreeCreate, Bash and Monitor guards, native worker prompt and run hooks, and the Stop watch guard |
+| Codex | `${CODEX_HOME:-~/.codex}/hooks.json` | Bash guards and the Stop watch guard |
+| Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json` | The PR timeline extension, unless already loaded by its standard extension symlink |
+
+Restart Claude Code and Codex and reload Pi. Open `/hooks` in Codex to inspect
+and trust the user hooks. Remove superseded project hook entries at cutover.
+
+## Commands
+
+The Bash hooks take the harness JSON payload on stdin. A blocked tool call
+exits 2 with a diagnostic on stderr. They use the checkout from the payload
+or the hook's working directory.
+
+- `reset-guard` and `force-push-guard` guard destructive Git commands.
+- `worker-bg-guard` guards background Bash in linked worktrees, with a
+  single-shot `watch-lane <role> [pr#...]` exception.
+- `monitor-loop-guard` guards loop-wrapped watcher commands.
+- `binary-source-guard <base> <ref>` reports binary files classified as
+  source in the current checkout's Git diff. It also works as a standalone CLI.
+- `worktree-create` and `model-runs` use the shared
+  [launcher configuration](../launchers/README.md). The native hooks read the
+  launch record and matching prompt under `$AGENT_RUNTIME_DIR/run-records`
+  and append rows to `$AGENT_STATE_DIR/model-runs.jsonl`. The prompt guard
+  runs in checkouts that declare `- native_prompt_guard: on` or already
+  document a `Dispatch with` line for `spawn-worker` in `.agent/orchestrate.md`. Set
+  `- native_prompt_guard: off` there to turn it off.
+
+## Stop guards
+
+Both guards use the role marker from `boot-report`. A checkout can opt out
+with `- watch_guard: off` in `.agent/orchestrate.md`. Workers and ad-hoc
+sessions without a role marker exit cleanly.
+
+Claude Code reads `/tmp/cc-session-roles/<session_id>` and accepts the
+`<session_id>.wrapped` marker after a wrap. Codex reads
+`/tmp/codex-session-roles/<session_id>` or `AGENT_CODEX_ROLE_MARKER_DIR` for a
+scratch run. Its guard checks the role and the live monitor and child PIDs
+recorded in `$AGENT_RUNTIME_DIR/codex-watch/<session_id>.lock`. It requests one
+repair continuation when coverage is missing or unverified, then returns a
+diagnostic if invoked again with `stop_hook_active`. See the
+[watcher commands](../watch/README.md) for re-arming.

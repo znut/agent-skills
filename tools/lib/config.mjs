@@ -15,16 +15,20 @@ export function agentEnvPath(env = process.env) {
 	return join(env.AGENT_TOOLS_HOME || join(env.HOME || homedir(), ".config/agent-tools"), "agent.env")
 }
 
-export function agentStateDir(env = process.env) {
-	if (env.AGENT_STATE_DIR) return env.AGENT_STATE_DIR
+export function agentSetting(name, env = process.env, key = name) {
+	if (env[name]) return env[name]
 	let text
 	try {
 		text = readFileSync(agentEnvPath(env), "utf8")
 	} catch {
 		return undefined
 	}
-	const value = text.split("\n").find(line => line.startsWith("state_dir="))?.slice("state_dir=".length).replace(/\r$/, "")
+	const value = text.split("\n").find(line => line.startsWith(`${key}=`))?.slice(key.length + 1).replace(/\r$/, "")
 	return value?.replace(/^~\//, () => `${env.HOME || homedir()}/`) || undefined
+}
+
+export function agentStateDir(env = process.env) {
+	return agentSetting("AGENT_STATE_DIR", env, "state_dir")
 }
 
 export function configDir() {

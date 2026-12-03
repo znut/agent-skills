@@ -1,24 +1,17 @@
 #!/usr/bin/env bash
-# Stop hook: in a repo that ships scripts/watch-lane.sh, refuse to end the
-# turn while NO watcher (watch-lane.sh) process is alive — the standing-
-# watcher pairing rule (re-arm after every fire) enforced mechanically.
-# Self-scoping: the gate keys on scripts/watch-lane.sh existing in the
-# session's cwd; every other repo exits 0 immediately. Role-scoping: only
-# sessions with a /tmp/cc-session-roles marker are gated, each against ITS
-# OWN role's watcher. Fail-open: missing cwd, unreadable input, or
-# stop_hook_active -> allow.
+# Stop hook: a booted PM/TL re-arms its watcher after every fire.
+# Missing cwd, unreadable input, or stop_hook_active -> allow.
 # A `<session_id>.wrapped` marker beside the role marker allows the stop.
 # Repo opt-out: `- watch_guard: off` under `## Hook settings` in
 # .agent/orchestrate.md.
 
 input=$(cat)
 
-case "$input" in
-	*'"stop_hook_active":true'*) exit 0 ;;
-esac
-
-cwd=$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)
-[ -n "$cwd" ] && [ -f "$cwd/scripts/watch-lane.sh" ] || exit 0
+parsed=$(printf '%s' "$input" | jq -er 'select(.stop_hook_active != true) | [(.cwd // ""), (.session_id // "")] | @tsv' 2>/dev/null) || exit 0
+cwd="${parsed%%$'\t'*}"
+sid="${parsed#*$'\t'}"
+[ -d "$cwd" ] || exit 0
+cwd=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
 
 command grep -qE '^[[:space:]]*-[[:space:]]*watch_guard:[[:space:]]*off' "$cwd/.agent/orchestrate.md" 2>/dev/null && exit 0
 
@@ -26,7 +19,6 @@ command grep -qE '^[[:space:]]*-[[:space:]]*watch_guard:[[:space:]]*off' "$cwd/.
 # alive. A bare `pgrep watch-lane.sh` false-passes on a PEER session's
 # watcher (all role sessions share the machine), and non-role sessions
 # (workers, ad-hoc) own no watcher at all — no marker → out of scope.
-sid=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
 role=""
 case "$sid" in ""|*/*|*..*) ;; *) role=$(cat "/tmp/cc-session-roles/$sid" 2>/dev/null || true) ;; esac
 [ -n "$role" ] || exit 0
@@ -35,9 +27,10 @@ case "$sid" in ""|*/*|*..*) ;; *) role=$(cat "/tmp/cc-session-roles/$sid" 2>/dev
 # (orchestrate/session-bus.md §Wrap) — the user wrapped the session on purpose.
 [ -f "/tmp/cc-session-roles/$sid.wrapped" ] && exit 0
 
-if pgrep -f "watch-lane.sh $role" > /dev/null 2>&1; then
+case "$role" in pm|tl-product|tl-platform) ;; *) exit 0 ;; esac
+if pgrep -f "watch-lane(\.sh)? $role([[:space:]]|$)" > /dev/null 2>&1; then
 	exit 0
 fi
 
-echo "watch-guard: no '$role' watcher alive. Arm 'bash scripts/watch-lane.sh $role' as background Bash; never loop it." >&2
+echo "watch-guard: no '$role' watcher alive. Arm 'watch-lane $role' as background Bash; never loop it." >&2
 exit 2

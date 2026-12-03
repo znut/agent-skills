@@ -273,6 +273,15 @@ review_row() {
 }
 
 case "${1:-}" in
+	native-prompt)
+		source "$here/model-runs-native.sh"
+		native_prompt "$(cat)"
+		exit $?
+		;;
+	subagent-start | subagent-stop)
+		source "$here/model-runs-native.sh"
+		native_hook "$1" "$(cat)"
+		;;
 	child) [[ -d "${2:-}" ]] && child_row "$2" ;;
 	review) [[ -n "${2:-}" && -n "${4:-}" ]] && review_row "$2" "$3" "$4" ;;
 	tl-return)
@@ -280,6 +289,6 @@ case "${1:-}" in
 		else echo "Usage: model-runs.sh tl-return <branch> --reason bounce|stop|question" >&2; fi
 		;;
 	po_rework) if [[ -n "${2:-}" ]]; then manager_row po_rework "$2"; else echo "Usage: model-runs.sh po_rework <branch>" >&2; fi ;;
-	*) echo "Usage: model-runs.sh <child|tl-return|po_rework> [arguments]" ;;
+	*) echo "Usage: model-runs.sh <child|review|tl-return|po_rework|native-prompt|subagent-start|subagent-stop> [arguments]" ;;
 esac
 exit 0

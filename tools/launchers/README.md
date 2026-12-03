@@ -71,6 +71,16 @@ the worktree. No file means a plain `git worktree add`. A Claude Code
 A worker reads its own definition from `.claude/agents/<agent>.md` in its
 worktree when that file exists.
 
-## Not here yet
+## User hooks and shared commands
 
-The hooks that log native Claude runs stay with their repositories.
+See [hook installation](../hooks/README.md) for the user-level settings.
+`model-runs native-prompt`, `subagent-start`, and `subagent-stop` take Claude
+hook JSON on stdin. They link a native worker's transcript to the launch
+record by matching the prompt text byte for byte. `model-runs review` records
+review rounds and blocks as before.
+
+The launcher installer also links the [watcher](../watch/README.md), the
+[Draw and Runs panes](../pane/README.md), the [guard CLIs](../hooks/README.md),
+and the [daily summary and mailroom](../ops/README.md). `with-heavy-slot
+<command…>` uses `heavy-slot` when available and otherwise runs the command
+directly.

@@ -150,3 +150,11 @@ cat "$AGENT_TOOLS_HOME/var/<name>/gh-status/status/state.json"
 
 Both smoke tests need a real config at `$AGENT_TOOLS_HOME/config/<name>.json`
 with a valid `tokenItem` or `tokenFile` — they make live GitHub calls.
+
+
+## Shared session tooling
+
+The [launcher installer](launchers/README.md) links the
+[lane watcher](watch/README.md), [pane commands](pane/README.md),
+[guards](hooks/README.md), and [daily summary and mailroom](ops/README.md).
+The [hook installer](hooks/README.md) merges their wiring into user settings.

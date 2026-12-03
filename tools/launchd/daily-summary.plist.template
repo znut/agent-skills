@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	Versioned template for the daily digest launchd job. The repo root, home
+	directory, and PATH placeholders below are rendered by
+	tools/launchd/install-ops.ts before install — this file is
+	never installed as-is. No RunAtLoad: the job runs only on its calendar
+	trigger, never at every login/boot.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>__LABEL_PREFIX__.daily-summary</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>__OPS_DIR__/daily-summary.sh</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>AGENT_TOOLS_HOME</key>
+		<string>__AGENT_TOOLS_HOME__</string>
+		<key>PATH</key>
+		<string>__PATH__</string>
+		<key>AGENT_STATE_DIR</key>
+		<string>__STATE_DIR__</string>
+		<key>AGENT_DAILY_POST_TO_LARK</key>
+		<string>1</string>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>__REPO_ROOT__</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>8</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__STATE_DIR__/daily-summary.log</string>
+	<key>StandardErrorPath</key>
+	<string>__STATE_DIR__/daily-summary.log</string>
+</dict>
+</plist>
