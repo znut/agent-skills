@@ -51,6 +51,20 @@ describe("draw.sh", () => {
 		expect(bash("draw.sh", e, ["--class", "backend", "--size", "m"]).stdout).toBe(a.stdout);
 	});
 
+	test("reads state_dir from agent.env when AGENT_STATE_DIR is unset, and stops naming the file without it", () => {
+		const home = tmp();
+		const tools = tmp();
+		seedAgyQuota(path.join(home, "state"));
+		const e = env("", tools, { HOME: home, AGENT_DRAW_SEED: "abc" });
+		const missing = bash("draw.sh", e, ["--class", "tooling", "--size", "s"]);
+		expect(missing.status).not.toBe(0);
+		expect(missing.stderr.trim()).toBe(`state-dir: set state_dir in ${tools}/agent.env (see tools/worker-draw/README.md §Env)`);
+		fs.writeFileSync(path.join(tools, "agent.env"), "state_dir=~/state\n");
+		const r = bash("draw.sh", e, ["--class", "tooling", "--size", "s"]);
+		expect(r.status).toBe(0);
+		expect(r.stdout.split("\n")[0]).toMatch(/^(ant|oai|gem):/);
+	});
+
 	test("rejects a class it does not know", () => {
 		const r = bash("draw.sh", env(tmp(), tmp()), ["--class", "nope", "--size", "m"]);
 		expect(r.status).not.toBe(0);
@@ -146,6 +160,22 @@ describe("record.sh", () => {
 		expect(r.status).toBe(0);
 		expect(fs.readFileSync(path.join(state, "model-runs.jsonl"), "utf-8")).toBe('{"kind":"review","blocks":0}\n');
 		expect(bash("record.sh", env(state, tmp()), ["append", "nope"]).status).not.toBe(0);
+	});
+
+	test("append and finish add the repo of the cwd's GitHub origin to a row without one", () => {
+		const state = tmp();
+		const repo = tmp();
+		spawnSync("git", ["init", "-q", repo]);
+		spawnSync("git", ["-C", repo, "remote", "add", "origin", "git@github.com:acme/widgets.git"]);
+		const run = (args: string[]) => spawnSync("bash", [path.join(here, "record.sh"), ...args], { env: env(state, tmp()), cwd: repo, encoding: "utf-8" });
+		expect(run(["append", '{"kind":"review"}']).status).toBe(0);
+		expect(run(["append", '{"kind":"review","repo":"other"}']).status).toBe(0);
+		const dir = path.join(tmp(), "r");
+		fs.mkdirSync(dir);
+		expect(run(["finish", dir, '{"kind":"run"}']).status).toBe(0);
+		expect(fs.readFileSync(path.join(state, "model-runs.jsonl"), "utf-8")).toBe(
+			'{"kind":"review","repo":"widgets"}\n{"kind":"review","repo":"other"}\n{"kind":"run","repo":"widgets"}\n',
+		);
 	});
 
 	const live = (e: NodeJS.ProcessEnv) =>

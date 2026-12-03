@@ -10,7 +10,8 @@ From `services/scripts/lib/` at ez-opd commit `6f14ad1eeffa09143d8bee5081928b0bb
 `bandit.mjs`, `models.example.json`, `models.sh`, `provider-draw.example.json`,
 `provider-quota.mjs`, `provider-quota.sh`, `provider-gate.sh`, `worker-caps.sh`,
 `state-dir.sh`; and from `model-runs.sh` the locked `append` (inside `record.sh`).
-Logic is as it was. The only edits are the env names below.
+Logic is as it was, except the env names below and where `state-dir.sh` and
+`stateDirFor` in `bandit.mjs` find the state dir (§Env).
 
 New: `draw.sh`, `record.sh`, `worker-draw.test.ts`. The `codex` and `agy` CLI checks of
 `provider-gate.sh` are gone: the caller says which providers it can run (`--providers`).
@@ -24,9 +25,20 @@ to `~/.config/agent-tools`) and falls back to `models.example.json` /
 
 ## Env
 
+The state dir is set once per machine in `$AGENT_TOOLS_HOME/agent.env`
+(`AGENT_TOOLS_HOME` defaults to `~/.config/agent-tools`), so every repo and
+worktree shares it: `key=value` lines, a leading `~/` read as `$HOME`. Its one
+key is `state_dir`, e.g. `state_dir=~/src/ez-opd/state`. With neither
+`AGENT_STATE_DIR` nor that key, the scripts stop with one line naming the file.
+They export the state paths under the names ez-opd's scripts read
+(`EZOPD_STATE_DIR`, `EZOPD_GH_STATUS_DIR`, `EZOPD_SESSION_BUS_DIR`,
+`EZOPD_SELF_EVENTS_DIR`, `EZOPD_RUNTIME_DIR`, `RUN_RECORD_DIR`), plus
+`EZOPD_WORKTREES_DIR`: kept when set, else `<primary checkout>-worktrees`
+beside the checkout you run in (e.g. `~/src/ez-opd/services-worktrees`).
+
 | name | meaning |
 |---|---|
-| `AGENT_STATE_DIR` | state dir (`model-runs.jsonl`, `providers/`). Read first; else `EZOPD_STATE_DIR`; else `state_dir` in `.agent/local.env` of the repo you run in. Point both callers at `~/src/ez-opd/state` to share them. |
+| `AGENT_STATE_DIR` | state dir (`model-runs.jsonl`, `providers/`). Read first; else `state_dir` in `agent.env`. |
 | `AGENT_DRAW_SEED` | seed the draw. Read first; `EZOPD_DRAW_SEED` still works. |
 | `AGENT_PROVIDER_WEIGHTS` | JSON provider weights for `bandit.mjs`. Read first; `EZOPD_PROVIDER_WEIGHTS` still works. `draw.sh` sets it. |
 
@@ -55,5 +67,8 @@ Line 1 is the cell
   lives and marks it done (exit-code 137) once it is dead.
 - `record.sh finish <dir> <row-json>`: appends the row to `model-runs.jsonl` with
   the locked `append` (once per record) and marks the record `done`.
+  `finish` and `append` add `repo`, the GitHub repository name of the
+  current directory's `origin` (e.g. `ez-opd-services`), to a row without one;
+  outside a GitHub checkout the row stays as given.
 
 - `record.sh append <row-json>`: appends one row (the `kind:review` row after each reviewer verdict) to `model-runs.jsonl`.

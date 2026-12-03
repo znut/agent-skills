@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const DAY_MS = 24 * 3600 * 1000
@@ -44,23 +44,16 @@ export const readLines = (path) => {
 	}
 }
 
-export const stateDirFor = (root) => {
-	const dotGit = join(root, ".git")
-	const gitDir = statSync(dotGit).isDirectory() ? dotGit : resolve(root, readFileSync(dotGit, "utf8").trim().slice(8))
-	const commonDir = statSync(dotGit).isDirectory()
-		? gitDir
-		: resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim())
-	const primary = dirname(commonDir)
+export const stateDirFor = () => {
 	if (process.env.AGENT_STATE_DIR) return process.env.AGENT_STATE_DIR
-	if (process.env.EZOPD_STATE_DIR) return process.env.EZOPD_STATE_DIR
-	const file = join(primary, ".agent/local.env")
-	let localEnv = ""
+	const file = join(process.env.AGENT_TOOLS_HOME || join(homedir(), ".config/agent-tools"), "agent.env")
+	let agentEnv = ""
 	try {
-		localEnv = readFileSync(file, "utf8")
+		agentEnv = readFileSync(file, "utf8")
 	} catch {}
-	const configured = localEnv.match(/^state_dir=(.+)$/m)?.[1]
-	if (!configured) throw new Error(`state-dir: missing ${file} (or its state_dir key) — see README §Machine setup`)
-	return configured.replace(/^~\//, `${process.env.HOME || ""}/`)
+	const configured = agentEnv.match(/^state_dir=(.+)$/m)?.[1]
+	if (!configured) throw new Error(`state-dir: set state_dir in ${file} (see tools/worker-draw/README.md §Env)`)
+	return configured.replace(/^~\//, `${homedir()}/`)
 }
 
 export const seededRandom = (seed) => {
@@ -504,10 +497,17 @@ if (import.meta.main) {
 		console.error("AGENT_PROVIDER_WEIGHTS (or EZOPD_PROVIDER_WEIGHTS) must be a JSON object")
 		process.exit(2)
 	}
+	let stateDir
+	try {
+		stateDir = process.env.AGENT_STATE_DIR || process.env.EZOPD_STATE_DIR || stateDirFor()
+	} catch (e) {
+		console.error(e.message)
+		process.exit(1)
+	}
 	const base = {
 		excludeBranch,
-		log: readLines(join(process.env.AGENT_STATE_DIR || process.env.EZOPD_STATE_DIR || "", "model-runs.jsonl")),
-		handoffs: readLines(join(process.env.AGENT_STATE_DIR || process.env.EZOPD_STATE_DIR || "", "model-runs-handoffs.jsonl")),
+		log: readLines(join(stateDir, "model-runs.jsonl")),
+		handoffs: readLines(join(stateDir, "model-runs-handoffs.jsonl")),
 		registry,
 		now: Date.now(),
 	}

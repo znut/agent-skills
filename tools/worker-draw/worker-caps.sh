@@ -82,7 +82,7 @@ register_worker_out() {
 	local out="$1" parent key
 	mkdir -p "$RUN_RECORD_DIR"
 	parent="$(cd "$RUN_RECORD_DIR" && pwd -P)"
-	if [[ "${out##*/}" != .* ]] && { [[ "${out%/*}" -ef "$parent" ]] || [[ "${out%/*}" -ef "$RUN_RECORD_LEGACY_DIR" ]]; }; then
+	if [[ "${out##*/}" != .* && "${out%/*}" -ef "$parent" ]]; then
 		return 0
 	fi
 	mkdir -p "$parent/.external"
@@ -93,7 +93,7 @@ register_worker_out() {
 count_workers() {
 	local d provider record counted=()
 	claude_live=0 codex_live=0 antigravity_live=0
-	for d in "$RUN_RECORD_DIR"/* "$RUN_RECORD_DIR"/.external/* "$RUN_RECORD_LEGACY_DIR"/* "$RUN_RECORD_LEGACY_DIR"/.external/*; do
+	for d in "$RUN_RECORD_DIR"/* "$RUN_RECORD_DIR"/.external/*; do
 		[[ -d "$d" && ! -f "$d/done" ]] || continue
 		if [[ -f "$d/native" && ! "$d/pid" -nt "$d/native" ]]; then
 			[[ -f "$d/owner-session" ]] || continue

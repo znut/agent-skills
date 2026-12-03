@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 import { stateDirFor } from "./bandit.mjs"
 
 const MAX_AGE = 6 * 60 * 60
@@ -157,7 +156,7 @@ const fromAgy = (env) => {
 	let state = env.AGENT_STATE_DIR || env.EZOPD_STATE_DIR
 	if (!state) {
 		try {
-			state = stateDirFor(fileURLToPath(new URL("../..", import.meta.url)))
+			state = stateDirFor()
 		} catch {}
 	}
 	const file = env.EZOPD_QUOTA_AGY_FILE ?? (state && join(state, "providers/agy-quota.json"))

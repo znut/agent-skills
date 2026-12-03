@@ -20,6 +20,15 @@ source "$SCRIPT_DIR/worker-caps.sh"
 
 die() { echo "error: $1" >&2; exit 1; }
 
+with_repo() {
+	local remote repo=""
+	remote="$(git remote get-url origin 2>/dev/null || true)"
+	if [[ "$remote" =~ ^(git@github\.com:|(https|ssh)://([^/@]+@)?github\.com/)[^/]+/([[:alnum:]_.-]+)/?$ ]]; then
+		repo="${BASH_REMATCH[4]%.git}"
+	fi
+	jq -c --arg repo "$repo" 'if has("repo") or $repo == "" then . else .repo = $repo end' <<< "$1"
+}
+
 append() {
 	[[ -n "$1" ]] || return 0
 	local lock="$EZOPD_STATE_DIR/model-runs.lock" waited=0 holder start
@@ -45,7 +54,7 @@ finish() {
 	[[ -d "$out" ]] || die "no run record at $out"
 	jq -e 'type == "object"' <<< "$row" > /dev/null 2>&1 || die "row must be a JSON object"
 	if [[ ! -f "$out/row-appended" ]]; then
-		append "$(jq -c . <<< "$row")"
+		append "$(with_repo "$row")"
 		touch "$out/row-appended"
 	fi
 	code="$(jq -r '.exit // empty' <<< "$row")"
@@ -90,7 +99,7 @@ start() {
 case "${1:-}" in
 	path) [[ -n "${2:-}" ]] || die "usage: record.sh path <name>"; printf '%s/%s\n' "$RUN_RECORD_DIR" "$2" ;;
 	finish) [[ $# -eq 3 ]] || die "usage: record.sh finish <run-record-dir> <row-json>"; finish "$2" "$3" ;;
-	append) [[ $# -eq 2 ]] || die "usage: record.sh append <row-json>"; jq -e 'type == "object"' <<< "$2" > /dev/null 2>&1 || die "row must be a JSON object"; append "$(jq -c . <<< "$2")" ;;
+	append) [[ $# -eq 2 ]] || die "usage: record.sh append <row-json>"; jq -e 'type == "object"' <<< "$2" > /dev/null 2>&1 || die "row must be a JSON object"; append "$(with_repo "$2")" ;;
 	"" | -*) die "usage: record.sh <run-record-dir> --pid P --provider X --agent worker|reviewer | finish <dir> <row-json> | path <name>" ;;
 	*) start "$@" ;;
 esac
