@@ -261,7 +261,9 @@ function parseAgyWindow(v: unknown, nowSec: number): AgyWindow | undefined {
 	const used = finiteNum(v.used);
 	if (used === null) return undefined;
 	const reset = finiteNum(v.reset);
-	const resetSec = reset === null ? null : Math.trunc(reset);
+	// A reset no Date can hold shows no time, as `date -r` prints nothing for it.
+	const resetSec =
+		reset === null || Number.isNaN(new Date(reset * 1000).getTime()) ? null : Math.trunc(reset);
 	// A window that already reset reads 0, not the stale snapshot.
 	if (resetSec !== null && resetSec <= nowSec) return { pct: 0 };
 	return resetSec === null ? { pct: used } : { pct: used, reset: resetSec };

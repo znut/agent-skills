@@ -91,6 +91,9 @@ describe("antigravity pools from the cache", () => {
 	it("skips pools and windows without a used number", () => {
 		expect(parseAgyQuota({ groups: { gemini: { five: { reset: later } }, claude: {} } }, now)).toEqual([]);
 		expect(parseAgyQuota(null, now)).toEqual([]);
+		expect(parseAgyQuota({ groups: { gemini: { five: { used: 7, reset: 1e20 } } } }, now)).toEqual([
+			{ label: "gem", five: { pct: 7 } },
+		]);
 		expect(parseAgyQuota([], now)).toEqual([]);
 	});
 
