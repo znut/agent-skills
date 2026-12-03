@@ -20,6 +20,20 @@ provider_quota_snapshot() {
 	[[ -n "$quota" ]]
 }
 
+provider_quota_recovers_stamp() {
+	local quota
+	provider_quota_snapshot "$1" || return 1
+	jq -e --arg group "$2" --argjson written "$3" '
+		def headroom:
+			(.five.used | type == "number" and . < 90) and
+			(.week.used | type == "number" and . < 100);
+		(.at | type == "number" and floor > $written) and
+		(if .groups then
+			if $group != "" then .groups[$group] | headroom
+			else (.groups | length > 0 and all(.[]; headroom)) end
+		else headroom end)' <<<"$quota" > /dev/null 2>&1
+}
+
 provider_quota_block_until() {
 	local quota now group="${2:-}"
 	[[ "$1" != gpt ]] || return 1

@@ -23,6 +23,7 @@ const fromClaude = (file) => {
 		const age = Date.now() / 1000 - data.at
 		if (!Number.isFinite(age) || age < 0 || age > MAX_AGE) return null
 		const result = {
+			at: data.at,
 			five: { used: data.five_hour?.used_percentage, reset: data.five_hour?.resets_at },
 			week: { used: data.seven_day?.used_percentage, reset: data.seven_day?.resets_at },
 		}
@@ -47,6 +48,7 @@ const latestRateLimits = (file) => {
 					const week = windows.find((w) => Number(w.window_minutes) >= 10080)
 					const five = windows.find((w) => Number(w.window_minutes) === 300)
 					const result = {
+						at: Number.isFinite(timestamp) ? timestamp / 1000 : undefined,
 						five: five ? { used: five.used_percent, reset: five.resets_at } : null,
 						week: { used: week?.used_percent, reset: week?.resets_at },
 					}
@@ -148,7 +150,7 @@ const afterQuotaStops = (snapshot, at, state) => {
 		} catch {}
 		if (stopped < at) groups[key] = group
 	}
-	return { groups }
+	return { groups, at }
 }
 
 const fromAgy = (env) => {

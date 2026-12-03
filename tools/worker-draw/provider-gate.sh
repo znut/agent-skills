@@ -20,20 +20,21 @@ provider_valid() {
 }
 
 provider_stamp_until() {
-	local file epoch
+	local file epoch written
 	file="$(provider_stamp_file "$1" "${2:-}")"
 	[[ -f "$file" ]] || return 1
 	epoch="$(cat "$file" 2>/dev/null || echo 0)"
 	[[ "$epoch" =~ ^[0-9]+$ && "$epoch" -gt "$(date +%s)" ]] || return 1
+	written="$(stat -f %m "$file" 2>/dev/null || stat -c %Y "$file" 2>/dev/null)" || written=""
+	if [[ "$written" =~ ^[0-9]+$ ]] && provider_quota_recovers_stamp "$1" "${3:-${2:-}}" "$written"; then return 1; fi
 	printf '%s\n' "$epoch"
 }
 
 provider_group_out() {
-	provider_stamp_until "$1" > /dev/null || provider_stamp_until "$1" "$2" > /dev/null || provider_quota_block_until "$1" "$2" > /dev/null
+	provider_stamp_until "$1" "" "$2" > /dev/null || provider_stamp_until "$1" "$2" > /dev/null || provider_quota_block_until "$1" "$2" > /dev/null
 }
 
 provider_out() {
-	if provider_stamp_until "$1" > /dev/null; then return 0; fi
 	if [[ "$1" == agy ]]; then
 		local group found=""
 		while IFS= read -r group; do
@@ -43,7 +44,7 @@ provider_out() {
 		done < <(provider_quota_groups gem)
 		[[ -n "$found" ]] && return 0
 	fi
-	provider_quota_block_until "$1" > /dev/null
+	provider_stamp_until "$1" > /dev/null || provider_quota_block_until "$1" > /dev/null
 }
 
 provider_available() {
@@ -51,8 +52,8 @@ provider_available() {
 	provider_cli_available "$1"
 }
 
-# oai is runnable iff the caller listed it in --providers (DRAW_PROVIDERS, comma
-# list). Unset: no check (ez-opd will pass its own codex check's result).
+# oai and gem are runnable iff the caller listed them in --providers (DRAW_PROVIDERS,
+# comma list). Unset: no check (ez-opd will pass its own checks' results).
 provider_listed() {
 	[[ -z "${DRAW_PROVIDERS+x}" ]] && return 0
 	case ",$DRAW_PROVIDERS," in *",$1,"*) return 0 ;; *) return 1 ;; esac
@@ -62,13 +63,14 @@ provider_cli_available() {
 	case "$1" in
 		native) return 0 ;;
 		gpt) provider_listed oai ;;
-		agy) bash "$AGY_CHILD" available ;;
+		agy) provider_listed gem ;;
 	esac
 }
 
 provider_group_back_at() {
 	local quota stamp pstamp v best=""
-	pstamp="$(provider_stamp_until "$1" || true)"
+	provider_quota_snapshot "$1" || true
+	pstamp="$(provider_stamp_until "$1" "" "$2" || true)"
 	stamp="$(provider_stamp_until "$1" "$2" || true)"
 	quota="$(provider_quota_block_until "$1" "$2" || true)"
 	for v in "$pstamp" "$stamp" "$quota"; do
@@ -80,9 +82,9 @@ provider_group_back_at() {
 
 provider_back_at() {
 	local quota stamp
+	provider_quota_snapshot "$1" || true
 	if [[ "$1" == agy ]]; then
 		local group gback earliest="" all_out=1 found=""
-		provider_quota_snapshot agy || true
 		while IFS= read -r group; do
 			[[ -n "$group" ]] || continue
 			found=1

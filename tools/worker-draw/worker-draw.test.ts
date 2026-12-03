@@ -14,15 +14,39 @@ function env(state: string, runtime: string, extra: Record<string, string> = {})
 const bash = (script: string, e: NodeJS.ProcessEnv, args: string[] = []) =>
 	spawnSync("bash", [path.join(here, script), ...args], { env: e, cwd: os.tmpdir(), encoding: "utf-8" });
 
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+function writeStateFile(state: string, rel: string, content: string, mtimeSec?: number) {
+	const file = path.join(state, rel);
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, content);
+	if (mtimeSec !== undefined) fs.utimesSync(file, mtimeSec, mtimeSec);
+	return file;
+}
+
+function seedAgyQuota(state: string, overrides: Record<string, unknown> = {}) {
+	const now = nowSec();
+	const payload = {
+		at: now,
+		groups: {
+			gemini: { five: { used: 10, reset: now + 3600 }, week: { used: 20, reset: now + 86400 } },
+			claude: { five: { used: 10, reset: now + 3600 }, week: { used: 20, reset: now + 86400 } },
+		},
+		...overrides,
+	};
+	return writeStateFile(state, "providers/agy-quota.json", JSON.stringify(payload));
+}
+
 describe("draw.sh", () => {
 	test("prints the cell on line 1 and the why on line 2, same for the same seed", () => {
 		const state = tmp();
+		seedAgyQuota(state);
 		const e = env(state, tmp(), { AGENT_DRAW_SEED: "abc" });
 		const a = bash("draw.sh", e, ["--class", "backend", "--size", "m"]);
 		expect(a.status).toBe(0);
 		const lines = a.stdout.trimEnd().split("\n");
 		expect(lines).toHaveLength(2);
-		expect(lines[0]).toMatch(/^(ant|oai):[^@\s]+@(low|medium|high|xhigh)$/);
+		expect(lines[0]).toMatch(/^(ant|oai|gem):[^@\s]+@(low|medium|high|xhigh)$/);
 		expect(lines[1]).toMatch(/^why class=backend size=m draw=flat /);
 		expect(bash("draw.sh", e, ["--class", "backend", "--size", "m"]).stdout).toBe(a.stdout);
 	});
@@ -36,12 +60,82 @@ describe("draw.sh", () => {
 
 describe("draw.sh --providers", () => {
 	test("only listed providers are drawn", () => {
-		const e = env(tmp(), tmp(), { AGENT_DRAW_SEED: "abc" });
+		const state = tmp();
+		seedAgyQuota(state);
+		const e = env(state, tmp(), { AGENT_DRAW_SEED: "abc" });
 		const a = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "ant"]);
 		expect(a.status).toBe(0);
 		expect(a.stdout.startsWith("ant:")).toBe(true);
 		const o = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "oai"]);
+		expect(o.status).toBe(0);
 		expect(o.stdout.startsWith("oai:")).toBe(true);
+		const g = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "gem"]);
+		expect(g.status).toBe(0);
+		expect(g.stdout.startsWith("gem:")).toBe(true);
+		const noGem = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "ant,oai"]);
+		expect(noGem.status).toBe(0);
+		expect(noGem.stdout).toMatch(/^(ant|oai):/);
+	});
+
+	test("gem respects quota groups and cell skips", () => {
+		const state = tmp();
+		const now = nowSec();
+		seedAgyQuota(state, {
+			groups: {
+				gemini: { five: { used: 10, reset: now + 3600 }, week: { used: 20, reset: now + 86400 } },
+				claude: { five: { used: 0, reset: null }, week: { used: 100, reset: now + 3600 } },
+			},
+		});
+		for (const effort of ["low", "medium", "high"]) {
+			writeStateFile(state, `providers/cell-skips/gemini-4-hydrogen@${effort}`, String(now + 3600));
+		}
+		const e = env(state, tmp(), { AGENT_DRAW_SEED: "abc" });
+		const r = bash("draw.sh", e, ["--class", "backend", "--size", "s", "--providers", "gem"]);
+		expect(r.status).toBe(0);
+		expect(r.stdout.split("\n")[0]).toBe("gem:gemini-4-hydrogen@xhigh");
+	});
+});
+
+describe("quota recovery", () => {
+	test("recovers an active stamp when a newer quota snapshot shows headroom", () => {
+		const state = tmp();
+		const now = nowSec();
+		writeStateFile(state, "providers/native-unavailable.stamp", String(now + 3600), now - 120);
+		writeStateFile(
+			state,
+			"providers/claude-quota.json",
+			JSON.stringify({ at: now, five_hour: { used_percentage: 25, resets_at: now + 3600 }, seven_day: { used_percentage: 40, resets_at: now + 86400 } }),
+		);
+		const e = env(state, tmp(), { AGENT_DRAW_SEED: "abc" });
+		const recovered = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "ant"]);
+		expect(recovered.status).toBe(0);
+		expect(recovered.stdout.startsWith("ant:")).toBe(true);
+
+		writeStateFile(
+			state,
+			"providers/claude-quota.json",
+			JSON.stringify({ at: now - 240, five_hour: { used_percentage: 25, resets_at: now + 3600 }, seven_day: { used_percentage: 40, resets_at: now + 86400 } }),
+		);
+		const stale = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "ant"]);
+		expect(stale.status).not.toBe(0);
+		expect(stale.stderr).toMatch(/no provider available/);
+	});
+
+	test("recovers agy stamp per group only when headroom is restored", () => {
+		const state = tmp();
+		const now = nowSec();
+		writeStateFile(state, "providers/agy-unavailable.stamp", String(now + 3600), now - 120);
+		seedAgyQuota(state, {
+			at: now,
+			groups: {
+				gemini: { five: { used: 15, reset: now + 3600 }, week: { used: 30, reset: now + 86400 } },
+				claude: { five: { used: 95, reset: now + 3600 }, week: { used: 50, reset: now + 86400 } },
+			},
+		});
+		const e = env(state, tmp(), { AGENT_DRAW_SEED: "abc" });
+		const r = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "gem"]);
+		expect(r.status).toBe(0);
+		expect(r.stdout.split("\n")[0]).toMatch(/^gem:gemini-4-hydrogen@/);
 	});
 });
 
