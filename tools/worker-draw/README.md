@@ -72,4 +72,6 @@ Line 1 is the cell
   current directory's `origin` (e.g. `ez-opd-services`), to a row without one;
   outside a GitHub checkout the row stays as given.
 
+- `record.sh repo`: the repository name `finish` and `append` add, empty outside a GitHub checkout.
+
 - `record.sh append <row-json>`: appends one row (the `kind:review` row after each reviewer verdict) to `model-runs.jsonl`.

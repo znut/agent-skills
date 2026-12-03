@@ -24,6 +24,8 @@ tools/
                               skills call `boot-report <role>`)
   worker-draw/                worker draw + run record shared by ez-opd and the pi subagent extension
                               (worker-draw/README.md)
+  launchers/                  worker launchers: spawn-worker, codex/agy/claude-child, model-runs,
+                              worktree-create, cleanup-worktrees, heavy-slot (launchers/README.md)
   worktree-hook/              WorktreeCreate hook: agent worktrees outside the repo
   hooks/                      Claude Code hooks: watch-guard
   launchd/*.plist.template    launchd service templates, rendered by install.sh

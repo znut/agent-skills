@@ -71,11 +71,11 @@ reap_run_tree() {
 	is_worker "$1" && [[ -z "$3" ]] || return 0
 	local lib
 	lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-	(cd "$2" && source "$lib/state-dir.sh" && source "$lib/reap-worktree.sh" && REAP_KEEP_PROXY=1 reap_worktree "$2" --apply) > /dev/null 2>&1 || true
+	(cd "$2" && source "$lib/state-dir.sh" && source "$lib/../launchers/reap-worktree.sh" && REAP_KEEP_PROXY=1 reap_worktree "$2" --apply) > /dev/null 2>&1 || true
 }
 
 worker_owner_session() {
-	printf '%s\n' "${EZOPD_OWNER_SESSION:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-${PI_SESSION_ID:-}}}}"
+	printf '%s\n' "${AGENT_OWNER_SESSION:-${EZOPD_OWNER_SESSION:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-${PI_SESSION_ID:-}}}}}"
 }
 
 register_worker_out() {
