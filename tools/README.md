@@ -34,6 +34,9 @@ tools/
 `boot-report <role>` reads the [state directory](#state-directory)
 for the board snapshot, session inbox, and poller files.
 
+Boot-report lists PRs labeled for the session role ahead of the other PRs in
+its lane, both under Open PRs and in the comment-cursor delta.
+
 ## State directory
 
 The state directory comes from `AGENT_STATE_DIR` or, when unset, the

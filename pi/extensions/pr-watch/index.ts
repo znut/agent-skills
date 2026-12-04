@@ -1,25 +1,3 @@
-/**
- * pi pr-watch extension
- *
- * Reports pull-request trouble into the session without polling: a CI failure,
- * a review asking for changes, or a ready PR going stale. Merges and successes
- * stay silent — the human reports those.
- *
- * It reads a directory of per-PR JSONL timeline files written by a repo's own
- * PR poller, one line per event:
- *
- *   events/pr-8318.log → {"at":"2026-12-02T05:37:37.797Z","type":"checks-failure",…}
- *
- * Any producer writing that shape works. Settings, all optional:
- *
- *   PR_WATCH_DIR     explicit events directory; skips discovery
- *   PR_WATCH_TYPES   comma-separated event types to report
- *                    (default: merged,conflict,checks-failure,changes-requested,ready-stale)
- *
- * `/pr-watch 8318 8320` narrows reporting to those PRs; `/pr-watch` alone
- * restores every PR in the directory.
- */
-
 import { type FSWatcher, watch } from "node:fs"
 import { readFile, readdir, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
@@ -97,6 +75,7 @@ export default function (pi: ExtensionAPI) {
 	let watcher: FSWatcher | undefined
 	let dir: string | undefined
 	let since = 0
+	let session: { id: string; cwd: string } | undefined
 
 	const report = async (file: string) => {
 		if (!dir) return
@@ -106,7 +85,29 @@ export default function (pi: ExtensionAPI) {
 		} catch {
 			return
 		}
-		for (const found of findings(file, text, { types, since, only })) {
+		const candidates = findings(file, text, { types, since, only }).filter((found) => !reported.has(found.key))
+		if (!candidates.length) return
+		const { pr } = candidates[0]
+		if (!only.has(pr)) {
+			if (!session?.id || session.id.includes("/") || session.id.includes("..")) return
+			const role = await readFile(join("/tmp/pi-session-roles", session.id), "utf8").then(
+				(value) => value.trim(),
+				() => "",
+			)
+			if (!/^pm-[a-z0-9]+-[a-z0-9]+$/.test(role)) return
+			const result = await pi.exec("bgh", ["pr", "view", String(pr), "--json", "labels"], {
+				cwd: session.cwd,
+				timeout: 10000,
+			}).catch(() => undefined)
+			if (!result || result.code !== 0) return
+			try {
+				const { labels } = JSON.parse(result.stdout) as { labels: { name: string }[] }
+				if (!labels.some(({ name }) => name === `role:${role}`)) return
+			} catch {
+				return
+			}
+		}
+		for (const found of candidates) {
 			if (reported.has(found.key)) continue
 			reported.add(found.key)
 			pi.sendUserMessage(`pr-watch: #${found.pr} ${found.type}${found.detail ? ` — ${found.detail}` : ""}`, {
@@ -117,7 +118,8 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		since = Date.now()
-		dir = await discover(ctx.cwd ?? process.cwd())
+		session = { id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd ?? process.cwd() }
+		dir = await discover(session.cwd)
 		if (!dir) return
 		try {
 			watcher = watch(dir, (_type, file) => {
@@ -129,7 +131,7 @@ export default function (pi: ExtensionAPI) {
 	})
 
 	pi.registerCommand("pr-watch", {
-		description: "Limit PR trouble reports to the given PR numbers; no argument reports every PR",
+		description: "Watch specific PR numbers or clear them to watch PRs owned by this role",
 		handler: async (args, ctx) => {
 			only.clear()
 			for (const part of args.split(/[\s,#]+/).filter(Boolean)) {
@@ -142,7 +144,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			const files = (await readdir(dir).catch(() => [])).filter((f) => /^pr-\d+\.log$/.test(f))
 			ctx.ui.notify(
-				only.size ? `pr-watch: reporting #${[...only].join(", #")}` : `pr-watch: reporting all ${files.length} PRs`,
+				only.size ? `pr-watch: reporting #${[...only].join(", #")}` : `pr-watch: reporting this role's PRs across ${files.length} timelines`,
 				"info",
 			)
 		},

@@ -46,6 +46,10 @@ with `--dry-run`. The launcher passes the contract through verbatim.
 
 ## Run records
 
+For PR ownership, `spawn-worker` writes the dispatching session's role to the
+run record's `role` file. It reads the marker from `boot-report` using
+`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `PI_SESSION_ID`.
+
 `spawn-worker` and the child runners write the run record
 `$AGENT_RUNTIME_DIR/run-records/<task>/` that
 [worker-caps.sh](../worker-draw/worker-caps.sh) counts against

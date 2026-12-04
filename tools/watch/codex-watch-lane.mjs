@@ -263,7 +263,6 @@ try {
 		if (!event) {
 			const env = {
 				...process.env,
-				AGENT_WATCH_LANE_EXCLUDE_PM: "1",
 				AGENT_WATCH_LANE_CURSOR_DIR: join(stateDir, `${threadId}.cursors`),
 			}
 			let botMode = false

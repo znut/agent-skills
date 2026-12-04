@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discover, findings } from "./index";
+import prWatch, { discover, findings } from "./index";
 
 const types = new Set(["checks-failure", "changes-requested"]);
 const line = (at: string, type: string, extra: Record<string, unknown> = {}) =>
@@ -99,5 +99,50 @@ it("discovers events from agent.env and honors environment overrides", async () 
 			else process.env[key] = value;
 		}
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+
+it("reports a timeline finding only to its owning Pi role", async () => {
+	const events = mkdtempSync(join(tmpdir(), "pr-watch-owner-"));
+	const markers = "/tmp/pi-session-roles";
+	const priorDir = process.env.PR_WATCH_DIR;
+	const roles = ["pm-cc-platform", "pm-pi-platform"];
+	const cleanup: (() => Promise<void>)[] = [];
+	const delivered: string[] = [];
+	const queried = new Set<string>();
+	try {
+		process.env.PR_WATCH_DIR = events;
+		mkdirSync(markers, { recursive: true });
+		for (const role of roles) {
+			const id = `${events.split("/").at(-1)}-${role}`;
+			const marker = join(markers, id);
+			writeFileSync(marker, role);
+			const handlers = new Map<string, Function>();
+			prWatch({
+				on: (type: string, handler: Function) => handlers.set(type, handler),
+				registerCommand: () => {},
+				exec: async (command: string, args: string[]) => {
+					expect([command, ...args]).toEqual(["bgh", "pr", "view", "21", "--json", "labels"]);
+					queried.add(role);
+					return { code: 0, stdout: '{"labels":[{"name":"role:pm-pi-platform"}]}' };
+				},
+				sendUserMessage: () => delivered.push(role),
+			} as unknown as Parameters<typeof prWatch>[0]);
+			cleanup.push(async () => {
+				await handlers.get("session_shutdown")?.();
+				rmSync(marker, { force: true });
+			});
+			await handlers.get("session_start")?.({}, { cwd: events, sessionManager: { getSessionId: () => id } });
+		}
+		writeFileSync(join(events, "pr-21.log"), line(new Date().toISOString(), "changes-requested"));
+		for (let i = 0; i < 100 && (queried.size < roles.length || !delivered.length); i++) await Bun.sleep(10);
+		expect([...queried].sort()).toEqual(roles);
+		expect(delivered).toEqual(["pm-pi-platform"]);
+	} finally {
+		for (const close of cleanup) await close();
+		rmSync(events, { recursive: true, force: true });
+		if (priorDir === undefined) delete process.env.PR_WATCH_DIR;
+		else process.env.PR_WATCH_DIR = priorDir;
 	}
 });

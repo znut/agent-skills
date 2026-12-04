@@ -3,10 +3,9 @@
 #
 # Usage: tools/boot-report.sh <pm-<harness>-<lane>>
 #
-# Read-only: prints bounded, labeled sections from the current checkout and
-# writes no state. Every role reads only its own lane (issue logs plus PRs
-# labeled `lane:<lane>`, bot-only logs dropped); the lane is the role's last
-# name segment.
+# Prints bounded, labeled sections from the current checkout and
+# writes a session-role marker. PRs owned by the role precede the rest of
+# its lane in the Open PR and comment-cursor sections.
 set -euo pipefail
 
 role="${1:-}"
@@ -250,9 +249,7 @@ else
 	fi
 fi
 
-# Open PRs are fetched once here: gh-status, the comment-cursor delta, and the
-# Open PRs list are scoped to the role's own lane (label `lane:<lane>`) plus
-# issue logs; other lanes' PR churn is their sessions' state.
+# Open PRs are fetched once for gh-status, the comment-cursor delta, and the Open PRs list.
 prs_json=''
 prs_failed=0
 if ! prs_json=$("$ghw" pr list --state open --json number,title,labels,headRefName,isDraft,updatedAt 2>/dev/null); then
@@ -260,7 +257,13 @@ if ! prs_json=$("$ghw" pr list --state open --json number,title,labels,headRefNa
 	prs_json=''
 fi
 lane_label="lane:$lane"
-lane_pr_numbers=$(printf '%s' "$prs_json" | jq -r --arg label "$lane_label" '.[] | select(.labels | map(.name) | index($label)) | .number' 2>/dev/null || true)
+role_label="role:$role"
+visible_prs=$(printf '%s\n' "$prs_json" | jq -c --arg lane "$lane_label" --arg role "$role_label" '
+	[.[] | . as $pr | [.labels[]?.name] as $labels |
+		{pr: $pr, owned: ($labels | index($role) != null), in_lane: ($labels | index($lane) != null)} |
+		select(.owned or .in_lane)] | sort_by(.owned | not)' 2>/dev/null || printf '[]')
+lane_pr_numbers=$(printf '%s\n' "$visible_prs" | jq -r '.[].pr.number')
+owned_pr_numbers=$(printf '%s\n' "$visible_prs" | jq -r '.[] | select(.owned) | .pr.number')
 # lane_log_ok <path>: 0 when the role reads this event log at boot.
 lane_log_ok() {
 	case "${1##*/}" in
@@ -348,13 +351,13 @@ if [ "$prs_failed" -eq 1 ]; then
 elif [ -z "$prs_json" ] || [ "$prs_json" = "[]" ]; then
 	printf 'none\n'
 else
-	lane_json=$(printf '%s' "$prs_json" | jq --arg label "$lane_label" '[.[] | select(.labels | map(.name) | index($label))]' 2>/dev/null || printf '[]')
+	lane_json=$(printf '%s\n' "$visible_prs" | jq 'map(.pr)')
 	lane_count=$(printf '%s' "$lane_json" | jq 'length' 2>/dev/null || printf '0')
 	count=$(printf '%s' "$prs_json" | jq 'length' 2>/dev/null || printf '0')
 	if [ "$lane_count" -eq 0 ]; then
 		printf 'none in the %s lane (label %s)\n' "$lane" "$lane_label"
 	else
-		printf '%s' "$lane_json" | jq -r '.[] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.headRefName)] (\(.updatedAt))"' 2>/dev/null | head -20
+		printf '%s' "$lane_json" | jq -r '.[] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.headRefName)] (\(.updatedAt))"' 2>/dev/null | sed -n '1,20p'
 	fi
 	printf 'other open PRs: %s (other lanes, omitted)\n' "$((count - lane_count))"
 fi
@@ -396,7 +399,19 @@ else
 				body=$(printf '%s' "$line" | jq -r '.body // empty' 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-120)
 				printf '  %s | %s | %s\n' "$created" "$actor" "$body"
 				deltas=$((deltas + 1))
-			done < <(find "$gh_status_dir/events" -maxdepth 1 -type f \( -name 'pr-*.log' -o -name 'issue-*.log' \) 2>/dev/null | while IFS= read -r log; do lane_log_ok "$log" && cat "$log"; done | sort -u)
+			done < <(
+				{
+					while IFS= read -r n; do
+						log="$gh_status_dir/events/pr-$n.log"
+						[ -n "$n" ] && [ -f "$log" ] && cat "$log"
+					done <<< "$owned_pr_numbers" | sort -u
+					for log in "$gh_status_dir/events"/{pr,issue}-*.log; do
+						[ -f "$log" ] && lane_log_ok "$log" || continue
+						n=${log##*/pr-}; n=${n%.log}
+						printf '%s\n' "$owned_pr_numbers" | grep -Fxq -- "$n" || cat "$log"
+					done | sort -u
+				} | awk '!seen[$0]++'
+			)
 			if [ "$deltas" -eq 0 ]; then
 				printf 'no new stakeholder comments in the %s lane (issue logs + PRs labeled %s)\n' "$lane" "$lane_label"
 			fi

@@ -36,6 +36,7 @@ pr_check_options() {
 	body_kind=
 	body=
 	base=
+	pr_repo=
 	head=HEAD
 	while [ "$#" -gt 0 ]; do
 		option=$1
@@ -47,13 +48,14 @@ pr_check_options() {
 				[ "$#" -gt 0 ] || break
 				value=$1
 				shift ;;
-			-[bFBH]*) value=${option#??}; option=${option%"$value"}; value=${value#=} ;;
+			-[bFBHR]*) value=${option#??}; option=${option%"$value"}; value=${value#=} ;;
 			*) continue ;;
 		esac
 		case "$option" in
 			-b|--body) body_kind=text; body=$value ;;
 			-F|--body-file) body_kind=file; body=$value ;;
 			-B|--base) base=$value ;;
+			-R|--repo) pr_repo=$value ;;
 			-H|--head) head=${value##*:} ;;
 		esac
 	done
@@ -83,11 +85,12 @@ check_pr_body() (
 	esac
 )
 
+role_label=
 case "${1:-} ${2:-}" in
 	'pr create'|'pr edit')
 		top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+		pr_check_options "$@"
 		if [ -n "$top" ] && [ -f "$top/scripts/check-pr-body.sh" ]; then
-			pr_check_options "$@"
 			case "$body_kind:$body" in
 				text:*) check_pr_body ;;
 				file:-)
@@ -105,18 +108,28 @@ case "${1:-} ${2:-}" in
 			runtime=${AGENT_RUNTIME_DIR:-${EZOPD_RUNTIME_DIR:-${TMPDIR:-/tmp}/agent-tools}}
 			for record in "$runtime"/run-records/*; do
 				lane=
-				if [ -r "$record/lane" ]; then
+				matched=
+				if [ ! -r "$record/native" ] || [ "$record/pid" -nt "$record/native" ]; then
 					for checkout_file in "$record/worktree" "$record/cwd"; do
 						[ -r "$checkout_file" ] || continue
 						[ "$(cat "$checkout_file")" -ef "$top" ] || continue
-						lane=$(cat "$record/lane")
+						matched=1
+						[ ! -r "$record/lane" ] || lane=$(cat "$record/lane")
 						break
 					done
-				elif [ -r "$record/native" ]; then
-					lane=$(jq -r --arg top "$top" 'select(.worktree == $top) | .lane // empty' "$record/native" 2>/dev/null) || continue
+				else
+					lane=$(jq -er --arg top "$top" 'select(.worktree == $top) | .lane // ""' "$record/native" 2>/dev/null) || continue
+					matched=1
 				fi
-				[ -n "$lane" ] || continue
-				set -- "$@" --label "lane:$lane"
+				[ -n "$matched" ] || continue
+				[ -z "$lane" ] || set -- "$@" --label "lane:$lane"
+				if [ -r "$record/role" ]; then
+					role=$(cat "$record/role")
+					if [ "$(printf '%s\n' "$role" | grep -E '^pm-[a-z0-9]+-[a-z0-9]+$' || true)" = "$role" ] && [ -n "$role" ]; then
+						role_label="role:$role"
+						set -- "$@" --label "$role_label"
+					fi
+				fi
 				break
 			done
 		fi ;;
@@ -160,7 +173,28 @@ case " $* " in
 		esac ;;
 esac
 
-[ -n "${GH_TOKEN:-}" ] && exec "$real_gh" "$@"
+ensure_role_label() {
+	if [ -n "$role_label" ]; then
+		if ! "$real_gh" label create "$role_label" ${pr_repo:+--repo "$pr_repo"} >/dev/null 2>&1; then
+			"$real_gh" label list ${pr_repo:+--repo "$pr_repo"} --search "$role_label" --json name |
+				jq -e --arg label "$role_label" 'any(.[]; .name == $label)' >/dev/null || {
+					echo "bgh: cannot provision PR label $role_label" >&2
+					exit 1
+				}
+		fi
+	fi
+}
+
+run_gh() {
+	ensure_role_label
+	[ -z "${BGH_SELF_LOG:-}" ] || run_logged "$@"
+	exec "$real_gh" "$@"
+}
+
+if [ -n "${GH_TOKEN:-}" ]; then
+	ensure_role_label
+	exec "$real_gh" "$@"
+fi
 git rev-parse --git-dir >/dev/null 2>&1 || exec "$real_gh" "$@"
 
 tf=${BGH_TOKEN_FILE:-}
@@ -172,8 +206,7 @@ fi
 if [ -z "$tf" ] && [ -z "$item" ]; then
 	ident=$(git config --get agent.gh-identity 2>/dev/null || true)
 	if [ "$ident" = "personal" ]; then
-		[ -n "${BGH_SELF_LOG:-}" ] && run_logged "$@"
-		exec "$real_gh" "$@"
+		run_gh "$@"
 	fi
 	echo 'bgh: no identity configured for this repo.' >&2
 	echo '  bot:       git config agent.bot-token-item <keychain service>   (macOS login keychain)' >&2
@@ -241,5 +274,4 @@ else
 	GH_TOKEN=$(cat "$tf")
 fi
 export GH_TOKEN
-[ -n "${BGH_SELF_LOG:-}" ] && run_logged "$@"
-exec "$real_gh" "$@"
+run_gh "$@"

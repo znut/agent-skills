@@ -1,6 +1,6 @@
 # pr watch
 
-Reports pull-request trouble into the session, without polling:
+Reports events for PRs owned by this session role, without polling:
 
 ```
 pr-watch: #8318 checks-failure
@@ -48,9 +48,10 @@ is missing.
 
 ## Command
 
-`/pr-watch 8318 8320` reports only those PRs; `/pr-watch` with no argument
-restores every PR in the directory. Use it when a repo has more open PRs than
-you are responsible for.
+`/pr-watch 8318 8320` reports only those PRs. With no argument, the extension
+looks up each event's PR labels through `bgh` and reports PRs with
+`role:<role>` for the current session. Run `boot-report <role>` to write the
+session marker, or use explicit PR numbers in sessions without a marker.
 
 ## Test
 

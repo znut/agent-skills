@@ -175,12 +175,35 @@ describe("spawn-worker", () => {
 		const prompt = path.join(w.root, "prompt.md");
 		const contract = `Work on #12, lane platform. Worktree ${worktree}, detached at origin/main abc123; branch feat/t1. Follow AGENTS.md.`;
 		fs.writeFileSync(prompt, contract);
-		const r = w.run("spawn-worker.sh", ["--task", "t1", "--class", "docs", "--size", "s", "--prompt-file", prompt], {
-			env: { AGENT_WORKTREES_DIR: siblingWorktrees, AGENT_DRAW_SEED: "x" },
-		});
-		expect(r.status).toBe(0);
-		expect(r.stdout).toContain(`worktree=${worktree} prompt=`);
-		expect(fs.readFileSync(path.join(w.runtime, "run-records", "t1", "prompt"), "utf-8")).toBe(contract);
+		const session = path.basename(w.root);
+		const marker = path.join("/tmp/cc-session-roles", session);
+		fs.mkdirSync(path.dirname(marker), { recursive: true });
+		fs.writeFileSync(marker, "pm-cc-platform\n");
+		try {
+			const r = w.run("spawn-worker.sh", ["--task", "t1", "--lane", "platform", "--class", "docs", "--size", "s", "--prompt-file", prompt], {
+				env: { AGENT_WORKTREES_DIR: siblingWorktrees, AGENT_DRAW_SEED: "x", CLAUDE_CODE_SESSION_ID: session },
+			});
+			expect(r.status).toBe(0);
+			expect(r.stdout).toContain(`worktree=${worktree} prompt=`);
+			const record = path.join(w.runtime, "run-records", "t1");
+			expect(fs.readFileSync(path.join(record, "prompt"), "utf-8")).toBe(contract);
+			expect(fs.readFileSync(path.join(record, "role"), "utf-8")).toBe("pm-cc-platform\n");
+
+			w.fake("gh", `case "$1 $2" in
+				"label create") [ "$3:$4:$5" = "role:pm-cc-platform:--repo:fixture/repo" ] ;;
+				"pr create") printf '%s\\n' "$@" ;;
+				*) exit 1 ;;
+			esac`);
+			const pr = w.run("../bgh/bgh", ["pr", "create", "-R", "fixture/repo"], {
+				cwd: worktree, env: { GH_TOKEN: "fixture" },
+			});
+			expect(pr.status).toBe(0);
+			expect(pr.stdout.trim().split("\n")).toEqual([
+				"pr", "create", "-R", "fixture/repo", "--label", "lane:platform", "--label", "role:pm-cc-platform",
+			]);
+		} finally {
+			fs.rmSync(marker, { force: true });
+		}
 	});
 
 	test("draws a cell and counts the running workers against the caps", () => {

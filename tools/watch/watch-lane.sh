@@ -53,11 +53,7 @@ watch_list_dir="$gh_dir/watch"
 watch_list_file="$watch_list_dir/$role.list"
 merged_seen_file="$watch_list_dir/merged-seen/$role.merged-seen"
 merged_baseline_file="$watch_list_dir/merged-seen/$role.baseline"
-label_cache="$watch_list_dir/$role.labels"
-exclude_pm="${AGENT_WATCH_LANE_EXCLUDE_PM:-0}"
-if [ "$lane" != product ] && [ "$exclude_pm" = 1 ]; then
-	label_cache="$label_cache.exclude-pm"
-fi
+label_cache="$watch_list_dir/$role.role-labels"
 mkdir -p "$(dirname "$watch_list_file")" "$(dirname "$merged_seen_file")"
 touch "$merged_seen_file"
 
@@ -267,17 +263,15 @@ if [ ! -f "$main_red_seen" ]; then
 fi
 
 open_label_prs() {
-	bgh pr list --state open --json number,labels --limit 100 2>/dev/null |
-		jq -r --arg label "lane:$lane" --arg lane "$lane" --arg exclude_pm "$exclude_pm" \
-			'.[] | select(any(.labels[]?; .name == $label)) | select($exclude_pm != "1" or $lane == "product" or all(.labels[]?; .name != "lane:pm")) | "open:\(.number)"'
+	bgh pr list --state open --label "role:$role" --json number,labels --limit 100 2>/dev/null |
+		jq -r --arg label "role:$role" '.[] | select(any(.labels[]?; .name == $label)) | "open:\(.number)"'
 }
 
 merged_label_prs() {
 	local since
 	since=$(jq -nr 'now - 30 * 86400 | strftime("%Y-%m-%dT00:00:00Z")') || return 1
-	bgh api --paginate "repos/{owner}/{repo}/issues?state=closed&labels=lane%3A$lane&since=$since&per_page=100" 2>/dev/null |
-		jq -r --arg lane "$lane" --arg exclude_pm "$exclude_pm" \
-			'.[] | select(.pull_request.merged_at != null) | select($exclude_pm != "1" or $lane == "product" or all(.labels[]?; .name != "lane:pm")) | "merged:\(.number)"'
+	bgh api --paginate "repos/{owner}/{repo}/issues?state=closed&labels=role%3A$role&since=$since&per_page=100" 2>/dev/null |
+		jq -r --arg label "role:$role" '.[] | select(.pull_request.merged_at != null and any(.labels[]?; .name == $label)) | "merged:\(.number)"'
 }
 
 label_last_refresh=0
@@ -327,7 +321,7 @@ while true; do
 	watch_prs=("${pr_numbers[@]+"${pr_numbers[@]}"}")
 	while IFS= read -r n; do
 		[ -n "$n" ] && watch_prs+=("$n")
-	done < <(read_label_ids open; read_list_ids pr)
+	done < <(read_label_ids open)
 	watch_issues=("${issue_numbers[@]+"${issue_numbers[@]}"}")
 	while IFS= read -r n; do
 		[ -n "$n" ] && watch_issues+=("$n")

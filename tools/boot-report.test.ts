@@ -24,7 +24,7 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 		writeFileSync(gh, `#!/bin/sh
 case "$1 $2" in
 	"api user") printf '%s\n' test-bot ;;
-	"pr list") printf '%s\n' '[{"number":17,"labels":[{"name":"lane:platform"}]},{"number":18,"labels":[{"name":"lane:product"}]}]' ;;
+	"pr list") printf '%s\n' '[{"number":17,"labels":[{"name":"lane:platform"}]},{"number":18,"labels":[{"name":"lane:product"}]},{"number":19,"labels":[{"name":"lane:platform"},{"name":"role:pm-cc-platform"}]}]' ;;
 esac
 `);
 		chmodSync(gh, 0o755);
@@ -47,10 +47,21 @@ esac
 		const fromFile = run("");
 		expect(fromFile.status).toBe(0);
 		expect(fromFile.stdout).toContain("Configured handoff");
+		mkdirSync(join(overridden, "comment-cursor"), { recursive: true });
+		mkdirSync(join(overridden, "gh-status/events"), { recursive: true });
+		writeFileSync(join(overridden, "comment-cursor/pm-cc-platform.json"), '{"last_seen":"2026-01-01T00:00:00.000Z"}');
+		for (const [number, day, body] of [[17, "02", "lane comment"], [19, "03", "owned comment"]]) {
+			writeFileSync(join(overridden, `gh-status/events/pr-${number}.log`), JSON.stringify({
+				at: `2026-01-${day}T00:00:00.000Z`, type: "commented", actor: "fixture", body,
+			}) + "\n");
+		}
 		const fromEnv = run(overridden);
 		expect(fromEnv.status).toBe(0);
 		expect(fromEnv.stdout).toContain("Override handoff");
 		expect(fromEnv.stdout).not.toContain("Hidden line");
+		const open = fromEnv.stdout.split("## Open PRs")[1].split("## Comment-cursor delta")[0];
+		expect(open).toMatch(/#19[^\n]*\n#17/);
+		expect(fromEnv.stdout).toMatch(/owned comment *\n[^\n]*lane comment/);
 		const product = run(overridden, "pm-cc-product");
 		expect(product.status).toBe(0);
 		expect(product.stdout).toContain("#18");

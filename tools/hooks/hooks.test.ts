@@ -133,6 +133,42 @@ test("installed watch-lane consumes a PR timeline event once and pane commands r
 	}
 })
 
+test("watch-lane delivers activity and merges only to the role or an explicit PR watch", () => {
+	const w = fixture()
+	try {
+		w.env.AGENT_WATCH_LANE_MAX_WAIT = "1"
+		w.fake("bgh", `case "$1 $2" in
+			"pr list") printf '%s\\n' '[{"number":21,"labels":[{"name":"lane:platform"},{"name":"role:pm-cc-platform"}]}]' ;;
+			"api --paginate") printf '%s\\n' '[{"number":22,"pull_request":{"merged_at":"now"},"labels":[{"name":"role:pm-cc-platform"}]}]' ;;
+		esac`)
+		const events = join(w.state, "gh-status/events")
+		mkdirSync(events, { recursive: true })
+		for (const role of ["pm-cc-platform", "pm-pi-platform"]) {
+			mkdirSync(join(w.state, "session-bus", `${role}-inbox`), { recursive: true })
+			const cursors = join(w.state, "watch-lane-cursors", role)
+			mkdirSync(cursors, { recursive: true })
+			writeFileSync(join(cursors, ".initialized"), "1\n")
+			const watch = join(w.state, "gh-status/watch")
+			mkdirSync(join(watch, "merged-seen"), { recursive: true })
+			writeFileSync(join(watch, "merged-seen", `${role}.baseline`), "")
+			writeFileSync(join(watch, `${role}.labels`), "open:21\nmerged:22\n")
+		}
+
+		writeFileSync(join(events, "pr-21.log"), '{"type":"commented","actor":"fixture","body":"owner event"}\n')
+		const watch = (role: string, ...prs: string[]) =>
+			w.run(["bash", join(tools, "watch/watch-lane.sh"), role, ...prs])
+		expect(watch("pm-cc-platform").stdout).toContain("activity:21")
+		expect(watch("pm-pi-platform").stdout).toContain("timeout:")
+		expect(watch("pm-pi-platform", "21").stdout).toContain("activity:21")
+		writeFileSync(join(events, "pr-22.merged"), "")
+		expect(watch("pm-cc-platform").stdout).toContain("merged:22")
+		expect(watch("pm-pi-platform").stdout).toContain("timeout:")
+		expect(watch("pm-pi-platform", "22").stdout).toContain("merged:22")
+	} finally {
+		rmSync(w.root, { recursive: true, force: true })
+	}
+})
+
 test("Codex watcher delivers through MCP and the Stop hook checks the role marker", () => {
 	const w = fixture()
 	try {

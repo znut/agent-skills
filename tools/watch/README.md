@@ -12,9 +12,9 @@ watch-lane pm-cc-platform 123 --issue 456
 event or 55 idle minutes. The role name must match `^pm-[a-z0-9]+-[a-z0-9]+$`;
 the harness segment names the session (`cc`, `pi`, `cd`, `op`, `ag`) and the
 last segment is the lane (`product` or `platform`). The inbox is `<role>-inbox`,
-the lane selects worker completions, lane PRs (label `lane:<lane>`), and CI lines
-for lane `platform`. The command also watches the numbered PRs and
-issues. It prints event details to stdout and exits. Sweep the event before
+the lane selects worker completions and CI lines for lane `platform`. PR
+activity and merges come from PRs labeled `role:<role>` and PR numbers given
+on the command line. The command also watches the numbered issues. It prints event details to stdout and exits. Sweep the event before
 re-arming the watcher.
 
 The Codex command requires the app's `CODEX_THREAD_ID`,
@@ -58,4 +58,3 @@ files when both exist):
 | `AGENT_WATCH_LANE_MAX_WAIT` | Shorten the wait in seconds for smoke tests. |
 | `AGENT_WATCH_LANE_CURSOR_DIR` | Absolute cursor directory override for the Bash watcher. Codex sets a thread-specific path. |
 | `AGENT_WATCH_LANE_BOT_LOGIN` | GitHub login for filtering bot comments. Defaults to the configured Git name for the Bash watcher. Codex resolves the clone's bot from `bgh` if configured. |
-| `AGENT_WATCH_LANE_EXCLUDE_PM` | Set to `1` to exclude `lane:pm`-labelled PRs from the label scan of every lane except `product`. Codex sets this automatically. |

@@ -89,7 +89,25 @@ case "$reason" in
 esac
 [[ -z "$continues" || "$continues" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--continues must be a branch name"
 
+dispatch_role() {
+	local harness session role
+	for harness in cc codex pi; do
+		case "$harness" in
+			cc) session=${CLAUDE_CODE_SESSION_ID:-} ;;
+			codex) session=${CODEX_THREAD_ID:-} ;;
+			pi) session=${PI_SESSION_ID:-} ;;
+		esac
+		case "$session" in ""|*/*|*..*) continue ;; esac
+		role=$(cat "/tmp/$harness-session-roles/$session" 2>/dev/null) || continue
+		if [[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]]; then
+			printf '%s\n' "$role"
+			return
+		fi
+	done
+}
+
 ensure_worktree() {
+	local role
 	mkdir -p "$out"
 	require_free_record "$out" || exit 1
 	cwd="$worktree"
@@ -100,6 +118,10 @@ ensure_worktree() {
 	cwd="$(cd "$cwd" && pwd -P)"
 	printf '%s\n' "$task_class" > "$out/class"
 	printf '%s\n' "$task_size" > "$out/size"
+	rm -f "$out/role" "$out/lane"
+	role=$(dispatch_role)
+	[[ -z "$role" ]] || printf '%s\n' "$role" > "$out/role"
+	[[ -z "$lane" ]] || printf '%s\n' "$lane" > "$out/lane"
 	rm -f "$out/continues" "$out/reason" "$out/draw-weights" "$out/draw-why" "$out/override" "$out/ticket"
 	[[ -z "$ticket" ]] || printf '%s\n' "$ticket" > "$out/ticket"
 	[[ -z "$override" ]] || printf '%s\n' "$override" > "$out/override"
@@ -108,8 +130,6 @@ ensure_worktree() {
 		printf '%s\n' "$reason" > "$out/reason"
 	fi
 }
-
-label_run() { [[ -z "$lane" ]] || printf '%s\n' "$lane" > "$out/lane"; }
 
 native_line() {
 	local picked="$1" fallback="${2:-}" queued="" owner
@@ -124,7 +144,7 @@ native_line() {
 		release_draw_lock
 		sleep 5
 	done
-	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent"
+	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/lane"
 	if [[ ! "$prompt_file" -ef "$out/prompt" ]]; then
 		cp "$prompt_file" "$out/prompt"
 	fi
@@ -211,7 +231,6 @@ launch_child() {
 		return
 	fi
 	[[ "$status" -eq 0 ]] || exit "$status"
-	label_run
 	local suffix=""
 	[[ "$result" != queued ]] || suffix=" queued"
 	printf '%s out=%s%s\n' "$label" "$out" "$suffix"
