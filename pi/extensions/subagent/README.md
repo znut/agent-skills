@@ -105,7 +105,7 @@ The task class (`class`: `docs|tooling|ui|backend|schema`, default `tooling`) is
 `spawn_agent` parameter. When a worker or reviewer process starts the engine
 writes a run record with `record.sh` (so the machine-wide worker caps count it),
 and on exit `record.sh finish` appends one row for that process to
-`model-runs.jsonl` in the [state directory](../../../orchestrate/session-bus.md#state-directory).
+`model-runs.jsonl` in the [state directory](../../../tools/README.md#state-directory).
 The old `draw` config key, `PI_SUBAGENT_RUNS` and
 `~/.pi/agent/subagents/runs.jsonl` are gone. An explicit `model` skips the draw
 is still recorded when its provider is `anthropic` or `openai-codex`, and not otherwise.

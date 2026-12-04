@@ -14,7 +14,9 @@ tools/launchers/install.sh
 
 Links each launcher and [review command](../review/README.md) into `~/.local/bin` (`BIN_DIR` overrides) without the
 `.sh`, as `boot-report` is linked. Run it from the clone the skills install
-uses, not from a throwaway worktree: the links point at the clone.
+uses so the launcher links keep pointing at the installed clone. The installer
+also removes dangling symlinks directly inside `~/.claude/skills/`,
+`~/.codex/skills/`, `~/.pi/agent/skills/`, and `~/.pi/agent/skill-library/`.
 
 | Command | Work |
 |---|---|

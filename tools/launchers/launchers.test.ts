@@ -9,6 +9,35 @@ setDefaultTimeout(30000);
 const here = import.meta.dir;
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "launchers-")));
 
+test("launcher installer removes dangling skill links and preserves other entries", () => {
+	const root = tmp();
+	try {
+		const home = path.join(root, "home");
+		const bin = path.join(root, "bin");
+		const skillDirs = [".claude/skills", ".codex/skills", ".pi/agent/skills", ".pi/agent/skill-library"]
+			.map((dir) => path.join(home, dir));
+		for (const dir of skillDirs) {
+			fs.mkdirSync(path.join(dir, "local skill"), { recursive: true });
+			fs.symlinkSync("local skill", path.join(dir, "working link"));
+			fs.symlinkSync("missing", path.join(dir, "removed skill"));
+			fs.symlinkSync("missing", path.join(dir, ".removed skill"));
+		}
+
+		const result = spawnSync("bash", [path.join(here, "install.sh")], {
+			env: { ...process.env, HOME: home, BIN_DIR: bin },
+			encoding: "utf8",
+		});
+		if (result.status !== 0) throw new Error(result.stderr);
+		expect(fs.statSync(path.join(bin, "spawn-worker")).isFile()).toBe(true);
+		for (const dir of skillDirs) {
+			expect(fs.readdirSync(dir).sort()).toEqual(["local skill", "working link"]);
+			expect(fs.readlinkSync(path.join(dir, "working link"))).toBe("local skill");
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 const git = (cwd: string, ...args: string[]) => {
 	const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
 	if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);

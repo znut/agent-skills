@@ -23,8 +23,7 @@ role=""
 case "$sid" in ""|*/*|*..*) ;; *) role=$(cat "/tmp/cc-session-roles/$sid" 2>/dev/null || true) ;; esac
 [ -n "$role" ] || exit 0
 
-# Wrapped session: wrap touches /tmp/cc-session-roles/<session_id>.wrapped
-# (orchestrate/session-bus.md §Wrap) — the user wrapped the session on purpose.
+# A wrapped session has a /tmp/cc-session-roles/<session_id>.wrapped marker.
 [ -f "/tmp/cc-session-roles/$sid.wrapped" ] && exit 0
 
 [[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]] || exit 0

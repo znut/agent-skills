@@ -37,7 +37,6 @@ repo rules, and the repo rules win over this file.
 - Branch as `feat/<slug>`, `fix/<slug>`, or `chore/<slug>`. Run the repo's
   checks for the changed paths; fix or report each failure. Stage only task
   files. Commit before review.
-- Load `/comm` before you write a PR body, a comment, or ticket text.
 
 ## Waits
 
@@ -71,10 +70,7 @@ change.
 - `BLOCK`: fix only the named defects, smallest edit, no new mechanism;
   rerun the checks, commit, push, and start a
   fresh reviewer with the last reviewed SHA and the open findings; it reviews
-  the delta since that SHA. One fold only: after a second `BLOCK`, push what
-  you have, open no further PR, and return every finding. The manager's TL
-  check decides them; there is no third round
-  ([SKILL.md §Worker types](SKILL.md#worker-types)).
+  the delta since that SHA. After a second `BLOCK`, push what you have, open no further PR, and return every finding for the manager to decide. There is no third round.
 - `ERROR`: start another reviewer. An error uses no attempt.
 
 Leave your worktree in place; the manager removes it after delivery. Never

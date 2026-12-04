@@ -14,7 +14,7 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 			mkdirSync(join(state, "notes"), { recursive: true });
 		}
 		writeFileSync(join(configured, "notes/pm-cc-platform.md"), "Configured handoff\n");
-		writeFileSync(join(overridden, "notes/pm-cc-platform.md"), "Override handoff\n");
+		writeFileSync(join(overridden, "notes/pm-cc-platform.md"), "Override handoff\n".repeat(40) + "Hidden line\n");
 		writeFileSync(join(dir, "agent.env"), `# settings\r\nstate_dir=${configured}\r\n`);
 		expect(spawnSync("git", ["init", "-q", checkout]).status).toBe(0);
 
@@ -50,6 +50,7 @@ esac
 		const fromEnv = run(overridden);
 		expect(fromEnv.status).toBe(0);
 		expect(fromEnv.stdout).toContain("Override handoff");
+		expect(fromEnv.stdout).not.toContain("Hidden line");
 		const product = run(overridden, "pm-cc-product");
 		expect(product.status).toBe(0);
 		expect(product.stdout).toContain("#18");

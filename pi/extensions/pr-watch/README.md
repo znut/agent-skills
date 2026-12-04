@@ -42,7 +42,7 @@ at `session_shutdown`.
 | `PR_WATCH_TYPES` | `merged,conflict,checks-failure,changes-requested,ready-stale`| Event types worth reporting                     |
 
 With no `PR_WATCH_DIR`, the extension looks for `gh-status/events` under the
-[state directory](../../../orchestrate/session-bus.md#state-directory).
+[state directory](../../../tools/README.md#state-directory).
 Discovery stays quiet if the state directory is unset or the events directory
 is missing.
 

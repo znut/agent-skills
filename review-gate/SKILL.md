@@ -3,9 +3,8 @@ name: review-gate
 description: >
   The fresh reviewer's procedure: read the repo's review rules, scan added
   lines, review the exact committed diff, and return PASS, BLOCK, or ERROR,
-  recorded where the repo rules say. Loaded by the reviewer that a worker
-  starts under /orchestrate. Trigger: "/review-gate", "review gate", or a
-  review request from /orchestrate.
+  recorded where the repo rules say. Trigger: "/review-gate", "review gate",
+  or a fresh review request from a worker.
 ---
 
 # Review gate

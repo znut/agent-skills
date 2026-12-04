@@ -11,39 +11,24 @@ uses its own agent file format.
 
 ## Skills
 
-Independent, invoked by the user:
-
-| Skill         | Work                                                                                                |
-| ------------- | --------------------------------------------------------------------------------------------------- |
-| `comm`        | Writing registers and rules for everything an agent writes to a person.                             |
-| `orchestrate` | Why the manager delegates; base, worktree, worker procedure, review, PR, and the final check.       |
-| `tech-debt`   | Weekly debt revisit: gathers friction signals, settles candidates with the user, and cuts tickets.  |
-| `intake`      | Stakeholder interview on the stakeholder's own machine, filed as issues. See `intake/INSTALL.md`.   |
-| `pm-v2`       | Product manager: settles choices with the user, locks the mock, starts a worker on a ready ticket.  |
-| `upload-screenshot` | Uploads synthetic UI screenshots to R2 and prints Markdown for the PR body. |
-
-Composed on top of `comm` and `orchestrate`:
-
-| Skill | Work                                                                                              |
-| ----- | ------------------------------------------------------------------------------------------------- |
-| `pm`  | Settles product choices, updates product docs, creates tickets, and gives ready work to the TL.   |
-| `tl`  | Holds the engineering bar (YAGNI, DRY, performance, OWASP), sends tasks, checks PRs, owns ADRs.  |
-
-Loaded by a fresh reviewer that a worker starts, not typed by the user:
-
-| Skill         | Work                                                                                   |
-| ------------- | -------------------------------------------------------------------------------------- |
-| `review-gate` | The reviewer's procedure: scan, review the exact commit, return PASS, BLOCK, or ERROR. |
+| Skill or procedure | Work |
+| --- | --- |
+| `pm-v2` | Settle product choices, prepare a ticket, and dispatch a worker. |
+| [Worker procedure](worker/worker.md) | Own one task through checks, review, and delivery. |
+| `review-gate` | Review the committed diff and return PASS, BLOCK, or ERROR. |
+| `upload-screenshot` | Upload synthetic UI screenshots to R2 and print Markdown for the PR body. |
 
 ## Install
 
-Clone this repo. Link each skill folder into the skill folder for the harness
-you use:
+Clone this repo. Link `pm-v2/`, `review-gate/`, and `upload-screenshot/` into
+the skill folder for the harness you use:
 
 - Claude Code: `~/.claude/skills/`
 - Codex: `~/.codex/skills/`
+- Pi: `~/.pi/agent/skill-library/` for the subagent extension
 
 A link lets a pull in this repo update the installed skill at once.
+The [launcher installer](tools/launchers/README.md#install) clears dangling skill links.
 
 In cloud environments, install the agent-skills skills in the environment's
 setup script using the same links for the harness that runs the task.
@@ -65,21 +50,6 @@ the public URL and Markdown. Upload only synthetic screenshots.
 - In cloud tasks, inject all five variables in the environment. Set the
   credentials in the environment's secret settings.
 
-## Set up a repo
-
-Run `/orchestrate` when a repo has no `.agent/orchestrate.md`. It reads
-`orchestrate/bootstrap.md`, checks what the repo already uses, asks the user
-for each missing choice, and adds `.agent/orchestrate.md` plus the project
-agent files for the chosen harness. `templates/orchestrate.md` lists every
-value a repo file states; `templates/writing-rules.md` seeds the repo's
-writing overlay. Do not copy model names between runtimes.
-
-Setup happens once. Normal runs read `.agent/orchestrate.md` from the remote
-default branch and do not read the setup file or template.
-
-Repo files supply values and exceptions. The shared skills own the worker and
-review process, so a skill update changes every repo that links these skills.
-
 ## Tools
 
 `tools/` contains optional local programs: a PR status poller that turns
@@ -95,8 +65,7 @@ install. See [tools/README.md](tools/README.md) for machine setup.
 pane of the session's child runs (GPT, Claude, Claude review panels) with each
 run's live tail on click, opens itself at start in
 PM and TL sessions. Above its
-child runs it draws the session's dispatch chains
-([orchestrate §Dispatch chains](orchestrate/SKILL.md#dispatch-chains)), one line each,
+child runs it draws the session's dispatch chains, one line each,
 `#4545 → #4549 → #4552`: the newest issue Done on the board ticked green (older Done ones
 dropped), an issue a running row's label names in the accent colour, each `#N` linked to its
 issue with its board title shown on hover. Load it for one session with
@@ -112,7 +81,7 @@ this session's id, and reads each run's kind from its `provider` file alone.
 Running rows come first and are never capped; a finished worker whose reviewer
 still runs sorts with them and shows that reviewer. Review panels come from the clone's git common
 directory (`.review-panel/`), gh-status and board state from
-the [state directory](orchestrate/session-bus.md#state-directory), and
+the [state directory](tools/README.md#state-directory), and
 ticket links from the GitHub repository of the session clone's `origin` remote
 (no GitHub remote, no link). The avatars draw as terminal
 pictures, which kitty and Ghostty show.

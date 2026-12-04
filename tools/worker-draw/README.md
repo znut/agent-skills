@@ -25,7 +25,7 @@ to `~/.config/agent-tools`) and falls back to `models.example.json` /
 
 ## Env
 
-The scripts read the [state directory](../../orchestrate/session-bus.md#state-directory)
+The scripts read the [state directory](../README.md#state-directory)
 and stop with a message naming `agent.env` when it is unset.
 
 | Export | Value |

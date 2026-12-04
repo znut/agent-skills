@@ -192,13 +192,13 @@ describe("config", () => {
 
 describe("skills", () => {
 	const home = "/home/u";
-	const present = new Set(["/home/u/.claude/skills/tl", "/home/u/.pi/agent/skill-library/pm.md", "/repo/skills/x"]);
+	const present = new Set(["/home/u/.claude/skills/review-gate", "/home/u/.pi/agent/skill-library/sample.md", "/repo/skills/x"]);
 	const exists = (p: string) => present.has(p);
 	test("names resolve under the skill roots", () => {
-		expect(resolveSkills(["tl", "pm"], { base: "/repo", home, exists })).toEqual(["/home/u/.claude/skills/tl", "/home/u/.pi/agent/skill-library/pm.md"]);
+		expect(resolveSkills(["review-gate", "sample"], { base: "/repo", home, exists })).toEqual(["/home/u/.claude/skills/review-gate", "/home/u/.pi/agent/skill-library/sample.md"]);
 	});
 	test("paths resolve against the repo, ~ against home", () => {
-		expect(resolveSkills(["skills/x", "~/.claude/skills/tl"], { base: "/repo", home, exists })).toEqual(["/repo/skills/x", "/home/u/.claude/skills/tl"]);
+		expect(resolveSkills(["skills/x", "~/.claude/skills/review-gate"], { base: "/repo", home, exists })).toEqual(["/repo/skills/x", "/home/u/.claude/skills/review-gate"]);
 	});
 	test("missing skill throws", () => {
 		expect(() => resolveSkills(["nope"], { base: "/repo", home, exists })).toThrow(/nope/);

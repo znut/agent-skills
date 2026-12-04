@@ -1,7 +1,6 @@
 # Writing rules overlay — <repo>
 
-The `comm` skill owns every prose rule and register. The overlay owns what is
-repo-specific: canonical terms, glossary, repo-only registers, sweep lists.
+Record the repo’s canonical terms, glossary, writing registers, and sweep lists here.
 
 ## Canonical terms
 

@@ -31,8 +31,20 @@ tools/
   launchd/*.plist.template    launchd service templates, rendered by install.sh
 ```
 
-`boot-report <role>` reads the [state directory](../orchestrate/session-bus.md#state-directory)
+`boot-report <role>` reads the [state directory](#state-directory)
 for the board snapshot, session inbox, and poller files.
+
+## State directory
+
+The state directory comes from `AGENT_STATE_DIR` or, when unset, the
+`state_dir` key in `$AGENT_TOOLS_HOME/agent.env`. The default config directory
+is `~/.config/agent-tools`. The file uses one `key=value` per line and supports
+`#` comments. Read everything after the first `=` as the value and expand a
+leading `~/` to the home directory. Without a configured directory,
+`boot-report` skips its state sections, the agent-ui plugin omits state data,
+and pi's pr-watch skips discovery unless `PR_WATCH_DIR` is set.
+
+`<state>` is the resolved state directory. Its entries are fixed names: `gh-status/`, `board-snapshot.md`, `session-bus/`, `self-events/`, `comment-cursor/`, `warm-snapshot/`, `gate/`, `chains/`, `notes/`, `rules-read/`. What a role keeps between sessions is keyed by role (`pm-<harness>-<lane>`), never by session: the inbox `<state>/session-bus/<role>-inbox/` with an `archive/` subdirectory, the handoff note `<state>/notes/<role>.md`, the rules-read stamp `<state>/rules-read/<role>.stamp`, and the comment cursor `<state>/comment-cursor/<role>.json`. `boot-report <role>` prints the paths a boot needs, such as a missing inbox or cursor and the stamp command; use those, never a guessed path.
 
 ## Config contract (`$AGENT_TOOLS_HOME/config/<name>.json`)
 

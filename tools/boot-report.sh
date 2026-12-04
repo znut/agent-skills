@@ -165,7 +165,7 @@ rules_stamp="$var_dir/rules-read/${role}.stamp"
 if [ -z "$var_dir" ]; then
 	printf '%s\n' "$no_state"
 elif [ -z "$rules_tree" ]; then
-	printf 'rules:   no .agent/ tree on origin/%s → run /orchestrate setup\n' "$default_branch"
+	printf 'rules:   no .agent/ tree on origin/%s\n' "$default_branch"
 else
 	rules_short=$(printf '%s' "$rules_tree" | cut -c1-8)
 	if [ -f "$rules_stamp" ]; then
@@ -192,7 +192,7 @@ if [ -z "$var_dir" ]; then
 elif [ -f "$handoff" ]; then
 	printf 'file:    %s (modified %s)\n' "$handoff" "$(date -r "$handoff" '+%Y-%m-%d %H:%M' 2>/dev/null || stat -c %y "$handoff" 2>/dev/null | cut -c1-16)"
 	head -40 "$handoff"
-	if [ "$(wc -l < "$handoff")" -gt 40 ]; then printf '… (truncated at 40 lines; REWRITE DUE at wrap — state only, at most 40 lines, see the /tl skill)\n'; fi
+	if [ "$(wc -l < "$handoff")" -gt 40 ]; then printf '… (truncated at 40 lines; REWRITE DUE at wrap — state only, at most 40 lines)\n'; fi
 else
 	printf '(none at %s)\n' "$handoff"
 fi
