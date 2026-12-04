@@ -20,18 +20,18 @@ also removes dangling symlinks directly inside `~/.claude/skills/`,
 
 | Command | Work |
 |---|---|
-| `spawn-worker` | Draws a model, makes the worktree, starts the worker. `--dry-run` prints the draw and the caps. |
-| `codex-child`, `agy-child`, `claude-child` | `run`, `wait`, `result`, `stop`; `run --resume <session>` continues a session. `codex-child` and `agy-child` also `probe`, `available`, `count-live`. |
-| `model-runs` | `child <run-record>` logs a finished run; `tl-return <branch> --reason bounce\|stop\|question` and `po_rework <branch>` log manager events. All append to `model-runs.jsonl` in the state directory. |
-| `worktree-create` | Creates a worktree in `<primary checkout>-worktrees/`, detached at the fetched default branch. Takes hook JSON on stdin, or `--name N --harness codex`. |
-| `cleanup-worktrees` | Dry run, or `--apply`: removes worktrees whose branch is merged or closed and that run nothing, writes a patch for dirty ones, deletes merged local branches. Needs `gh` and `bgh`. |
+| `spawn-worker` | Dispatches a worker with a task contract. See `spawn-worker --help`. |
+| `codex-child`, `agy-child`, `claude-child` | Run and resume workers in their assigned worktrees. |
+| `model-runs` | Records worker results and manager decisions for the model draw. |
+| `worktree-create` | Prepares the isolated checkout for a worker. |
+| `cleanup-worktrees` | Preview which finished worktrees can be retired before applying cleanup. |
 | `heavy-slot <command…>` | Runs the command once one of `heavySlots` CPU slots is free (`worker-caps.json`, default 2); runs it directly when there is no caps file or `CI` is set. |
 
 `reap-worktree.sh` and `watch-wait.sh` are libraries the launchers source.
 
 ## Worker contract
 
-The file passed to `spawn-worker --prompt-file` must include the absolute path
+The worker's contract must include the absolute path
 `$AGENT_WORKTREES_DIR/<task>`. For a sibling repository, dispatch from that
 checkout with `AGENT_WORKTREES_DIR` set to its absolute worktrees directory.
 Use this contract shape.
@@ -41,8 +41,13 @@ Work on #N, lane L. Worktree <abs path>, detached at origin/main <sha>; branch <
 ```
 
 `WORKTREE_PATH_REQUIRED` names the expected path and stops the dispatch before
-it draws a provider or creates a worktree or run record. The same check runs
-with `--dry-run`. The launcher passes the contract through verbatim.
+it draws a provider or creates a worktree or run record, even in preview
+mode. The launcher passes the contract through verbatim.
+
+## Worker delivery
+
+Commit on the assigned branch and report its tip. Workers never move `main`
+by merge, fast-forward, or reset. The PO owns the merge.
 
 ## Run records
 

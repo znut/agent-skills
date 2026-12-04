@@ -141,8 +141,13 @@ function prepare(path: string, merge: (settings: Settings) => void) {
 }
 
 const args = process.argv.slice(2)
+const usage = "Usage: bun tools/hooks/install.ts [--apply]"
+if (args.length === 1 && args[0] === "--help") {
+	console.log(usage)
+	process.exit(0)
+}
 if (args.length > 1 || (args.length === 1 && args[0] !== "--apply")) {
-	console.error("Usage: bun tools/hooks/install.ts [--apply]")
+	console.error(usage)
 	process.exit(2)
 }
 const apply = args[0] === "--apply"

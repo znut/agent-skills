@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# draw.sh --class C --size S [--exclude-branch B] [--providers ant,oai,gem]
-# The draw block of ez-opd's scripts/spawn-worker.sh (--dry-run path): provider
-# availability, cells from the registry x efforts, provider weights, bandit
-# draw. Prints the cell on line 1 and the why on line 2.
-
 set -euo pipefail
+
+if [[ ${1:-} == --help ]]; then
+	printf 'usage: %s --class <docs|tooling|ui|backend|schema> --size <s|m|l|xl> [--exclude-branch <branch>] [--providers <ant,oai,gem>]\n' "$0"
+	printf '  With no provider list, all providers are eligible. Prints the cell, then the reason.\n'
+	exit 0
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR

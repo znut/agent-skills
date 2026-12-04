@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# record.sh path <name>                       print the run-record dir for <name>
-# record.sh <run-record-dir> --pid P --provider claude|openai|codex|antigravity --agent worker|reviewer [--model M] [--effort E] [--cwd D]
-#     write a run record in the format ez-opd's codex child writes, so
-#     worker-caps.sh counts it and releases it once the pid is dead
-# record.sh finish <run-record-dir> <row-json>
-#     append the row to model-runs.jsonl (locked) and mark the record done
-# record.sh repo
-#     print the GitHub repository name of the current directory's origin
-# record.sh append <row-json>
-#     append one row to model-runs.jsonl (locked), e.g. a kind:review row
 # `append` below is copied from ez-opd's scripts/lib/model-runs.sh.
 
 set -uo pipefail
+
+if [[ ${1:-} == --help ]]; then
+	cat <<'EOF'
+usage: record.sh path <name>                     Print the run-record directory.
+       record.sh <dir> --pid P --provider <claude|openai|codex|antigravity> --agent <worker|reviewer> [--model M] [--effort E] [--cwd D]
+       record.sh finish <dir> <row-json>         Append a run once and mark it done.
+       record.sh repo                            Print the GitHub repo from origin.
+       record.sh append <row-json>               Append a row to model-runs.jsonl.
+Both finish and append add the repo when the row has none and origin is on GitHub.
+EOF
+	exit 0
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR

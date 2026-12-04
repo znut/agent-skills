@@ -2,6 +2,13 @@
 
 set -euo pipefail
 
+if [[ ${1:-} == --help ]]; then
+	printf 'usage: %s --task <name> --class <docs|tooling|ui|backend|schema> --size <s|m|l|xl> --prompt-file <contract> [--lane <lane>] [--agent <worker-type>] [--gpt <model> | --dry-run] [--continues <branch> --reason <block|quota>]\n' "$0"
+	printf '       %s --mark-unavailable <native|gpt|agy> [--until <epoch>]\n' "$0"
+	printf '  --dry-run prints the model draw and worker caps.\n'
+	exit 0
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
 readonly CODEX_CHILD="$SCRIPT_DIR/codex-child.sh"

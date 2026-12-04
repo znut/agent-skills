@@ -2,18 +2,18 @@
 
 Run [the launcher installer](../launchers/README.md#install) to put the review
 commands on PATH. The tools use the shared [worker-draw environment](../worker-draw/README.md#env).
-Run them in the repository under review, or pass its checkout with `--cwd` or
-`--worktree`.
+Run `spawn-reviewer --help` or `review-claude --help` for launch syntax.
+The other commands print usage when given invalid arguments.
 
-| Command | Work |
+| Command | When to use it |
 |---|---|
-| `spawn-reviewer --sync --cwd <checkout> --sha <head>` | Launches fresh reviewers for the clean HEAD. Use `--base <sha>` for a stacked branch or to override the default-branch merge base, `--previous-reviewed-sha <sha>` for a fold, `--provider <claude\|codex\|antigravity>` to pin the provider, and `--dry-run` to inspect the draw and briefs. `--ticket` accepts a number or `owner/repo#number`. `--wait <seconds>` defaults to 270. Retry exit 75 with the same head and base. |
-| `review-focuses <base> <head>` | Prints the repository's normalized focus and pathspec rows. |
-| `wait-verdicts <head> <base> [--timeout <seconds>] <focus>...` | Prints verdict paths once the requested reviews finish. |
-| `write-verdict <head> <base> <focus> <file>` | Publishes and consumes a file with `PASS` or `BLOCK` on line one and a `Consumers:` section. |
-| `review-mark <branch>` | Writes the branch marker after required PASS verdicts. Code review retains the same-patch carry across rebases and base merges. Use `BRANCH_BASE` to supply a ref or SHA explicitly. |
-| `archive-review-panel [--apply]` | Reports panels older than seven days, or moves them into the archive when they have no live reviewers. |
-| `review-claude --focus <focus> --worktree <checkout> --base-sha <base> --rules-sha <rules> --reviewed-sha <head> --contract-file <file> --comm-file <file>` | Runs the native Claude fallback in a linked worktree with first-party Max authentication and read-only tools. A fold adds `--resume <session-id> --previous-reviewed-sha <sha>` and uses the original inputs. |
+| `spawn-reviewer` | Request fresh review of a clean, committed tip. Retry exit 75 with the same head and base. |
+| `review-focuses` | Inspect the review scopes a repository requires. |
+| `wait-verdicts` | Wait for the required verdicts before marking a branch. |
+| `write-verdict` | Publish a verdict file with `PASS` or `BLOCK` on line one and a `Consumers:` section. |
+| `review-mark` | Mark a branch after the required verdicts pass. Code review carries across rebases and base merges when the patch matches. |
+| `archive-review-panel` | Preview expired panels and archive them when their reviewers are idle. |
+| `review-claude` | Fall back to native Claude with first-party Max authentication. A fold keeps the original review inputs. |
 
 ## Repository inputs
 

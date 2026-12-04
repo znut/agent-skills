@@ -36,8 +36,7 @@ setup script using the same links for the harness that runs the task.
 ## Upload screenshot
 
 Run [`upload-screenshot/upload-screenshot.sh`](upload-screenshot/upload-screenshot.sh)
-from the target checkout. It accepts `<pr-number> <image-file> [label]` or
-`--pair <pr-number> <before-image> <after-image> [label-prefix]`. It needs
+from the target checkout. Run it without arguments to print usage. It needs
 Bun and one image converter (`cwebp`, ImageMagick, or macOS `sips`). It prints
 the public URL and Markdown. Upload only synthetic screenshots.
 
@@ -51,6 +50,10 @@ the public URL and Markdown. Upload only synthetic screenshots.
   credentials in the environment's secret settings.
 
 ## Tools
+
+For pipeline sessions, see the [state directory layout](tools/README.md#state-directory),
+[role names](tools/watch/README.md#role-names), [role inboxes](tools/watch/README.md#role-inboxes),
+and [worker delivery rules](tools/launchers/README.md#worker-delivery).
 
 `tools/` contains optional local programs: a PR status poller that turns
 GitHub into local files, a board snapshot, a per-clone gh identity wrapper, a session boot report,

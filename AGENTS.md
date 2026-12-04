@@ -7,7 +7,9 @@ and a reviewer reviews against; both apply the same ones.
 
 - **No new third-party dependency** without the owner's approval; bun's
   built-ins come first.
-- **Each tool has a README** with its CLI, its files and the env it reads.
+- A fact lives in code or in a doc, never both. Each tool's README explains
+  why it exists, when to use it, and the rules sessions follow. Put CLI
+  flags, files, and environment variables in the tool's own usage output.
 - **Code copied from another repo stays as it was** unless the task says to
   change it; its known bugs are fixed there or in a later task, not in the copy.
 

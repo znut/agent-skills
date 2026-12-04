@@ -28,11 +28,7 @@ A 55-minute watcher timeout passes silently. An empty watcher exit retries
 after 60 seconds. The plugin submits one keep-warm turn after 57 idle
 minutes, up to eight per idle stretch. A real turn resets the cap.
 
-Write messages for other roles to their `<role>-inbox` under the session
-bus, including when both sessions use Claude Code. A `bus:` wake turn
-names the file to read and handle. Move it into the inbox's `archive/`
-directory after handling it. Messages left while the lane is closed wake
-it after the next lane boot.
+For `bus:` turns, follow the [role inbox procedure](../../tools/watch/README.md#role-inboxes).
 
 The watcher delivers Codex and Antigravity child completions as
 `worker:<task> <status>` turns. Use the completion turn to follow up on the

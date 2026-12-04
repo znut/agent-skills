@@ -73,8 +73,8 @@ change.
   the delta since that SHA. After a second `BLOCK`, push what you have, open no further PR, and return every finding for the manager to decide. There is no third round.
 - `ERROR`: start another reviewer. An error uses no attempt.
 
-Leave your worktree in place; the manager removes it after delivery. Never
-remove it yourself. Never merge.
+Leave your worktree in place for the manager to remove after delivery. Follow
+the [worker delivery rules](../tools/launchers/README.md#worker-delivery).
 
 ## Return
 

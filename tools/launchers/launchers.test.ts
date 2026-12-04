@@ -9,6 +9,19 @@ setDefaultTimeout(30000);
 const here = import.meta.dir;
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "launchers-")));
 
+test.each([
+	["bash", "spawn-worker.sh"],
+	["bash", "../review/review-claude.sh"],
+	["bash", "../worker-draw/draw.sh"],
+	["bash", "../worker-draw/record.sh"],
+	[process.execPath, "../hooks/install.ts"],
+])("%s %s prints help before running the command", (program, file) => {
+	const result = spawnSync(program, [path.join(here, file), "--help"], { encoding: "utf8" });
+	expect(result.status).toBe(0);
+	expect(result.stdout).toMatch(/^usage:/i);
+	expect(result.stderr).toBe("");
+});
+
 test("launcher installer removes dangling skill links and preserves other entries", () => {
 	const root = tmp();
 	try {

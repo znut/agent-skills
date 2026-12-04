@@ -28,6 +28,11 @@ publish_verdict() {
 	printf '%s\n' "$status"
 }
 
+if [[ ${1:-} == --help ]]; then
+	printf 'usage: %s --focus <focus> --worktree <checkout> --base-sha <base> --rules-sha <rules> --reviewed-sha <head> --contract-file <file> --comm-file <file> [--resume <session-id> --previous-reviewed-sha <sha>]\n' "$0"
+	exit 0
+fi
+
 focus="" worktree="" base_sha="" rules_sha="" reviewed_sha="" contract_file="" comm_file="" session_id="" previous_sha=""
 while [ "$#" -gt 0 ]; do
 	[ "$#" -ge 2 ] || die "$1 needs a value"

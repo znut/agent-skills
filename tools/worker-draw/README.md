@@ -32,13 +32,10 @@ and stop with a message naming `agent.env` when it is unset.
 |---|---|
 | `AGENT_STATE_DIR` | State directory containing `model-runs.jsonl` and `providers/`. |
 | `AGENT_WORKTREES_DIR` | Inherited `AGENT_WORKTREES_DIR`, then `EZOPD_WORKTREES_DIR`, then `<primary checkout>-worktrees` in a Git checkout. |
-| `AGENT_GH_STATUS_DIR` | `gh-status/` under the state directory. |
-| `AGENT_SESSION_BUS_DIR` | `session-bus/` under the state directory. |
-| `AGENT_SELF_EVENTS_DIR` | `self-events/` under the state directory. |
 | `AGENT_RUNTIME_DIR` | Inherited `AGENT_RUNTIME_DIR`, then `EZOPD_RUNTIME_DIR`, then `${TMPDIR:-/tmp}/agent-tools`. |
 | `RUN_RECORD_DIR` | `run-records/` under the runtime directory. |
 
-The corresponding `EZOPD_*` exports have the same values for existing launchers.
+See [state-dir.sh](state-dir.sh) for derived paths and compatible `EZOPD_*` exports.
 
 | Input | Meaning |
 |---|---|
@@ -46,32 +43,9 @@ The corresponding `EZOPD_*` exports have the same values for existing launchers.
 | `AGENT_PROVIDER_WEIGHTS` | JSON provider weights for `bandit.mjs`, set by `draw.sh`. `EZOPD_PROVIDER_WEIGHTS` is also accepted. |
 | `$AGENT_TOOLS_HOME/worker-caps.json` | Machine-wide limits for active workers. |
 
-## draw.sh
+## Commands
 
-`draw.sh --class docs|tooling|ui|backend|schema --size s|m|l|xl [--exclude-branch B] [--providers ant,oai,gem]`
-
-The draw block of `spawn-worker.sh --dry-run`: available providers, cells from
-the registry × efforts, provider weights, bandit draw. `--providers` names the providers the caller can run (`ant`, `oai`, `gem`); only their
-cells are drawn, quota, caps and the bandit as before. `oai` and `gem` are runnable iff listed.
-Without it every provider counts as runnable (no `codex` or `agy` CLI check; ez-opd will pass
-its own checks' results when it switches). The pi extension passes it from
-`~/.pi/agent/auth.json`: `ant` for an anthropic entry, `oai` for openai-codex.
-Line 1 is the cell
-(`ant:<id>@<effort>`), line 2 the why.
-
-## record.sh
-
-- `record.sh path <name>`: the run-record dir for `<name>`.
-- `record.sh <dir> --pid P --provider claude|openai|codex|antigravity --agent worker|reviewer [--model M] [--effort E] [--cwd D]`:
-  writes `pid`, `pid-start`, `provider`, `agent`, `start-epoch` (and the optional
-  files) as ez-opd's codex child does. `worker-caps.sh` counts it while the pid
-  lives and marks it done (exit-code 137) once it is dead.
-- `record.sh finish <dir> <row-json>`: appends the row to `model-runs.jsonl` with
-  the locked `append` (once per record) and marks the record `done`.
-  `finish` and `append` add `repo`, the GitHub repository name of the
-  current directory's `origin` (e.g. `ez-opd-services`), to a row without one;
-  outside a GitHub checkout the row stays as given.
-
-- `record.sh repo`: the repository name `finish` and `append` add, empty outside a GitHub checkout.
-
-- `record.sh append <row-json>`: appends one row (the `kind:review` row after each reviewer verdict) to `model-runs.jsonl`.
+Run `draw.sh --help` or `record.sh --help` for usage. Use the draw when a
+caller needs a model and effort from the shared registry and quota policy.
+Use the recorder to make work count toward machine-wide caps until it ends
+and include its outcome in future draws.

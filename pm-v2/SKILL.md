@@ -83,5 +83,5 @@ ticket, and send the worker back to it. When it reports, pass on the PR link.
 
 ## Other sessions
 
-When another PM session runs for a different product area, use the repo's
-session bus only for a handoff the user would otherwise copy between you.
+For a handoff the user would otherwise copy to another PM session, follow the
+[role inbox procedure](../tools/watch/README.md#role-inboxes).

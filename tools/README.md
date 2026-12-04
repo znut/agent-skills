@@ -47,7 +47,12 @@ leading `~/` to the home directory. Without a configured directory,
 `boot-report` skips its state sections, the agent-ui plugin omits state data,
 and pi's pr-watch skips discovery unless `PR_WATCH_DIR` is set.
 
-`<state>` is the resolved state directory. Its entries are fixed names: `gh-status/`, `board-snapshot.md`, `session-bus/`, `self-events/`, `comment-cursor/`, `warm-snapshot/`, `gate/`, `chains/`, `notes/`, `rules-read/`. What a role keeps between sessions is keyed by role (`pm-<harness>-<lane>`), never by session: the inbox `<state>/session-bus/<role>-inbox/` with an `archive/` subdirectory, the handoff note `<state>/notes/<role>.md`, the rules-read stamp `<state>/rules-read/<role>.stamp`, and the comment cursor `<state>/comment-cursor/<role>.json`. `boot-report <role>` prints the paths a boot needs, such as a missing inbox or cursor and the stamp command; use those, never a guessed path.
+Under the shared state directory, `gh-status/` and `board-snapshot.md` hold
+GitHub activity, with `warm-snapshot/`, `gate/`, and `chains/` for sessions.
+Files keyed by [role](watch/README.md#role-names) survive session restarts:
+`session-bus/<role>-inbox/` (with `archive/`), `self-events/<role>.ids`,
+`comment-cursor/<role>.json`, `notes/<role>.md`, and `rules-read/<role>.stamp`.
+Use the paths reported by `boot-report` when resuming a role.
 
 ## Config contract (`$AGENT_TOOLS_HOME/config/<name>.json`)
 
@@ -75,8 +80,7 @@ configured repo per cycle, plus two repo-wide REST calls: `issues/comments?since
 (feeds `events/issue-<n>.*`, same shapes as the PR comment events) and
 `actions/runs` (CI health, `events/ci.log`); configs with a `board` block add a 1-point
 `projectV2.updatedAt` probe per cycle and re-derive `board-snapshot.md` only
-when that stamp moves — agents read the board file with zero API calls). `board-snapshot` is invoked
-per-config by name (`bun tools/board-snapshot/board-snapshot.mjs <name>`).
+when that stamp moves — agents read the board file with zero API calls).
 
 ## What each tool writes
 
@@ -111,15 +115,9 @@ local file — it never clones/commits/pushes.
    builtins only). You do need `bun` and the GitHub CLI (`gh`) on `PATH`.
 2. Add a config file per target repo under `$AGENT_TOOLS_HOME/config/`
    (default `~/.config/agent-tools/config/`) — see Config contract.
-3. Run `tools/install.sh <name>` (`--dry-run` first to see the rendered
-   launchd PATH). It resolves your `bun` and the real `gh` (the first `gh`
-   on PATH that is not a bgh symlink), renders every
-   `tools/launchd/*.plist.template` file with those paths substituted in,
-   lints them with `plutil -lint`, and writes the result to
-   `~/Library/LaunchAgents/` (override with `$LAUNCH_AGENTS_DIR`, mainly
-   useful for testing). It does **not** run `launchctl bootstrap`
-   itself — it prints the exact commands so you can review the rendered
-   plists first.
+3. Run `tools/install.sh` without arguments for usage. Preview the rendered
+   launchd PATH before installing. Set `LAUNCH_AGENTS_DIR` to use a scratch
+   destination for testing.
 4. Run the printed `launchctl bootstrap gui/$UID ...` commands.
 
 `gh-status` polls every config regardless of the `<name>` given here.
@@ -133,25 +131,13 @@ rm ~/Library/LaunchAgents/com.agent-tools.gh-status.plist
 
 ### Manual runs
 
-Both tools also run as one-shot CLIs, independent of launchd — useful for
-testing a config before installing the services:
-
-```bash
-bun tools/board-snapshot/board-snapshot.mjs <name>
-timeout 15 bun tools/gh-status/poller.ts || true   # poller loops forever by default
-```
+Test a config before installing the services. Run
+`bun tools/board-snapshot/board-snapshot.mjs` without arguments for usage.
 
 ## Verify
 
 ```bash
 bun test tools/
-```
-
-Smoke a single board render (writes only under `$AGENT_TOOLS_HOME/var/`):
-
-```bash
-bun tools/board-snapshot/board-snapshot.mjs <name>
-cat "$AGENT_TOOLS_HOME/var/<name>/board-snapshot.md"
 ```
 
 Smoke one poll cycle (writes only under `$AGENT_TOOLS_HOME/var/`; the poller

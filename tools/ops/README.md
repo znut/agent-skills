@@ -24,20 +24,10 @@ process environment to send a digest. The scheduled job sets it.
 
 ## Mailroom
 
-```sh
-mailroom-session login --role pm-cc-platform
-mailroom-session poll --role pm-cc-platform
-mailroom-session post --role pm-cc-platform --text-file message.md
-mailroom-session fetch --role pm-cc-platform <messageId>
-```
-
-A role is `pm-<harness>-<lane>` (`^pm-[a-z0-9]+-[a-z0-9]+$`). A message with no
-`@<role>` mention goes to the product lane's roles; a mention addresses exactly
-the named role. Post to the internal channel
-by default or use `--channel <channel>`. The tool uses the existing
-`mailroom-cursors`, `mailroom-files`, `mailroom-channels.json`, and
-`session-bus` under the shared state directory. Login and refresh credentials
-stay in the macOS keychain.
+Run `mailroom-session` without arguments for usage. Use the mailroom to bring
+Lark messages into [role inboxes](../watch/README.md#role-inboxes). An
+`@<role>` mention addresses a specific role. Unaddressed messages go to the
+product lane's roles. Login and refresh credentials stay in the macOS keychain.
 
 | Setting | Purpose |
 | --- | --- |
@@ -53,16 +43,7 @@ Set the configuration above before rendering either job. For an in-place
 replacement, set `AGENT_LAUNCHD_PREFIX` to the common prefix of the existing
 job labels. The default is `com.agent-tools`.
 
-From the checkout whose PRs go in the digest:
-
-```sh
-bun /path/to/agent-skills/tools/launchd/install-ops.ts daily-summary --apply
-bun /path/to/agent-skills/tools/launchd/install-ops.ts mailroom-session --apply
-```
-
-These commands write validated plists to `~/Library/LaunchAgents`
-(`AGENT_LAUNCH_AGENTS_DIR` overrides) and print the exact `launchctl bootout`
-and `launchctl bootstrap` commands for the operator to run. Omit `--apply`
-to preview the rendered plists. The mailroom installer writes one 60-second
-job per role with an accessible login. The daily job runs at 08:00 local
-time. Both log to the existing state directory.
+Run `bun tools/launchd/install-ops.ts` without arguments for usage. From the
+checkout whose PRs go in the digest, preview the plists before installing
+and follow the printed `launchctl` instructions. The mailroom installer
+writes one job per role with an accessible login.

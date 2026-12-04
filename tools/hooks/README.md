@@ -5,11 +5,10 @@ From the permanent agent-skills checkout, run:
 ```sh
 bash tools/launchers/install.sh
 bun tools/hooks/install.ts
-bun tools/hooks/install.ts --apply
 ```
 
-The hook installer previews a diff by default. `--apply` prints the same diff
-and merges the entries into the user settings. It preserves unrelated keys,
+Review the preview before applying changes. Run the hook installer with
+`--help` for usage. It preserves unrelated keys,
 including Claude's `pluginConfigs`, and existing hook entries. Re-running it
 from the same checkout adds nothing. Commands point to the installing
 checkout, so run the installer from the permanent clone after the change lands.
@@ -35,7 +34,7 @@ or the hook's working directory.
 - `worker-bg-guard` guards background Bash in linked worktrees, with a
   single-shot `watch-lane <role> [pr#...]` exception.
 - `monitor-loop-guard` guards loop-wrapped watcher commands.
-- `binary-source-guard <base> <ref>` reports binary files classified as
+- `binary-source-guard` reports binary files classified as
   source in the current checkout's Git diff. It also works as a standalone CLI.
 - `worktree-create` and `model-runs` use the shared
   [launcher configuration](../launchers/README.md). The native hooks read the
