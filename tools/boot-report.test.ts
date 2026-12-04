@@ -46,6 +46,7 @@ esac
 		});
 		const fromFile = run("");
 		expect(fromFile.status).toBe(0);
+		expect(fromFile.stdout).toContain(join(import.meta.dir, "watch/README.md"));
 		expect(fromFile.stdout).toContain("Configured handoff");
 		mkdirSync(join(overridden, "comment-cursor"), { recursive: true });
 		mkdirSync(join(overridden, "gh-status/events"), { recursive: true });

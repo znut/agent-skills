@@ -98,6 +98,7 @@ if source "$script_dir/worker-draw/state-dir.sh" 2>/dev/null; then
 fi
 
 printf '# boot-report — role: %s\n' "$role"
+printf '\nRole inbox procedure: %s/watch/README.md (Role inboxes)\n' "$script_dir"
 
 # 1. Identity
 section Identity

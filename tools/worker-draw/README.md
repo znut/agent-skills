@@ -13,8 +13,8 @@ From `services/scripts/lib/` at ez-opd commit `6f14ad1eeffa09143d8bee5081928b0bb
 Logic is as it was, except the env names below and where `state-dir.sh` and
 `stateDirFor` in `bandit.mjs` find the state dir (§Env).
 
-New: `draw.sh`, `record.sh`, `worker-draw.test.ts`. The `codex` and `agy` CLI checks of
-`provider-gate.sh` are gone: the caller says which providers it can run (`--providers`).
+New: `draw.sh`, `record.sh`, `worker-draw.test.ts`. The caller chooses which
+providers it can run.
 
 ## Config
 

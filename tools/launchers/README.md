@@ -46,8 +46,8 @@ mode. The launcher passes the contract through verbatim.
 
 ## Worker delivery
 
-Commit on the assigned branch and report its tip. Workers never move `main`
-by merge, fast-forward, or reset. The PO owns the merge.
+Commit on the assigned branch and report its tip. Workers never move the
+default branch (`main` here) by merge, fast-forward, or reset. The PO merges.
 
 ## Run records
 

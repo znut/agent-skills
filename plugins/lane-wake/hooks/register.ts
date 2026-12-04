@@ -4,7 +4,7 @@ const IDLE_MS = 57 * 60_000
 const KEEP_MAX = 8
 const RETRY_MS = 60_000
 const KEEP_WARM = 'Keep the prompt cache warm. Reply "ok" and end the turn.'
-const LANE_CONTEXT = 'Lane-wake manages the watcher and delivers its events as turns. Use its worker events for Codex and Antigravity child completions. Use Claude Code’s completion notices for native subagents. To message another role, write to its <role>-inbox in the session bus, including for Claude Code recipients.'
+const LANE_CONTEXT = 'Lane-wake manages the watcher and delivers its events as turns. Use its worker events for Codex and Antigravity child completions. Use Claude Code’s completion notices for native subagents. Follow the role inbox procedure linked in the boot report.'
 
 type Wake = { text: string; turnId?: string; complete: () => void }
 type Lane = {
@@ -23,7 +23,7 @@ type Lane = {
 async function deliver($: EngineInterface, active: Lane, lines: string) {
   let action = 'Inspect the referenced PR, issue, or CI state and handle the update using the repository’s PM rules.'
   if (lines.startsWith('bus:')) {
-    action = 'Read and handle the named inbox file, then move it into the inbox’s archive/ directory. Send any reply by writing to the recipient’s <role>-inbox in the session bus.'
+    action = 'Handle the named inbox file using the role inbox procedure from the boot report.'
   } else if (lines.startsWith('worker:')) {
     action = 'Check the named child’s recorded result and handle its reported status using the repository’s worker delivery rules.'
   }

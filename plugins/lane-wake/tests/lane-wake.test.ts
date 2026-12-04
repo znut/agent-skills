@@ -68,7 +68,7 @@ test('an inline /pm-v2 command runs boot-report and supplies its context', async
     argv: ['boot-report', 'pm-cc-platform'], init: { cwd: CWD, env, timeoutMs: 600_000 },
   }])
   expect(result.context?.[0]).toBe(REPORT)
-  expect(result.context?.[1]).toContain('<role>-inbox')
+  expect(result.context?.[1]).toContain('role inbox procedure')
   expect(result.context?.[1]).toContain('Codex and Antigravity')
   expect(w.watches).toEqual([{
     argv: ['watch-lane', 'pm-cc-platform'], cwd: CWD, env: { ...env, AGENT_WATCH_LANE_CC_PLUGIN: '1' },
@@ -108,15 +108,14 @@ test('the watcher re-arms only after the specific wake turn completes', async ($
   expect(w.prompts[1]).toContain('activity:21')
 })
 
-test('a bus wake identifies the file to handle and where to archive it', async ($, on) => {
+test('a bus wake identifies the file and points to the inbox procedure', async ($, on) => {
   const event = 'bus:/fixture/session-bus/pm-cc-platform-inbox/message.md from=pm-cc-product subject="Handoff"'
   const w = world(on, [event])
   await boot($)
   await w.clock.advance(1)
 
   const [instructions, details] = w.prompts[0]?.split('\n') ?? []
-  expect(instructions).toContain('archive/')
-  expect(instructions).toContain('<role>-inbox')
+  expect(instructions).toContain('role inbox procedure from the boot report')
   expect(details).toBe(JSON.stringify(event))
 })
 

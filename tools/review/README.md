@@ -3,6 +3,7 @@
 Run [the launcher installer](../launchers/README.md#install) to put the review
 commands on PATH. The tools use the shared [worker-draw environment](../worker-draw/README.md#env).
 Run `spawn-reviewer --help` or `review-claude --help` for launch syntax.
+For a stacked branch, supply its parent as the review base.
 The other commands print usage when given invalid arguments.
 
 | Command | When to use it |

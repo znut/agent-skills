@@ -83,5 +83,5 @@ ticket, and send the worker back to it. When it reports, pass on the PR link.
 
 ## Other sessions
 
-For a handoff the user would otherwise copy to another PM session, follow the
-[role inbox procedure](../tools/watch/README.md#role-inboxes).
+Use the role inbox procedure from the boot report only for handoffs the user
+would otherwise copy between PM sessions in different product areas.
