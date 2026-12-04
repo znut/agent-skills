@@ -20,6 +20,7 @@ for name in reset-guard force-push-guard worker-bg-guard monitor-loop-guard bina
 done
 
 ln -sfn "$here/../watch/watch-lane.sh" "$bin_dir/watch-lane"
+ln -sfn "$here/../boot-report.sh" "$bin_dir/boot-report"
 ln -sfn "$here/../watch/codex-watch-lane.mjs" "$bin_dir/codex-watch-lane"
 ln -sfn "$here/../pane/draw.mjs" "$bin_dir/agent-draw-pane"
 ln -sfn "$here/../pane/runs.mjs" "$bin_dir/agent-runs-pane"

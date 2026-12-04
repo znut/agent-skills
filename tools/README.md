@@ -27,7 +27,7 @@ tools/
   launchers/                  worker launchers: spawn-worker, codex/agy/claude-child, model-runs,
                               worktree-create, cleanup-worktrees, heavy-slot (launchers/README.md)
   worktree-hook/              WorktreeCreate hook: agent worktrees outside the repo
-  hooks/                      Claude Code hooks: watch-guard
+  hooks/                      user hooks and installer
   launchd/*.plist.template    launchd service templates, rendered by install.sh
 ```
 

@@ -17,6 +17,12 @@ activity and merges come from PRs labeled `role:<role>` and PR numbers given
 on the command line. The command also watches the numbered issues. It prints event details to stdout and exits. Sweep the event before
 re-arming the watcher.
 
+In Claude Code PM sessions, [lane-wake](../../plugins/lane-wake/README.md)
+runs this command and re-arms after each wake turn. With the plugin,
+`worker:<task> <status>` reports `done`, `blocked`, `awaiting_external`,
+`review_pending` or `stopped`. Native Claude subagents use Claude Code's
+completion notice.
+
 The Codex command requires the app's `CODEX_THREAD_ID`,
 `CODEX_MCP_NODE_PATH`, and `CODEX_APP_TOOLS_PIPE_PATH`. Pass an absolute path to
 the installed app-tools MCP server. The adapter writes a pending event
@@ -58,3 +64,4 @@ files when both exist):
 | `AGENT_WATCH_LANE_MAX_WAIT` | Shorten the wait in seconds for smoke tests. |
 | `AGENT_WATCH_LANE_CURSOR_DIR` | Absolute cursor directory override for the Bash watcher. Codex sets a thread-specific path. |
 | `AGENT_WATCH_LANE_BOT_LOGIN` | GitHub login for filtering bot comments. Defaults to the configured Git name for the Bash watcher. Codex resolves the clone's bot from `bgh` if configured. |
+| `AGENT_WATCH_LANE_CC_PLUGIN` | The Claude Code plugin sets this to `1` to report successful workers as `done` and leave native subagent notices to Claude Code. |

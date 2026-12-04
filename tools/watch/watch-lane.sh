@@ -13,6 +13,7 @@ shift || true
 [[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]] || usage
 inbox_name="$role-inbox"
 lane="${role##*-}"
+cc_plugin="${AGENT_WATCH_LANE_CC_PLUGIN:-0}"
 
 wait_started="$SECONDS"
 max_wait="${AGENT_WATCH_LANE_MAX_WAIT:-3300}"
@@ -214,12 +215,14 @@ fire_worker_event() {
 		[ "$owner" = "$lane" ] || continue
 		IFS= read -r agent 2>/dev/null < "$record/agent" || continue
 		[ "$agent" != reviewer ] || continue
+		if [[ "$cc_plugin" == 1 && -f "$record/native" ]]; then continue; fi
 		status=
 		exit_code=$(cat "$record/exit-code" 2>/dev/null || true)
 		if [ "$exit_code" = 0 ]; then
 			status=$(awk '/^status: *(pass|blocked|awaiting_external|review_pending)[[:space:]]*$/ { status = $2 } END { print status }' \
 				"$record/last-message" 2>/dev/null || true)
 		fi
+		if [[ "$cc_plugin" == 1 && "$status" == pass ]]; then status=done; fi
 		touch -r "$marker" "$cursor" 2>/dev/null || continue
 		printf 'worker:%s %s\n' "$task" "${status:-stopped}"
 		exit 0

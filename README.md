@@ -88,6 +88,12 @@ pictures, which kitty and Ghostty show.
 Check it with `claude plugin validate`, `claude plugin test` and `tsc -p` on
 that folder.
 
+Load [lane-wake](plugins/lane-wake/README.md) alongside agent-ui for Claude Code
+PM sessions. It runs the boot report on `/pm-v2 <lane>`, delivers watcher
+events as turns, and keeps the prompt cache warm while the lane is idle.
+Run each plugin's tests with `claude plugin test` in addition to the repo's
+`bun test`.
+
 A repo adds its own panels at the top of the pane by listing them in
 `.agent/pane-panels.json` at the main checkout's root (no file, no panels):
 `[{ "id": "acme", "title": "Acme", "cmd": ["bun", "scripts/pane/acme.mjs"], "refresh_s": 60 }]`.

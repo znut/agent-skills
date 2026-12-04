@@ -31,12 +31,13 @@ const claude: Hooks = {
 	],
 	SubagentStart: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh", hooks: [modelRuns("subagent-start")] }],
 	SubagentStop: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh|reviewer", hooks: [modelRuns("subagent-stop")] }],
-	Stop: [{ hooks: [bashGuard("watch-guard")] }],
 }
+const codexWatchGuard = command("bun --config=/dev/null --no-env-file", "hooks/codex-watch-guard.mjs", "watch-guard", 15)
 const codex: Hooks = {
 	PreToolUse: [{ matcher: "^Bash$", hooks: ["reset-guard", "force-push-guard"].map(bashGuard) }],
-	Stop: [{ hooks: [command("bun --config=/dev/null --no-env-file", "hooks/codex-watch-guard.mjs", "watch-guard", 15)] }],
+	Stop: [{ hooks: [codexWatchGuard] }],
 }
+const retiredClaudeStopCommands = new Set([bashGuard("watch-guard").command, codexWatchGuard.command])
 
 function mergeHooks(settings: Settings, additions: Hooks) {
 	const events = settings.hooks ?? {}
@@ -53,6 +54,23 @@ function mergeHooks(settings: Settings, additions: Hooks) {
 		hooks[event] = existing
 	}
 	settings.hooks = hooks
+}
+
+function mergeClaude(settings: Settings) {
+	mergeHooks(settings, claude)
+	const hooks = settings.hooks as Hooks
+	if (!Array.isArray(hooks.Stop)) return
+	let removed = false
+	const groups = hooks.Stop.flatMap(group => {
+		const kept = group.hooks.filter(hook => !retiredClaudeStopCommands.has(hook.command))
+		if (kept.length === group.hooks.length) return [group]
+		removed = true
+		return kept.length ? [{ ...group, hooks: kept }] : []
+	})
+	if (removed) {
+		if (groups.length) hooks.Stop = groups
+		else delete hooks.Stop
+	}
 }
 
 const piWatcher = join(tools, "../pi/extensions/pr-watch/index.ts")
@@ -83,9 +101,8 @@ function diffView(settings: Settings) {
 		view.hooks = Object.fromEntries(Object.entries(settings.hooks).map(([event, groups]) => [
 			event,
 			Array.isArray(groups) ? groups.map((group: HookGroup) => {
-				const added = group?.hooks?.filter(hook => managedCommands.has(hook.command))
-				return added?.length && added.length === group.hooks.length
-					? { matcher: group.matcher, hooks: added }
+				return group?.hooks?.some(hook => managedCommands.has(hook.command))
+					? { matcher: group.matcher, hooks: group.hooks.map(hook => managedCommands.has(hook.command) ? hook : "[existing hook]") }
 					: "[existing hook group]"
 			}) : "[existing hook event]",
 		]))
@@ -132,7 +149,7 @@ const apply = args[0] === "--apply"
 const temporary = mkdtempSync(join(tmpdir(), "agent-hooks-"))
 try {
 	const files = [
-		prepare(join(home, ".claude/settings.json"), settings => mergeHooks(settings, claude)),
+		prepare(join(home, ".claude/settings.json"), mergeClaude),
 		prepare(join(process.env.CODEX_HOME || join(home, ".codex"), "hooks.json"), settings => mergeHooks(settings, codex)),
 		prepare(join(piHome, "settings.json"), mergePi),
 	]

@@ -16,12 +16,14 @@ checkout, so run the installer from the permanent clone after the change lands.
 
 | Harness | User settings | Installed entries |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | WorktreeCreate, Bash and Monitor guards, native worker prompt and run hooks, and the Stop watch guard |
+| Claude Code | `~/.claude/settings.json` | WorktreeCreate, Bash and Monitor guards, native worker prompt and run hooks |
 | Codex | `${CODEX_HOME:-~/.codex}/hooks.json` | Bash guards and the Stop watch guard |
 | Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json` | The PR timeline extension, unless already loaded by its standard extension symlink |
 
 Restart Claude Code and Codex and reload Pi. Open `/hooks` in Codex to inspect
-and trust the user hooks. Remove superseded project hook entries at cutover.
+and trust the user hooks. The installer removes its retired Claude Code Stop
+watch guard. Load [lane-wake](../../plugins/lane-wake/README.md) for Claude
+Code PM sessions. Remove superseded project hook entries at cutover.
 
 ## Commands
 
@@ -43,15 +45,13 @@ or the hook's working directory.
   document a `Dispatch with` line for `spawn-worker` in `.agent/orchestrate.md`. Set
   `- native_prompt_guard: off` there to turn it off.
 
-## Stop guards
+## Codex Stop guard
 
-Both guards use the role marker from `boot-report`. A checkout can opt out
+The guard uses the role marker from `boot-report`. A checkout can opt out
 with `- watch_guard: off` in `.agent/orchestrate.md`. Workers and ad-hoc
 sessions without a role marker exit cleanly.
 
-Claude Code reads `/tmp/cc-session-roles/<session_id>` and accepts the
-`<session_id>.wrapped` marker after a wrap. Codex reads
-`/tmp/codex-session-roles/<session_id>` or `AGENT_CODEX_ROLE_MARKER_DIR` for a
+Codex reads `/tmp/codex-session-roles/<session_id>` or `AGENT_CODEX_ROLE_MARKER_DIR` for a
 scratch run. Its guard checks the role and the live monitor and child PIDs
 recorded in `$AGENT_RUNTIME_DIR/codex-watch/<session_id>.lock`. It requests one
 repair continuation when coverage is missing or unverified, then returns a

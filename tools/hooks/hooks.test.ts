@@ -21,6 +21,8 @@ function fixture() {
 		AGENT_OWNER_SESSION: "", AGENT_DAILY_POST_TO_LARK: "", BIN_DIR: bin,
 		AGENT_DAILY_REPO_DIR: repo, AGENT_DAILY_OUTPUT_DIR: "", AGENT_MAILROOM_ISSUER: "",
 		AGENT_LAUNCHD_PREFIX: "", AGENT_LAUNCH_AGENTS_DIR: "", AGENT_WATCH_LANE_CURSOR_DIR: "",
+		AGENT_WATCH_LANE_CC_PLUGIN: "",
+		CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", PI_SESSION_ID: "",
 		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`,
 	}
 	writeFileSync(join(machine, "agent.env"), `state_dir=${state}\nAGENT_DAILY_SCREENSHOT_HOST=example.test\n`)
@@ -33,9 +35,20 @@ function fixture() {
 	}
 	const fake = (name: string, body: string) =>
 		writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+	const completeWorker = (task: string, provider: string, status: string, exitCode: number) => {
+		const record = join(runtime, "run-records", task)
+		mkdirSync(record, { recursive: true })
+		writeFileSync(join(record, "lane"), "platform\n")
+		writeFileSync(join(record, "agent"), "worker\n")
+		writeFileSync(join(record, "provider"), provider + "\n")
+		if (provider === "claude") writeFileSync(join(record, "native"), "{}")
+		writeFileSync(join(record, "last-message"), `status: ${status}\n`)
+		writeFileSync(join(record, "exit-code"), String(exitCode))
+		writeFileSync(join(record, "done"), "")
+	}
 	git("init", "-b", "main")
 	git("-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "--allow-empty", "--no-gpg-sign", "-m", "base")
-	return { root, repo, home, machine, state, runtime, bin, env, run, git, fake }
+	return { root, repo, home, machine, state, runtime, bin, env, run, git, fake, completeWorker }
 }
 
 test("user installer previews and merges harness settings, preserves existing keys, and installs a working guard", () => {
@@ -47,6 +60,11 @@ test("user installer previews and merges harness settings, preserves existing ke
 		const claude = {
 			hooks: {
 				PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "unrelated-private-command" }] }],
+				Stop: [{ hooks: [
+					{ type: "command", command: `bash '${join(tools, "hooks/watch-guard.sh")}'` },
+					{ type: "command", command: `bun --config=/dev/null --no-env-file '${join(tools, "hooks/codex-watch-guard.mjs")}'` },
+					{ type: "command", command: "unrelated-private-stop-command" },
+				] }],
 			},
 			pluginConfigs: { custom: { token: "private-value" } },
 		}
@@ -63,12 +81,14 @@ test("user installer previews and merges harness settings, preserves existing ke
 		expect(preview.stdout).toContain("worker-bg-guard")
 		expect(preview.stdout).not.toContain("private-value")
 		expect(preview.stdout).not.toContain("unrelated-private-command")
+		expect(preview.stdout).not.toContain("unrelated-private-stop-command")
 		expect(readFileSync(claudeFile, "utf8")).toBe(JSON.stringify(claude))
 		expect(w.run([...install, "--apply"]).status).toBe(0)
 		expect(w.run([...install, "--apply"]).stdout).toBe("")
 		const merged = JSON.parse(readFileSync(claudeFile, "utf8"))
 		expect(merged.pluginConfigs).toEqual(claude.pluginConfigs)
 		expect(merged.hooks.PreToolUse[0]).toEqual(claude.hooks.PreToolUse[0])
+		expect(merged.hooks.Stop).toEqual([{ hooks: [claude.hooks.Stop[0].hooks[2]] }])
 		expect(JSON.parse(readFileSync(codexFile, "utf8"))).toMatchObject({ description: "untouched", hooks: { Stop: expect.any(Array) } })
 		expect(JSON.parse(readFileSync(piFile, "utf8"))).toMatchObject({
 			defaultModel: "current", extensions: ["existing-extension", expect.stringContaining("pr-watch/index.ts")],
@@ -93,8 +113,6 @@ test("user installer previews and merges harness settings, preserves existing ke
 		w.git("update-ref", "refs/remotes/origin/main", "HEAD")
 		w.git("-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "--allow-empty", "--no-gpg-sign", "-m", "local")
 		expect(invoke("reset-guard", "git reset --hard origin/main", w.repo).status).toBe(2)
-		const stop = merged.hooks.Stop[0].hooks[0].command
-		expect(w.run(["bash", "-c", stop], JSON.stringify({ cwd: w.repo, session_id: "non-manager" })).status).toBe(0)
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
@@ -106,6 +124,17 @@ test("installed watch-lane consumes a PR timeline event once and pane commands r
 		w.fake("bgh", 'case "$1" in pr) printf "[]\\n" ;; esac')
 		const result = w.run(["bash", join(tools, "launchers/install.sh")])
 		expect(result.status).toBe(0)
+		w.env.CLAUDE_CODE_SESSION_ID = crypto.randomUUID()
+		const roleMarker = join("/tmp/cc-session-roles", w.env.CLAUDE_CODE_SESSION_ID)
+		try {
+			const boot = w.run([join(w.bin, "boot-report"), "pm-cc-platform"])
+			expect(boot.status).toBe(0)
+			expect(boot.stdout).toContain("role: pm-cc-platform")
+			expect(readFileSync(roleMarker, "utf8")).toBe("pm-cc-platform")
+		} finally {
+			rmSync(roleMarker, { force: true })
+			w.env.CLAUDE_CODE_SESSION_ID = ""
+		}
 		expect(w.run([join(w.bin, "with-heavy-slot"), "sh", "-c", "exit 3"]).status).toBe(3)
 		writeFileSync(join(w.repo, "example.ts"), "\0")
 		w.git("add", "example.ts")
@@ -169,6 +198,40 @@ test("watch-lane delivers activity and merges only to the role or an explicit PR
 	}
 })
 
+test("Claude lane watcher fires once per child completion and skips native Claude records", () => {
+	const w = fixture()
+	try {
+		w.fake("bgh", 'case "$1" in pr) printf "[]\\n" ;; esac')
+		w.env.AGENT_WATCH_LANE_MAX_WAIT = "1"
+		w.env.AGENT_WATCH_LANE_CC_PLUGIN = "1"
+		const cursors = join(w.state, "watch-lane-cursors/pm-cc-platform")
+		for (const dir of [cursors, join(w.state, "gh-status/events"), join(w.state, "session-bus/pm-cc-platform-inbox")]) {
+			mkdirSync(dir, { recursive: true })
+		}
+		const baseline = join(cursors, "worker-baseline")
+		writeFileSync(baseline, "")
+		expect(w.run(["touch", "-t", "200001010000", baseline]).status).toBe(0)
+		w.completeWorker("native-worker", "claude", "pass", 0)
+		const watch = () => w.run(["bash", join(tools, "watch/watch-lane.sh"), "pm-cc-platform"])
+		for (const [provider, status, exitCode, expected] of [
+			["openai", "pass", 0, "done"],
+			["antigravity", "blocked", 0, "blocked"],
+			["openai", "awaiting_external", 0, "awaiting_external"],
+			["antigravity", "review_pending", 0, "review_pending"],
+			["openai", "pass", 1, "stopped"],
+		] as const) {
+			const task = "worker-" + expected.replace("_", "-")
+			w.completeWorker(task, provider, status, exitCode)
+			const run = watch()
+			expect(run.status).toBe(0)
+			expect(run.stdout.trim()).toBe(`worker:${task} ${expected}`)
+		}
+		expect(watch().stdout).toStartWith("timeout:")
+	} finally {
+		rmSync(w.root, { recursive: true, force: true })
+	}
+})
+
 test("Codex watcher delivers through MCP and the Stop hook checks the role marker", () => {
 	const w = fixture()
 	try {
@@ -216,6 +279,14 @@ test("Codex watcher delivers through MCP and the Stop hook checks the role marke
 			threadId: thread, prompt: expect.stringContaining("activity:21"),
 		})
 		expect(existsSync(join(w.state, "codex-watch", `${thread}.pending.json`))).toBe(false)
+
+		w.env.AGENT_WATCH_LANE_MAX_WAIT = "1"
+		w.completeWorker("passing-worker", "openai", "pass", 0)
+		const completion = w.run([process.execPath, join(w.bin, "codex-watch-lane"), "pm-cc-platform", "21", "--mcp-server", server])
+		expect(completion.status).toBe(0)
+		expect(completion.stdout).toContain("notified=worker:passing-worker pass")
+		const sent = readFileSync(join(w.root, "sent"), "utf8").trim().split("\n")
+		expect(JSON.parse(sent.at(-1)!).arguments.prompt).toContain("worker:passing-worker pass")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}

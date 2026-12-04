@@ -1,0 +1,5 @@
+{
+  "name": "lane-wake",
+  "version": "0.1.0",
+  "description": "Starts Claude Code PM lanes, delivers watcher events, and keeps idle PM sessions warm."
+}
