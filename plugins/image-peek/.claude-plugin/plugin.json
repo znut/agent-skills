@@ -1,0 +1,6 @@
+{
+  "name": "image-peek",
+  "version": "0.1.0",
+  "description": "Draws images inline in the terminal: paths and https PNG links in replies, image Reads and Writes, and /peek <path> in a pane. Local only: the picture never reaches the model.",
+  "types": "./types/index.d.ts"
+}
