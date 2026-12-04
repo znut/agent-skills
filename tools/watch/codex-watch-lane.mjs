@@ -19,7 +19,7 @@ const watcherScript = fileURLToPath(new URL("./watch-lane.sh", import.meta.url))
 const stateScript = fileURLToPath(new URL("../worker-draw/state-dir.sh", import.meta.url))
 
 const usage =
-	"Usage: $CODEX_MCP_NODE_PATH \"$(command -v codex-watch-lane)\" <pm|tl-product|tl-platform> [PR numbers] [--probe] --mcp-server <absolute server.mjs>"
+	"Usage: $CODEX_MCP_NODE_PATH \"$(command -v codex-watch-lane)\" <pm-<harness>-<lane>> [PR numbers] [--probe] --mcp-server <absolute server.mjs>"
 const args = process.argv.slice(2)
 const role = args.shift()
 const prs = []
@@ -41,7 +41,7 @@ let stateRoot
 let runtimeRoot
 try {
 	if (
-		!["pm", "tl-product", "tl-platform"].includes(role) ||
+		!/^pm-[a-z0-9]+-[a-z0-9]+$/.test(role ?? "") ||
 		!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId ?? "") ||
 		!serverPath ||
 		!isAbsolute(serverPath) ||

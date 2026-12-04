@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 const stateScript = fileURLToPath(new URL("../worker-draw/state-dir.sh", import.meta.url))
 
 const ROLE_MARKER_DIR = process.env.AGENT_CODEX_ROLE_MARKER_DIR ?? "/tmp/codex-session-roles"
+const ROLE_PATTERN = /^pm-[a-z0-9]+-[a-z0-9]+$/
 
 function run(command, args, cwd) {
 	return execFileSync(command, args, {
@@ -29,7 +30,7 @@ function inspect(input) {
 		if (error.code === "ENOENT") return
 		throw error
 	}
-		if (!["pm", "tl-product", "tl-platform"].includes(role)) return
+		if (!ROLE_PATTERN.test(role)) return
 	const cwd = run("git", ["rev-parse", "--show-toplevel"], inputCwd)
 	let policy = ""
 	try {
@@ -76,7 +77,7 @@ function inspect(input) {
 	const monitor = live(monitorPid)
 	if (!monitor) return { role, missing: "Task monitor process is dead" }
 	const invocation = monitor.command.match(
-		/^(?:.+\/(?:node|bun)|node|bun) (?:\.codex\/watch-lane\.mjs|\/.+\/(?:codex-watch-lane(?:\.mjs)?|\.codex\/watch-lane\.mjs)) (pm|tl-product|tl-platform) ((?:[1-9][0-9]* )*)--mcp-server (\/.+)$/,
+		/^(?:.+\/(?:node|bun)|node|bun) (?:\.codex\/watch-lane\.mjs|\/.+\/(?:codex-watch-lane(?:\.mjs)?|\.codex\/watch-lane\.mjs)) (pm-[a-z0-9]+-[a-z0-9]+) ((?:[1-9][0-9]* )*)--mcp-server (\/.+)$/,
 	)
 	if (!invocation || invocation[1] !== role)
 		throw new Error("Monitor invocation is not canonical (wrong role, probe or ambiguous arguments)")
@@ -85,7 +86,7 @@ function inspect(input) {
 	const mcp = live(children.mcpPid)
 	if (watch) {
 		const invocation = watch.command.match(
-			/^(?:.+\/)?bash (?:scripts\/watch-lane\.sh|\/.+\/tools\/watch\/watch-lane\.sh) (pm|tl-product|tl-platform)(?: [1-9][0-9]*)*$/,
+			/^(?:.+\/)?bash (?:scripts\/watch-lane\.sh|\/.+\/tools\/watch\/watch-lane\.sh) (pm-[a-z0-9]+-[a-z0-9]+)(?: [1-9][0-9]*)*$/,
 		)
 		if (watch.parent !== monitorPid || !invocation || invocation[1] !== role)
 			throw new Error("Recorded watch child does not belong to this monitor")

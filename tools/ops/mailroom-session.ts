@@ -6,8 +6,9 @@ import { createServer } from "node:http"
 import { join } from "node:path"
 import { agentSetting, agentStateDir } from "../lib/config.mjs"
 
-export const ROLES = ["pm", "tl-platform", "tl-product"] as const
-export type Role = (typeof ROLES)[number]
+export type Role = string
+export const isRole = (value: unknown): value is Role => typeof value === "string" && /^pm-[a-z0-9]+-[a-z0-9]+$/.test(value)
+const laneOf = (role: Role): string => role.slice(role.lastIndexOf("-") + 1)
 const ISSUER = agentSetting("AGENT_MAILROOM_ISSUER")?.replace(/\/$/, "") ?? ""
 const CLIENT_ID = `${ISSUER}/oauth/mailroom-session-client.json`
 const RESOURCE = agentSetting("AGENT_MAILROOM_RESOURCE") ?? ""
@@ -62,8 +63,8 @@ const record = (value: unknown): value is Record<string, unknown> =>
 
 export function addressedTo(role: Role, message: Pick<Message, "sender" | "text" | "source">): boolean {
 	if (message.source !== "lark" && message.sender === role) return false
-	const mentions = [...message.text.matchAll(/(?<![\w@-])@(pm|tl-platform|tl-product)(?![\w-])/g)].map((m) => m[1])
-	return mentions.length === 0 ? role === "pm" : mentions.includes(role)
+	const mentions = [...message.text.matchAll(/(?<![\w@-])@(pm-[a-z0-9]+-[a-z0-9]+)(?![\w-])/g)].map((m) => m[1])
+	return mentions.length === 0 ? laneOf(role) === "product" : mentions.includes(role)
 }
 
 const validUlid = (value: unknown): value is string =>
@@ -181,7 +182,7 @@ export type PollIO = {
 }
 
 export function roleChannels(config: unknown, role: Role): string[] | undefined {
-	if (!record(config) || Object.keys(config).some((key) => !ROLES.includes(key as Role)))
+	if (!record(config) || Object.keys(config).some((key) => !isRole(key)))
 		throw new PublicFailure("Invalid mailroom channel config")
 	for (const channels of Object.values(config))
 		if (!validChannels(channels)) throw new PublicFailure("Invalid mailroom channel config")
@@ -761,14 +762,14 @@ async function main(): Promise<void> {
 	}
 	const role = options.get("--role")
 	if (
-		!ROLES.includes(role as Role) ||
+		!isRole(role) ||
 		!["login", "poll", "post", "fetch"].includes(action ?? "") ||
 		(action === "post") !== options.has("--text-file") ||
 		(options.has("--channel") && action !== "post") ||
 		(action === "fetch" && (options.size !== 1 || !validUlid(target) || target !== target.toUpperCase()))
 	)
 		throw new PublicFailure(
-			"Usage: mailroom-session.ts login|poll|post --role pm|tl-platform|tl-product [--text-file file] [--channel channel] | fetch --role pm|tl-platform|tl-product <messageId>",
+			"Usage: mailroom-session.ts login|poll|post --role pm-<harness>-<lane> [--text-file file] [--channel channel] | fetch --role pm-<harness>-<lane> <messageId>",
 		)
 	const selected = role as Role
 	const state = agentStateDir()

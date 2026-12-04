@@ -12,7 +12,7 @@ leading `~/` to the home directory. Without a configured directory,
 `boot-report` skips its state sections, the agent-ui plugin omits state data,
 and pi's pr-watch skips discovery unless `PR_WATCH_DIR` is set.
 
-`<state>` is the resolved state directory. Its entries are fixed names: `gh-status/`, `board-snapshot.md`, `session-bus/`, `self-events/`, `comment-cursor/`, `warm-snapshot/`, `gate/`, `chains/`, `notes/`, `rules-read/`. What a role keeps between sessions is keyed by role (`pm`, `tl-<lane>`), never by session: the inbox `<state>/session-bus/<role>-inbox/` with an `archive/` subdirectory, the handoff note `<state>/notes/<role>.md`, the rules-read stamp `<state>/rules-read/<role>.stamp`, and the comment cursor `<state>/comment-cursor/<role>.json`. `boot-report <role>` prints the paths a boot needs, such as a missing inbox or cursor and the stamp command; use those, never a guessed path.
+`<state>` is the resolved state directory. Its entries are fixed names: `gh-status/`, `board-snapshot.md`, `session-bus/`, `self-events/`, `comment-cursor/`, `warm-snapshot/`, `gate/`, `chains/`, `notes/`, `rules-read/`. What a role keeps between sessions is keyed by role (`pm-<harness>-<lane>`), never by session: the inbox `<state>/session-bus/<role>-inbox/` with an `archive/` subdirectory, the handoff note `<state>/notes/<role>.md`, the rules-read stamp `<state>/rules-read/<role>.stamp`, and the comment cursor `<state>/comment-cursor/<role>.json`. `boot-report <role>` prints the paths a boot needs, such as a missing inbox or cursor and the stamp command; use those, never a guessed path.
 
 ## Inbox
 

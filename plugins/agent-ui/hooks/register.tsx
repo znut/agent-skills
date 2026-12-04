@@ -647,7 +647,7 @@ const CARD = { position: 'absolute', display: 'none', flexDirection: 'column', b
 const MARK = { running: '◐', done: '✓', failed: '✗', dead: '†' } as const
 
 // boot-report writes the role marker after the session starts, so the pane waits for it a few ticks.
-const MANAGER_ROLE = /^(pm|tl-[a-z0-9-]+)$/
+const MANAGER_ROLE = /^pm-[a-z0-9]+-[a-z0-9]+$/
 const ROLE_DIR = '/tmp/cc-session-roles'
 const ROLE_WAIT_TICKS = 60
 let roleTicksLeft = 0

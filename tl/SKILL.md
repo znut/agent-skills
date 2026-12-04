@@ -19,7 +19,7 @@ run.
 ## Start
 
 Resolve the lane: `/tl <lane>` sets it, a single configured lane is used,
-otherwise ask. One TL runs each lane at a time. Run `boot-report tl-<lane>`
+otherwise ask. One TL runs each lane at a time. Run `boot-report pm-<harness>-<lane>`
 and act on each line it prints before anything else. Read the repo rules, then
 run the repo's TL session-start list when it has one. Report open work, active
 PRs, blocked tasks, dates that matter, and a suggested first task. A bare

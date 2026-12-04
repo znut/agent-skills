@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
 # boot-report.sh — one-call session boot state collector for TL/PM roles.
 #
-# Usage: tools/boot-report.sh <pm|tl-<lane>>
+# Usage: tools/boot-report.sh <pm-<harness>-<lane>>
 #
 # Read-only: prints bounded, labeled sections from the current checkout and
-# writes no state. The pm role reads only its own lane (issue logs plus PRs
-# labeled `lane:pm`, bot-only logs dropped); TL roles get every section.
+# writes no state. Every role reads only its own lane (issue logs plus PRs
+# labeled `lane:<lane>`, bot-only logs dropped); the lane is the role's last
+# name segment.
 set -euo pipefail
 
 role="${1:-}"
-case "$role" in
-	pm) ;;
-	tl-*) [[ "$role" =~ ^tl-[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || exit 2 ;;
-	*)
-		echo "usage: ${0##*/} <pm|tl-<lane>>" >&2
-		exit 2
-		;;
-esac
+[[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]] || {
+	echo "usage: ${0##*/} <pm-<harness>-<lane>>" >&2
+	exit 2
+}
+lane="${role##*-}"
 inbox_name="$role-inbox"
 
 # Session role marker, /tmp/<harness>-session-roles/<session id>: the
@@ -252,25 +250,19 @@ else
 	fi
 fi
 
-# Open PRs are fetched once here: the pm role scopes gh-status, the
-# comment-cursor delta, and the Open PRs list to its own lane (label `lane:pm`)
-# plus issue logs — TL-lane PR churn is the TL sessions' state, not the PM's.
+# Open PRs are fetched once here: gh-status, the comment-cursor delta, and the
+# Open PRs list are scoped to the role's own lane (label `lane:<lane>`) plus
+# issue logs; other lanes' PR churn is their sessions' state.
 prs_json=''
 prs_failed=0
 if ! prs_json=$("$ghw" pr list --state open --json number,title,labels,headRefName,isDraft,updatedAt 2>/dev/null); then
 	prs_failed=1
 	prs_json=''
 fi
-lane_logs_tmp="$tmpdir/lane-logs"
-touch "$lane_logs_tmp"
-lane_scoped=0
-if [ "$role" = "pm" ]; then
-	lane_scoped=1
-	lane_pr_numbers=$(printf '%s' "$prs_json" | jq -r '.[] | select(.labels | map(.name) | index("lane:pm")) | .number' 2>/dev/null || true)
-fi
+lane_label="lane:$lane"
+lane_pr_numbers=$(printf '%s' "$prs_json" | jq -r --arg label "$lane_label" '.[] | select(.labels | map(.name) | index($label)) | .number' 2>/dev/null || true)
 # lane_log_ok <path>: 0 when the role reads this event log at boot.
 lane_log_ok() {
-	[ "$lane_scoped" -eq 1 ] || return 0
 	case "${1##*/}" in
 		issue-*.log) return 0 ;;
 		pr-*.log)
@@ -321,18 +313,16 @@ else
 					omitted=$((omitted + 1))
 					continue
 				fi
-				# pm lane: a log whose last 3 events are all bot-authored is the
-				# bot's own ticket churn — nothing for the PM to act on.
-				if [ "$lane_scoped" -eq 1 ] && ! tail -3 "$log" 2>/dev/null | grep '"actor":"' | grep -qv "\"actor\":\"$bot\""; then
+				# A log whose last 3 events are all bot-authored is the bot's own
+				# ticket churn — nothing for the lane to act on.
+				if ! tail -3 "$log" 2>/dev/null | grep -qv "\"actor\":\"$bot\""; then
 					bot_only=$((bot_only + 1))
 					continue
 				fi
 				printf '%s\n' "$log" >> "$event_tmp"
 			done < "$event_all_tmp"
 			head -20 "$event_tmp" > "$event_tmp.top" && mv "$event_tmp.top" "$event_tmp"
-			if [ "$lane_scoped" -eq 1 ]; then
-				printf '  (pm lane: issue logs + PRs labeled lane:pm;%s TL-lane PR logs + %s bot-only lane logs omitted)\n' "$omitted" "$bot_only"
-			fi
+			printf '  (%s lane: issue logs + PRs labeled %s;%s other-lane PR logs + %s bot-only lane logs omitted)\n' "$lane" "$lane_label" "$omitted" "$bot_only"
 			while IFS= read -r log; do
 				[ -n "$log" ] || continue
 				[ -f "$log" ] || continue
@@ -357,20 +347,16 @@ if [ "$prs_failed" -eq 1 ]; then
 	printf 'unavailable (%s pr list failed — not "none"; check auth/wrapper)\n' "$ghw"
 elif [ -z "$prs_json" ] || [ "$prs_json" = "[]" ]; then
 	printf 'none\n'
-elif [ "$lane_scoped" -eq 1 ]; then
-	lane_json=$(printf '%s' "$prs_json" | jq '[.[] | select(.labels | map(.name) | index("lane:pm"))]' 2>/dev/null || printf '[]')
+else
+	lane_json=$(printf '%s' "$prs_json" | jq --arg label "$lane_label" '[.[] | select(.labels | map(.name) | index($label))]' 2>/dev/null || printf '[]')
 	lane_count=$(printf '%s' "$lane_json" | jq 'length' 2>/dev/null || printf '0')
 	count=$(printf '%s' "$prs_json" | jq 'length' 2>/dev/null || printf '0')
 	if [ "$lane_count" -eq 0 ]; then
-		printf 'none in the pm lane (label lane:pm)\n'
+		printf 'none in the %s lane (label %s)\n' "$lane" "$lane_label"
 	else
 		printf '%s' "$lane_json" | jq -r '.[] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.headRefName)] (\(.updatedAt))"' 2>/dev/null | head -20
 	fi
-	printf 'other open PRs: %s (TL lanes, omitted)\n' "$((count - lane_count))"
-else
-	printf '%s' "$prs_json" | jq -r '.[] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.headRefName)] (\(.updatedAt))"' 2>/dev/null | head -20
-	count=$(printf '%s' "$prs_json" | jq 'length' 2>/dev/null || printf '0')
-	[ "$count" -gt 20 ] 2>/dev/null && printf '(showing 20 of %s)\n' "$count" || true
+	printf 'other open PRs: %s (other lanes, omitted)\n' "$((count - lane_count))"
 fi
 
 # 6. Comment-cursor delta
@@ -412,11 +398,7 @@ else
 				deltas=$((deltas + 1))
 			done < <(find "$gh_status_dir/events" -maxdepth 1 -type f \( -name 'pr-*.log' -o -name 'issue-*.log' \) 2>/dev/null | while IFS= read -r log; do lane_log_ok "$log" && cat "$log"; done | sort -u)
 			if [ "$deltas" -eq 0 ]; then
-				if [ "$lane_scoped" -eq 1 ]; then
-					printf 'no new stakeholder comments in the pm lane (issue logs + PRs labeled lane:pm)\n'
-				else
-					printf 'no new stakeholder comments\n'
-				fi
+				printf 'no new stakeholder comments in the %s lane (issue logs + PRs labeled %s)\n' "$lane" "$lane_label"
 			fi
 		fi
 	fi

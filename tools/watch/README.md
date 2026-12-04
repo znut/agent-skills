@@ -4,13 +4,16 @@ Run from the checkout being watched. Install the commands with
 `bash tools/launchers/install.sh` in the permanent agent-skills clone.
 
 ```sh
-watch-lane tl-platform 123 --issue 456
-"$CODEX_MCP_NODE_PATH" "$(command -v codex-watch-lane)" tl-platform 123 --mcp-server "$server"
+watch-lane pm-cc-platform 123 --issue 456
+"$CODEX_MCP_NODE_PATH" "$(command -v codex-watch-lane)" pm-cc-platform 123 --mcp-server "$server"
 ```
 
-`watch-lane <pm|tl-product|tl-platform> [pr#...] [--issue N...]` waits for one
-event or 55 idle minutes. The role selects its session bus inbox, worker
-completions, and lane PRs. The command also watches the numbered PRs and
+`watch-lane <pm-<harness>-<lane>> [pr#...] [--issue N...]` waits for one
+event or 55 idle minutes. The role name must match `^pm-[a-z0-9]+-[a-z0-9]+$`;
+the harness segment names the session (`cc`, `pi`, `cd`, `op`, `ag`) and the
+last segment is the lane (`product` or `platform`). The inbox is `<role>-inbox`,
+the lane selects worker completions, lane PRs (label `lane:<lane>`), and CI lines
+for lane `platform`. The command also watches the numbered PRs and
 issues. It prints event details to stdout and exits. Sweep the event before
 re-arming the watcher.
 
@@ -28,9 +31,31 @@ The Bash watcher reads `session-bus/<role>-inbox`, `gh-status/events`,
 pending events and cursors in `$AGENT_STATE_DIR/codex-watch` and locks under
 `$AGENT_RUNTIME_DIR/codex-watch`.
 
+## Role names
+
+A role is `pm-<harness>-<lane>`, matched by `^pm-[a-z0-9]+-[a-z0-9]+$`. The
+harness is `cc`, `pi`, `cd`, `op` or `ag`; the lane is the last segment. The
+old names `pm`, `tl-product` and `tl-platform` are refused. Every tool derives
+the inbox (`<role>-inbox`), the lane, the handoff note, the rules stamp and the
+comment cursor from the name, so a new harness or lane needs no code change.
+
+One-time state rename, before the sessions restart on the new names (merge the
+files when both exist):
+
+| Old | New |
+| --- | --- |
+| `session-bus/pm-inbox` | `session-bus/pm-cc-product-inbox` |
+| `session-bus/tl-product-inbox` | `session-bus/pm-cc-product-inbox` |
+| `session-bus/tl-platform-inbox` | `session-bus/pm-cc-platform-inbox` |
+| `notes/pm.md`, `notes/tl-product.md` | `notes/pm-cc-product.md` |
+| `notes/tl-platform.md` | `notes/pm-cc-platform.md` |
+| `rules-read/` and `comment-cursor/` files, same pattern | same pattern |
+| `mailroom-cursors/pm.cursor`, `tl-product.cursor`, `tl-platform.cursor` | `mailroom-cursors/pm-cc-product.cursor`, `pm-cc-platform.cursor` |
+| `mailroom-channels.json` keys `pm`, `tl-product`, `tl-platform` | `pm-cc-product`, `pm-cc-platform` |
+
 | Optional variable | Purpose |
 | --- | --- |
 | `AGENT_WATCH_LANE_MAX_WAIT` | Shorten the wait in seconds for smoke tests. |
 | `AGENT_WATCH_LANE_CURSOR_DIR` | Absolute cursor directory override for the Bash watcher. Codex sets a thread-specific path. |
 | `AGENT_WATCH_LANE_BOT_LOGIN` | GitHub login for filtering bot comments. Defaults to the configured Git name for the Bash watcher. Codex resolves the clone's bot from `bgh` if configured. |
-| `AGENT_WATCH_LANE_EXCLUDE_PM` | Set to `1` to exclude PM-labelled PRs from the TL lane label scan. Codex sets this automatically. |
+| `AGENT_WATCH_LANE_EXCLUDE_PM` | Set to `1` to exclude `lane:pm`-labelled PRs from the label scan of every lane except `product`. Codex sets this automatically. |

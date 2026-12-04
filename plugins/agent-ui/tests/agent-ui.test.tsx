@@ -667,7 +667,7 @@ describe('pane auto-open', () => {
     return { w, opened }
   }
 
-  for (const role of ['pm', 'tl-widgets']) {
+  for (const role of ['pm-cc-product', 'pm-cc-platform']) {
     test(`opens the pane at start for a ${role} session`, async ($, on) => {
       const { opened } = await start([$, on], { [ROLE]: role })
       expect(opened).toEqual(['workers'])
@@ -685,14 +685,14 @@ describe('pane auto-open', () => {
   test('opens once when the marker is written after start', async ($, on) => {
     const { w, opened } = await start([$, on], {})
     expect(opened).toEqual([])
-    w.files[ROLE] = 'tl-widgets'
+    w.files[ROLE] = 'pm-cc-platform'
     await w.clock.advance(3000)
     await w.clock.advance(3000)
     expect(opened).toEqual(['workers'])
   })
 
   test('a headless session never opens a pane', async ($, on) => {
-    const { opened } = await start([$, on], { [ROLE]: 'pm' }, false)
+    const { opened } = await start([$, on], { [ROLE]: 'pm-cc-product' }, false)
     expect(opened).toEqual([])
   })
 })

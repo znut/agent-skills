@@ -4,14 +4,20 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { agentSetting, agentStateDir, agentToolsHome } from "../lib/config.mjs"
-import { ROLES } from "../ops/mailroom-session"
+import { isRole } from "../ops/mailroom-session"
 
-const [job, option, ...extra] = process.argv.slice(2)
-if (!["daily-summary", "mailroom-session"].includes(job) || (option !== undefined && option !== "--apply") || extra.length) {
-	console.error("Usage: bun tools/launchd/install-ops.ts daily-summary|mailroom-session [--apply]")
+const DEFAULT_ROLES = ["pm-cc-product", "pm-cc-platform"]
+const argv = process.argv.slice(2)
+const apply = argv.includes("--apply")
+const [job, ...roleArgs] = argv.filter((arg) => arg !== "--apply")
+if (
+	!["daily-summary", "mailroom-session"].includes(job) ||
+	(job === "daily-summary" && roleArgs.length) ||
+	!roleArgs.every(isRole)
+) {
+	console.error("Usage: bun tools/launchd/install-ops.ts daily-summary|mailroom-session [pm-<harness>-<lane>...] [--apply]")
 	process.exit(2)
 }
-const apply = option === "--apply"
 const prefix = agentSetting("AGENT_LAUNCHD_PREFIX") || "com.agent-tools"
 const state = agentStateDir()
 const root = agentSetting("AGENT_DAILY_REPO_DIR") ?? process.cwd()
@@ -41,7 +47,7 @@ const keychain = agentSetting("AGENT_MAILROOM_KEYCHAIN_SERVICE") || "agent-tools
 const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
 
-for (const role of job === "daily-summary" ? [""] : ROLES) {
+for (const role of job === "daily-summary" ? [""] : roleArgs.length ? roleArgs : DEFAULT_ROLES) {
 	const label = [prefix, job, role].filter(Boolean).join(".")
 	const dest = join(agents, `${label}.plist`)
 	const plist = template.replace(/__([A-Z_]+)__/g, (_, name) => xml(name === "ROLE" ? role : values[name]))

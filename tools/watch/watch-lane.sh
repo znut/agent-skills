@@ -4,18 +4,15 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 source "$here/../launchers/watch-wait.sh"
 
 usage() {
-	echo "usage: $0 <pm|tl-product|tl-platform> [pr-number...] [--issue N...]" >&2
+	echo "usage: $0 <pm-<harness>-<lane>> [pr-number...] [--issue N...]" >&2
 	exit 2
 }
 
 role="${1:-}"
 shift || true
-case "$role" in
-	pm) inbox_name="pm-inbox"; lane=pm ;;
-	tl-product) inbox_name="tl-product-inbox"; lane=product ;;
-	tl-platform) inbox_name="tl-platform-inbox"; lane=platform ;;
-	*) usage ;;
-esac
+[[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]] || usage
+inbox_name="$role-inbox"
+lane="${role##*-}"
 
 wait_started="$SECONDS"
 max_wait="${AGENT_WATCH_LANE_MAX_WAIT:-3300}"
@@ -58,7 +55,7 @@ merged_seen_file="$watch_list_dir/merged-seen/$role.merged-seen"
 merged_baseline_file="$watch_list_dir/merged-seen/$role.baseline"
 label_cache="$watch_list_dir/$role.labels"
 exclude_pm="${AGENT_WATCH_LANE_EXCLUDE_PM:-0}"
-if [ "$role" != pm ] && [ "$exclude_pm" = 1 ]; then
+if [ "$lane" != product ] && [ "$exclude_pm" = 1 ]; then
 	label_cache="$label_cache.exclude-pm"
 fi
 mkdir -p "$(dirname "$watch_list_file")" "$(dirname "$merged_seen_file")"
@@ -260,7 +257,7 @@ ensure_cursor() {
 }
 
 main_red_seen="$watch_list_dir/$role.main-red-seen"
-if [ "$role" != pm ] && [ ! -f "$main_red_seen" ]; then
+if [ ! -f "$main_red_seen" ]; then
 	: > "$main_red_seen"
 	for marker in "$events"/main-health-*.red; do
 		[ -f "$marker" ] || continue
@@ -271,16 +268,16 @@ fi
 
 open_label_prs() {
 	bgh pr list --state open --json number,labels --limit 100 2>/dev/null |
-		jq -r --arg label "lane:$lane" --arg role "$role" --arg exclude_pm "$exclude_pm" \
-			'.[] | select(any(.labels[]?; .name == $label)) | select($exclude_pm != "1" or $role == "pm" or all(.labels[]?; .name != "lane:pm")) | "open:\(.number)"'
+		jq -r --arg label "lane:$lane" --arg lane "$lane" --arg exclude_pm "$exclude_pm" \
+			'.[] | select(any(.labels[]?; .name == $label)) | select($exclude_pm != "1" or $lane == "product" or all(.labels[]?; .name != "lane:pm")) | "open:\(.number)"'
 }
 
 merged_label_prs() {
 	local since
 	since=$(jq -nr 'now - 30 * 86400 | strftime("%Y-%m-%dT00:00:00Z")') || return 1
 	bgh api --paginate "repos/{owner}/{repo}/issues?state=closed&labels=lane%3A$lane&since=$since&per_page=100" 2>/dev/null |
-		jq -r --arg role "$role" --arg exclude_pm "$exclude_pm" \
-			'.[] | select(.pull_request.merged_at != null) | select($exclude_pm != "1" or $role == "pm" or all(.labels[]?; .name != "lane:pm")) | "merged:\(.number)"'
+		jq -r --arg lane "$lane" --arg exclude_pm "$exclude_pm" \
+			'.[] | select(.pull_request.merged_at != null) | select($exclude_pm != "1" or $lane == "product" or all(.labels[]?; .name != "lane:pm")) | "merged:\(.number)"'
 }
 
 label_last_refresh=0
@@ -343,7 +340,7 @@ while true; do
 		for n in "${watch_issues[@]+"${watch_issues[@]}"}"; do
 			ensure_cursor "issue-$n"
 		done
-		[ "$role" != tl-platform ] || ensure_cursor ci
+		[ "$lane" != platform ] || ensure_cursor ci
 		printf '1\n' > "$cursor_dir/.initialized"
 		cursors_initialized=1
 		fire_bus_event
@@ -408,19 +405,17 @@ while true; do
 		describe_events issue-activity "$n" "$new_lines" || echo "issue-activity:$n"
 		exit 0
 	done
-	if [ "$role" != pm ]; then
-		for marker in "$events"/main-health-*.red; do
-			[ -f "$marker" ] || continue
-			sha="${marker##*/main-health-}"
-			sha="${sha%.red}"
-			grep -Fxq -- "$sha" "$main_red_seen" && continue
-			printf '%s\n' "$sha" >> "$main_red_seen"
-			printf 'main-red:%s %s\n' "$sha" "$marker"
-			exit 0
-		done
-	fi
+	for marker in "$events"/main-health-*.red; do
+		[ -f "$marker" ] || continue
+		sha="${marker##*/main-health-}"
+		sha="${sha%.red}"
+		grep -Fxq -- "$sha" "$main_red_seen" && continue
+		printf '%s\n' "$sha" >> "$main_red_seen"
+		printf 'main-red:%s %s\n' "$sha" "$marker"
+		exit 0
+	done
 	log="$events/ci.log"
-	if [ "$role" = tl-platform ]; then
+	if [ "$lane" = platform ]; then
 		ensure_cursor ci
 		if [ -f "$log" ]; then
 			total=$(wc -l < "$log" | tr -d ' ')

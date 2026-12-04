@@ -25,13 +25,15 @@ process environment to send a digest. The scheduled job sets it.
 ## Mailroom
 
 ```sh
-mailroom-session login --role tl-platform
-mailroom-session poll --role tl-platform
-mailroom-session post --role tl-platform --text-file message.md
-mailroom-session fetch --role tl-platform <messageId>
+mailroom-session login --role pm-cc-platform
+mailroom-session poll --role pm-cc-platform
+mailroom-session post --role pm-cc-platform --text-file message.md
+mailroom-session fetch --role pm-cc-platform <messageId>
 ```
 
-Roles are `pm`, `tl-product` and `tl-platform`. Post to the internal channel
+A role is `pm-<harness>-<lane>` (`^pm-[a-z0-9]+-[a-z0-9]+$`). A message with no
+`@<role>` mention goes to the product lane's roles; a mention addresses exactly
+the named role. Post to the internal channel
 by default or use `--channel <channel>`. The tool uses the existing
 `mailroom-cursors`, `mailroom-files`, `mailroom-channels.json`, and
 `session-bus` under the shared state directory. Login and refresh credentials

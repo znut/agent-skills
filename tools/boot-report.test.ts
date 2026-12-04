@@ -13,8 +13,8 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 		for (const state of [configured, overridden]) {
 			mkdirSync(join(state, "notes"), { recursive: true });
 		}
-		writeFileSync(join(configured, "notes/tl-platform.md"), "Configured handoff\n");
-		writeFileSync(join(overridden, "notes/tl-platform.md"), "Override handoff\n");
+		writeFileSync(join(configured, "notes/pm-cc-platform.md"), "Configured handoff\n");
+		writeFileSync(join(overridden, "notes/pm-cc-platform.md"), "Override handoff\n");
 		writeFileSync(join(dir, "agent.env"), `# settings\r\nstate_dir=${configured}\r\n`);
 		expect(spawnSync("git", ["init", "-q", checkout]).status).toBe(0);
 
@@ -24,11 +24,11 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 		writeFileSync(gh, `#!/bin/sh
 case "$1 $2" in
 	"api user") printf '%s\n' test-bot ;;
-	"pr list") printf '%s\n' '[{"number":17,"labels":[{"name":"lane:pm"}]},{"number":18,"labels":[{"name":"lane:product"}]}]' ;;
+	"pr list") printf '%s\n' '[{"number":17,"labels":[{"name":"lane:platform"}]},{"number":18,"labels":[{"name":"lane:product"}]}]' ;;
 esac
 `);
 		chmodSync(gh, 0o755);
-		const run = (state: string, role = "tl-platform") => spawnSync("bash", [link, role], {
+		const run = (state: string, role = "pm-cc-platform") => spawnSync("bash", [link, role], {
 			cwd: checkout,
 			env: {
 				...process.env,
@@ -50,10 +50,11 @@ esac
 		const fromEnv = run(overridden);
 		expect(fromEnv.status).toBe(0);
 		expect(fromEnv.stdout).toContain("Override handoff");
-		const pm = run(overridden, "pm");
-		expect(pm.status).toBe(0);
-		expect(pm.stdout).toContain("#17");
-		expect(pm.stdout).not.toContain("#18");
+		const product = run(overridden, "pm-cc-product");
+		expect(product.status).toBe(0);
+		expect(product.stdout).toContain("#18");
+		expect(product.stdout).not.toContain("#17");
+		expect(run(overridden, "tl-platform").status).toBe(2);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

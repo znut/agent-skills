@@ -27,7 +27,7 @@ case "$sid" in ""|*/*|*..*) ;; *) role=$(cat "/tmp/cc-session-roles/$sid" 2>/dev
 # (orchestrate/session-bus.md §Wrap) — the user wrapped the session on purpose.
 [ -f "/tmp/cc-session-roles/$sid.wrapped" ] && exit 0
 
-case "$role" in pm|tl-product|tl-platform) ;; *) exit 0 ;; esac
+[[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]] || exit 0
 if pgrep -f "watch-lane(\.sh)? $role([[:space:]]|$)" > /dev/null 2>&1; then
 	exit 0
 fi
