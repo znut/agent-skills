@@ -5,7 +5,7 @@
 #
 # Read-only: prints bounded, labeled sections from the current checkout and
 # writes no state. The pm role reads only its own lane (issue logs plus PRs
-# labeled `pm`, bot-only logs dropped); TL roles get every section.
+# labeled `lane:pm`, bot-only logs dropped); TL roles get every section.
 set -euo pipefail
 
 role="${1:-}"
@@ -253,7 +253,7 @@ else
 fi
 
 # Open PRs are fetched once here: the pm role scopes gh-status, the
-# comment-cursor delta, and the Open PRs list to its own lane (label `pm`)
+# comment-cursor delta, and the Open PRs list to its own lane (label `lane:pm`)
 # plus issue logs — TL-lane PR churn is the TL sessions' state, not the PM's.
 prs_json=''
 prs_failed=0
@@ -266,7 +266,7 @@ touch "$lane_logs_tmp"
 lane_scoped=0
 if [ "$role" = "pm" ]; then
 	lane_scoped=1
-	lane_pr_numbers=$(printf '%s' "$prs_json" | jq -r '.[] | select(.labels | map(.name) | index("pm")) | .number' 2>/dev/null || true)
+	lane_pr_numbers=$(printf '%s' "$prs_json" | jq -r '.[] | select(.labels | map(.name) | index("lane:pm")) | .number' 2>/dev/null || true)
 fi
 # lane_log_ok <path>: 0 when the role reads this event log at boot.
 lane_log_ok() {
@@ -331,7 +331,7 @@ else
 			done < "$event_all_tmp"
 			head -20 "$event_tmp" > "$event_tmp.top" && mv "$event_tmp.top" "$event_tmp"
 			if [ "$lane_scoped" -eq 1 ]; then
-				printf '  (pm lane: issue logs + PRs labeled pm; %s TL-lane PR logs + %s bot-only lane logs omitted)\n' "$omitted" "$bot_only"
+				printf '  (pm lane: issue logs + PRs labeled lane:pm;%s TL-lane PR logs + %s bot-only lane logs omitted)\n' "$omitted" "$bot_only"
 			fi
 			while IFS= read -r log; do
 				[ -n "$log" ] || continue
@@ -358,11 +358,11 @@ if [ "$prs_failed" -eq 1 ]; then
 elif [ -z "$prs_json" ] || [ "$prs_json" = "[]" ]; then
 	printf 'none\n'
 elif [ "$lane_scoped" -eq 1 ]; then
-	lane_json=$(printf '%s' "$prs_json" | jq '[.[] | select(.labels | map(.name) | index("pm"))]' 2>/dev/null || printf '[]')
+	lane_json=$(printf '%s' "$prs_json" | jq '[.[] | select(.labels | map(.name) | index("lane:pm"))]' 2>/dev/null || printf '[]')
 	lane_count=$(printf '%s' "$lane_json" | jq 'length' 2>/dev/null || printf '0')
 	count=$(printf '%s' "$prs_json" | jq 'length' 2>/dev/null || printf '0')
 	if [ "$lane_count" -eq 0 ]; then
-		printf 'none in the pm lane (label pm)\n'
+		printf 'none in the pm lane (label lane:pm)\n'
 	else
 		printf '%s' "$lane_json" | jq -r '.[] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.headRefName)] (\(.updatedAt))"' 2>/dev/null | head -20
 	fi
@@ -413,7 +413,7 @@ else
 			done < <(find "$gh_status_dir/events" -maxdepth 1 -type f \( -name 'pr-*.log' -o -name 'issue-*.log' \) 2>/dev/null | while IFS= read -r log; do lane_log_ok "$log" && cat "$log"; done | sort -u)
 			if [ "$deltas" -eq 0 ]; then
 				if [ "$lane_scoped" -eq 1 ]; then
-					printf 'no new stakeholder comments in the pm lane (issue logs + PRs labeled pm)\n'
+					printf 'no new stakeholder comments in the pm lane (issue logs + PRs labeled lane:pm)\n'
 				else
 					printf 'no new stakeholder comments\n'
 				fi

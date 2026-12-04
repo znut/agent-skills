@@ -148,8 +148,7 @@ export function filterPrs(prs: DigestPr[]): DigestPr[] {
 	return prs.filter(
 		(pr) =>
 			pr.images.length > 0 &&
-			pr.labels.some((label) => label.startsWith("product:")) &&
-			!pr.labels.some((label) => label === "tech" || label === "pm") &&
+			pr.labels.some((label) => label.startsWith("lane:")) &&
 			!TYPE_RE.test(pr.title),
 	)
 }
@@ -158,7 +157,7 @@ export function groupByService(prs: DigestPr[]): Array<{ service: string; prs: D
 	const groups = new Map<string, DigestPr[]>()
 	for (const pr of prs) {
 		const prefix = pr.title.match(/^\[(practice|emr|hrm|portal)\]/i)?.[1]?.toLowerCase()
-		const service = prefix ?? SERVICES.find((name) => pr.labels.includes(`product:${name}`)) ?? "other"
+		const service = prefix ?? "other"
 		groups.set(service, [...(groups.get(service) ?? []), pr])
 	}
 	return [...SERVICES, "other"].flatMap((service) =>

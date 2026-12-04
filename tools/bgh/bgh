@@ -32,6 +32,96 @@ done
 IFS=$old_ifs
 [ -n "$real_gh" ] || { echo 'bgh: no gh binary on PATH' >&2; exit 1; }
 
+pr_check_options() {
+	body_kind=
+	body=
+	base=
+	head=HEAD
+	while [ "$#" -gt 0 ]; do
+		option=$1
+		shift
+		case "$option" in
+			--) break ;;
+			--*=*) value=${option#*=}; option=${option%%=*} ;;
+			-b|--body|-F|--body-file|-B|--base|-H|--head|-t|--title|-a|--assignee|-l|--label|-m|--milestone|-p|--project|-r|--reviewer|--add-*|--remove-*|-T|--template|-R|--repo)
+				[ "$#" -gt 0 ] || break
+				value=$1
+				shift ;;
+			-[bFBH]*) value=${option#??}; option=${option%"$value"}; value=${value#=} ;;
+			*) continue ;;
+		esac
+		case "$option" in
+			-b|--body) body_kind=text; body=$value ;;
+			-F|--body-file) body_kind=file; body=$value ;;
+			-B|--base) base=$value ;;
+			-H|--head) head=${value##*:} ;;
+		esac
+	done
+}
+
+check_pr_body() (
+	changed=$(mktemp)
+	trap 'rm -f "$changed"' EXIT
+	cd "$top"
+	if [ -z "$base" ]; then
+		branch=$head
+		if [ "$head" = HEAD ]; then
+			branch=$(git symbolic-ref --quiet --short HEAD || true)
+		fi
+		base=$(git config --get "branch.$branch.gh-merge-base" || true)
+		if [ -z "$base" ]; then
+			base=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || printf '%s' origin/main)
+		fi
+	fi
+	if git show-ref --verify --quiet "refs/remotes/origin/$base"; then
+		base=origin/$base
+	fi
+	git diff --name-only --no-renames -z "$base...$head" -- > "$changed"
+	case "$body_kind" in
+		text) printf '%s' "$body" | bash scripts/check-pr-body.sh "$changed" ;;
+		file) bash scripts/check-pr-body.sh "$changed" ;;
+	esac
+)
+
+case "${1:-} ${2:-}" in
+	'pr create'|'pr edit')
+		top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+		if [ -n "$top" ] && [ -f "$top/scripts/check-pr-body.sh" ]; then
+			pr_check_options "$@"
+			case "$body_kind:$body" in
+				text:*) check_pr_body ;;
+				file:-)
+					body_input=$(mktemp)
+					trap 'rm -f "$body_input"' EXIT
+					cat > "$body_input"
+					check_pr_body < "$body_input"
+					exec 0< "$body_input"
+					rm -f "$body_input"
+					trap - EXIT ;;
+				file:*) check_pr_body < "$body" ;;
+			esac
+		fi
+		if [ "$2" = create ] && [ -n "$top" ]; then
+			runtime=${AGENT_RUNTIME_DIR:-${EZOPD_RUNTIME_DIR:-${TMPDIR:-/tmp}/agent-tools}}
+			for record in "$runtime"/run-records/*; do
+				lane=
+				if [ -r "$record/lane" ]; then
+					for checkout_file in "$record/worktree" "$record/cwd"; do
+						[ -r "$checkout_file" ] || continue
+						[ "$(cat "$checkout_file")" -ef "$top" ] || continue
+						lane=$(cat "$record/lane")
+						break
+					done
+				elif [ -r "$record/native" ]; then
+					lane=$(jq -r --arg top "$top" 'select(.worktree == $top) | .lane // empty' "$record/native" 2>/dev/null) || continue
+				fi
+				[ -n "$lane" ] || continue
+				set -- "$@" --label "lane:$lane"
+				break
+			done
+		fi ;;
+esac
+
 # With BGH_SELF_LOG set, append the ids of the comments and reviews this call
 # created, so the session's watcher can skip its own echoes (gh-status
 # timeline events carry the same id). Exits with gh's status.

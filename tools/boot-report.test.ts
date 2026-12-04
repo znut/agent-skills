@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,10 +20,19 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 
 		const link = join(dir, "boot-report");
 		symlinkSync(join(import.meta.dir, "boot-report.sh"), link);
-		const run = (state: string) => spawnSync("bash", [link, "tl-platform"], {
+		const gh = join(dir, "gh");
+		writeFileSync(gh, `#!/bin/sh
+case "$1 $2" in
+	"api user") printf '%s\n' test-bot ;;
+	"pr list") printf '%s\n' '[{"number":17,"labels":[{"name":"lane:pm"}]},{"number":18,"labels":[{"name":"lane:product"}]}]' ;;
+esac
+`);
+		chmodSync(gh, 0o755);
+		const run = (state: string, role = "tl-platform") => spawnSync("bash", [link, role], {
 			cwd: checkout,
 			env: {
 				...process.env,
+				PATH: `${dir}:${process.env.PATH}`,
 				AGENT_STATE_DIR: state,
 				AGENT_TOOLS_HOME: dir,
 				GH_CONFIG_DIR: dir,
@@ -41,6 +50,10 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 		const fromEnv = run(overridden);
 		expect(fromEnv.status).toBe(0);
 		expect(fromEnv.stdout).toContain("Override handoff");
+		const pm = run(overridden, "pm");
+		expect(pm.status).toBe(0);
+		expect(pm.stdout).toContain("#17");
+		expect(pm.stdout).not.toContain("#18");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

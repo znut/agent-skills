@@ -44,6 +44,22 @@ error that prints the store command.
 No config → clear error (never silently falls back to the user's own login).
 One-call override: `BGH_TOKEN_FILE=<path> bgh …`.
 
+## PR bodies and lanes
+
+When a clone has `scripts/check-pr-body.sh`, explicit bodies supplied to
+`pr create` and `pr edit` pass through that checker before gh runs. The
+checker receives the body on stdin and the NUL-delimited changed paths from
+the local branch. The comparison uses `--base`, the branch's
+`gh-merge-base` setting, or the local `origin/HEAD` (falling back to
+`origin/main`). Run body edits from the PR's head branch with its base
+configured locally.
+
+On `pr create`, a run record for the checkout supplies the `lane:<lane>`
+label. bgh reads `cwd` (or `worktree`) with `lane`, or reads the worktree and
+lane from a native run record with jq. Records live in `$AGENT_RUNTIME_DIR/run-records`;
+the runtime defaults to `$EZOPD_RUNTIME_DIR` or `${TMPDIR:-/tmp}/agent-tools`.
+A checkout without a matching record gets no automatic lane label.
+
 ## Ready check
 
 `bgh pr ready <n>` first runs the check the clone declares:
