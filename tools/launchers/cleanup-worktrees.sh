@@ -1,25 +1,48 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+die() { printf 'error: %s\n' "$1" >&2; exit 1; }
+
+usage() {
+	printf 'usage: %s [--apply | --help]\n' "$0"
+	cat <<'EOF'
+Run from the target checkout or one of its worktrees.
+With no arguments, preview cleanup using the current remote-tracking refs.
+  --apply  Refresh remote-tracking refs and carry out cleanup.
+  --help   Print usage.
+
+  AGENT_WORKTREES_DIR (or EZOPD_WORKTREES_DIR) sets the worktrees directory.
+  Apply mode locks .cleanup-worktrees.lock in that directory.
+  AGENT_STATE_DIR sets the state directory. Patches go in abandoned-patches/.
+  AGENT_TOOLS_HOME selects the directory holding agent.env for shared settings.
+  AGENT_RUNTIME_DIR (or EZOPD_RUNTIME_DIR) locates run-records/ for live checks.
+  REAP_KEEP_PROXY=1 preserves the portless proxy during worktree process checks.
+EOF
+}
+
+[ "$#" -le 1 ] || { usage >&2; exit 1; }
+APPLY=0
+case "${1:-}" in
+	"") ;;
+	--apply) APPLY=1 ;;
+	--help) usage; exit 0 ;;
+	*) usage >&2; exit 1 ;;
+esac
+
 SCRIPT_DIR="$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" && pwd)"
 source "$SCRIPT_DIR/../worker-draw/state-dir.sh"
 source "$SCRIPT_DIR/reap-worktree.sh"
 source "$SCRIPT_DIR/../worker-draw/worker-caps.sh"
 
-die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-
-APPLY=0
-case "${1:-}" in
-	"") ;;
-	--apply) APPLY=1 ;;
-	*) die "usage: $0 [--apply]" ;;
-esac
-[ $# -le 1 ] || die "usage: $0 [--apply]"
-
-COMMON="$(git rev-parse --git-common-dir 2>/dev/null)" || die "not inside a git repo"
-ROOT="$(cd "$(dirname "$COMMON")" && pwd)"
-WORKTREES_DIR="${AGENT_WORKTREES_DIR:?cleanup-worktrees: worktrees dir unresolved}"
-BASE="$(git -C "$ROOT" symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)"
+COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || die "not inside a git repo"
+ROOT="$(dirname "$COMMON")"
+WORKTREES_PATH="${AGENT_WORKTREES_DIR:?cleanup-worktrees: worktrees dir unresolved}"
+WORKTREES_DIR="$(realpath "$WORKTREES_PATH" 2>/dev/null)" || {
+	parent="$(cd "$(dirname "$WORKTREES_PATH")" && pwd -P)" || die "cannot resolve worktrees directory"
+	WORKTREES_DIR="${parent%/}/$(basename "$WORKTREES_PATH")"
+}
+[[ "$WORKTREES_DIR" != / && ! -L "$WORKTREES_DIR" ]] || die "invalid worktrees directory"
+export AGENT_WORKTREES_DIR="$WORKTREES_DIR"
 
 MIN_AGE_SECONDS=7200
 
@@ -27,18 +50,7 @@ removed_worktrees=0
 deleted_branches=0
 skipped=0
 need_human=0
-
-PR_STATE_TSV=""
-load_pr_state() {
-	if ! PR_STATE_TSV="$(bgh pr list --state all --limit 800 --json number,headRefName,state \
-		--jq '.[] | [.headRefName, .state] | @tsv' 2>&1)"; then
-		die "gh pr list failed (need gh + bgh) — classification without PR state is guesswork: $PR_STATE_TSV"
-	fi
-}
-
-pr_state_of() {
-	awk -F'\t' -v b="$1" '$1==b{print $2; exit}' <<<"$PR_STATE_TSV"
-}
+stopped_orphans=0
 
 list_worktrees() {
 	git worktree list --porcelain | awk '
@@ -50,8 +62,100 @@ list_worktrees() {
 	'
 }
 
-is_ancestor_of_main() {
-	git merge-base --is-ancestor "$1" "$BASE" 2>/dev/null
+load_git_refs() {
+	local remotes remote has_origin=0 default_ref="" refs ref sha seen=' '
+	REMOTE_REFS=()
+	remotes="$(git -C "$ROOT" remote)" || die "cannot list remotes"
+	while IFS= read -r remote; do
+		[ -n "$remote" ] || continue
+		REMOTE_REFS+=("refs/remotes/$remote/")
+		[ "$remote" != origin ] || has_origin=1
+		if [ "$APPLY" -eq 1 ]; then
+			git -C "$ROOT" fetch --prune --quiet "$remote" || die "cannot refresh remote $remote"
+		else
+			printf 'would fetch and prune %s in %s\n' "$remote" "$ROOT"
+		fi
+	done <<<"$remotes"
+
+	LOCAL_MAIN=refs/heads/main
+	if [ "$has_origin" -eq 1 ]; then
+		default_ref="$(git -C "$ROOT" symbolic-ref -q refs/remotes/origin/HEAD)" || {
+			[ "$?" -eq 1 ] || die "cannot resolve origin default branch"
+			default_ref=refs/remotes/origin/main
+		}
+		LOCAL_MAIN="refs/heads/${default_ref#refs/remotes/origin/}"
+	fi
+	refs="$(git -C "$ROOT" for-each-ref --format='%(refname) %(objectname)' "$LOCAL_MAIN" ${default_ref:+"$default_ref"})" ||
+		die "cannot list main refs"
+	MAIN_REFS=()
+	BASE=""
+	while read -r ref sha; do
+		[ -n "$ref" ] || continue
+		case "$ref" in
+			"$default_ref" | "$LOCAL_MAIN")
+				if [[ "$seen" != *" $sha "* ]]; then
+					MAIN_REFS+=("$sha")
+					seen="$seen$sha "
+				fi
+				;;
+		esac
+		[ "$ref" != "$default_ref" ] || BASE="$ref"
+	done <<<"$refs"
+	[ "${#MAIN_REFS[@]}" -gt 0 ] || die "no main ref found"
+}
+
+squash_in_main() (
+	local main="$1" base="$2" head="$3" objects baseline_tree head_tree scratch squash cherry
+	baseline_tree="$(git -C "$ROOT" rev-parse --verify "$base^{tree}")" || return 2
+	head_tree="$(git -C "$ROOT" rev-parse --verify "$head^{tree}")" || return 2
+	[ "$baseline_tree" != "$head_tree" ] || return 1
+
+	objects="$(git -C "$ROOT" rev-parse --path-format=absolute --git-path objects)" || return 2
+	scratch="$(mktemp -d)" || return 2
+	trap 'rm -rf "$scratch"' EXIT
+	export GIT_OBJECT_DIRECTORY="$scratch"
+	export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+	export GIT_AUTHOR_NAME=cleanup-worktrees GIT_COMMITTER_NAME=cleanup-worktrees
+	export GIT_AUTHOR_EMAIL=cleanup-worktrees@invalid GIT_COMMITTER_EMAIL=cleanup-worktrees@invalid
+	squash="$(git -C "$ROOT" commit-tree "$head_tree" -p "$base" --no-gpg-sign -m squash)" || return 2
+	cherry="$(git -C "$ROOT" cherry "$main" "$squash")" || return 2
+	[ "$cherry" = "- $squash" ]
+)
+
+patch_in_main() {
+	local main="$1" head="$2" merges cherry base
+	merges="$(git -C "$ROOT" rev-list --merges -1 "$main..$head")" || return 2
+	[ -z "$merges" ] || return 1
+	cherry="$(git -C "$ROOT" cherry "$main" "$head")" || return 2
+	if [[ -n "$cherry" && "$cherry" != '+ '* && "$cherry" != *$'\n+ '* ]]; then
+		return 0
+	fi
+	base="$(git -C "$ROOT" merge-base "$main" "$head")" || {
+		[ "$?" -eq 1 ] && return 1
+		return 2
+	}
+	squash_in_main "$main" "$base" "$head"
+}
+
+safe_rule() {
+	local head="$1" main remotes
+	for main in "${MAIN_REFS[@]}"; do
+		git -C "$ROOT" merge-base --is-ancestor "$head" "$main" && { echo ANCESTOR; return 0; }
+		[ "$?" -eq 1 ] || return 2
+	done
+	if [ "${#REMOTE_REFS[@]}" -gt 0 ]; then
+		remotes="$(git -C "$ROOT" for-each-ref --contains "$head" \
+			--format='%(if)%(symref)%(then)%(else)%(refname)%(end)' "${REMOTE_REFS[@]}")" || return 2
+		if [[ "$remotes" == *refs/remotes/* ]]; then
+			echo ON-REMOTE
+			return 0
+		fi
+	fi
+	for main in "${MAIN_REFS[@]}"; do
+		patch_in_main "$main" "$head" && { echo PATCH-IN-MAIN; return 0; }
+		[ "$?" -eq 1 ] || return 2
+	done
+	return 1
 }
 
 worktree_age_seconds() {
@@ -97,10 +201,10 @@ dead_worker_groups() {
 }
 
 classify_worktree() {
-	local wt="$1" branch="$2" lock_reason="$3" class dirty=0 busy=0
+	local wt="$1" lock_reason="$2" status head rule
 
 	[ -z "$lock_reason" ] || { echo "SKIP-LOCKED"; return; }
-	[ -z "$(git -C "$wt" status --porcelain --ignored=no 2>/dev/null)" ] || dirty=1
+	[ -d "$wt" ] || { echo "SKIP-MISSING"; return; }
 	if [ "$(worktree_age_seconds "$wt")" -lt "$MIN_AGE_SECONDS" ]; then
 		echo "SKIP-YOUNG"
 		return
@@ -109,58 +213,67 @@ classify_worktree() {
 		echo "SKIP-LIVE"
 		return
 	fi
-	reap_worktree "$wt" "$([ "$APPLY" -eq 1 ] && echo --apply)" "$(dead_worker_groups "$wt")" >&2 || busy=1
-	if [ "$branch" = "DETACHED" ]; then
-		if is_ancestor_of_main "$(git -C "$wt" rev-parse HEAD)"; then
-			class="REMOVE-ANCESTOR"
+	if ! status="$(git -C "$wt" status --porcelain --untracked-files=normal --ignore-submodules=none)" ||
+		! head="$(git -C "$wt" rev-parse --verify 'HEAD^{commit}')"; then
+		echo SKIP-CHECK-FAILED
+		return
+	fi
+	if rule="$(safe_rule "$head")"; then
+		if ! reap_worktree "$wt" "$([ "$APPLY" -eq 1 ] && echo --apply)" "$(dead_worker_groups "$wt")" >&2; then
+			echo SKIP-LIVE
+		elif [ -n "$status" ]; then
+			printf 'PATCH-REMOVE-%s\t%s\n' "$rule" "$head"
 		else
-			class="REPORT-NOT-ANCESTOR"
+			printf 'REMOVE-%s\t%s\n' "$rule" "$head"
 		fi
 	else
-		case "$(pr_state_of "$branch")" in
-			OPEN) class="SKIP-OPEN-PR" ;;
-			MERGED | CLOSED) class="REMOVE-CLOSED-PR" ;;
-			*) if is_ancestor_of_main "$branch"; then class="REMOVE-MERGED"; else class="REPORT-NO-PR"; fi ;;
-		esac
+		if [ "$?" -ne 1 ]; then
+			echo SKIP-CHECK-FAILED
+		elif [ -n "$status" ]; then
+			echo SKIP-DIRTY
+		else
+			echo REPORT-UNSAVED
+		fi
 	fi
-	case "$class" in
-		REMOVE-*) [ "$busy" -eq 0 ] || class="SKIP-LIVE" ;;
-	esac
-	case "$class" in
-		REMOVE-*) [ "$dirty" -eq 0 ] || class="PATCH-$class" ;;
-	esac
-	if [ "$dirty" -eq 1 ] && [[ "$class" != PATCH-* ]] && [[ "$class" != SKIP-* ]]; then
-		class="SKIP-DIRTY"
-	fi
-	echo "$class"
 }
 
 write_worktree_patch() {
-	local wt="$1" branch="$2" head patch_dir patch tmp file size
-	local text_files=() skipped_files=()
-	head="$(git -C "$wt" rev-parse HEAD)" || return 1
+	local wt="$1" branch="$2" head="$3" patch_dir patch tmp index file size
 	patch_dir="$AGENT_STATE_DIR/abandoned-patches"
 	mkdir -p "$patch_dir" || return 1
 	patch="$patch_dir/$(basename "$ROOT")-$(basename "$wt")-${head:0:8}.patch"
-	tmp="$patch.tmp.$$"
-	while IFS= read -r -d '' file; do
-		size="$(stat -f %z "$wt/$file" 2>/dev/null)" || size="$(stat -c %s "$wt/$file" 2>/dev/null)" || return 1
-		if [ "$size" -lt 1048576 ] && { [ -L "$wt/$file" ] || [ ! -s "$wt/$file" ] || LC_ALL=C grep -Iq '' "$wt/$file"; }; then
-			text_files+=("$file")
-		else
-			skipped_files+=("$file")
+	tmp="$(mktemp "$patch_dir/.patch.XXXXXX")" || return 1
+	if ! (
+		cd "$wt" || exit 1
+		index="$(git ls-files --stage)" || exit 1
+		if [[ "$index" == 160000\ * || "$index" == *$'\n'160000\ * ]]; then
+			echo "cleanup-worktrees: cannot archive a dirty worktree with submodules: $wt" >&2
+			exit 1
 		fi
-	done < <(git -C "$wt" ls-files --others --exclude-standard -z)
-	{
-		printf '# branch: %s\n# head: %s\n' "$branch" "$head"
-		for file in ${skipped_files[@]+"${skipped_files[@]}"}; do
-			printf '# skipped untracked (binary or >= 1 MB): %q\n' "$file"
+		git diff --cached --name-only -z "$head" -- | while IFS= read -r -d '' file; do
+			git --literal-pathspecs diff --quiet -- "$file" || {
+				printf 'cleanup-worktrees: cannot archive staged and unstaged versions of %q\n' "$file" >&2
+				exit 1
+			}
+		done || exit 1
+		printf '# branch: %s\n# head: %s\n' "$branch" "$head" || exit 1
+		git diff --binary --no-ext-diff --no-textconv "$head" -- || exit 1
+		git ls-files --others --exclude-standard -z | while IFS= read -r -d '' file; do
+			if [ ! -f "$file" ] && [ ! -L "$file" ]; then
+				printf 'cleanup-worktrees: cannot archive untracked path %q\n' "$file" >&2
+				exit 1
+			fi
+			size="$(stat -f %z "$file" 2>/dev/null)" || size="$(stat -c %s "$file" 2>/dev/null)" || exit 1
+			if [ "$size" -ge 1048576 ]; then
+				printf 'cleanup-worktrees: cannot archive untracked file %q (>= 1 MB)\n' "$file" >&2
+				exit 1
+			fi
+			git diff --no-index --binary --no-ext-diff --no-textconv -- /dev/null "$file" || [ "$?" -eq 1 ] || exit 1
 		done
-		git -C "$wt" diff HEAD --binary || return 1
-		for file in ${text_files[@]+"${text_files[@]}"}; do
-			(cd "$wt" && git diff --no-index -- /dev/null "$file") || [ "$?" -eq 1 ] || return 1
-		done
-	} >"$tmp" || { rm -f "$tmp"; return 1; }
+	) >"$tmp"; then
+		rm -f "$tmp"
+		return 1
+	fi
 	mv "$tmp" "$patch" || { rm -f "$tmp"; return 1; }
 	printf '%s' "$patch"
 }
@@ -187,56 +300,45 @@ current_lock_reason() {
 }
 
 remove_worktree() {
-	local wt="$1" classified_lock="$2" force_dirty="${3:-0}"
+	local wt="$1" head="$2" force_dirty="${3:-0}" lock current_head
 
 	if has_live_run_record "$wt" || has_live_process_inside "$wt"; then
 		return 1
 	fi
-	[ "$(current_lock_reason "$wt")" = "$classified_lock" ] || return 1
+	lock="$(current_lock_reason "$wt")" && [ -z "$lock" ] || return 1
+	current_head="$(git -C "$wt" rev-parse --verify 'HEAD^{commit}')" && [ "$current_head" = "$head" ] || return 1
 
 	if [ "$force_dirty" -eq 1 ]; then
-		git worktree remove --force "$wt" 2>/dev/null && return 0
+		git worktree remove --force "$wt"
+	else
+		git worktree remove "$wt"
 	fi
-	if git worktree remove "$wt" 2>/dev/null; then
-		return 0
-	fi
-	if git worktree list --porcelain | grep -qxF "worktree $wt"; then
-		return 1
-	fi
-	if [ -d "$wt" ]; then
-		if has_live_process_inside "$wt"; then
-			return 1
-		fi
-		case "$wt" in
-			"$WORKTREES_DIR"/*) rm -rf "$wt" ;;
-			*) die "refusing rm -rf outside worktrees dir: $wt" ;;
-		esac
-	fi
-	return 0
 }
 
 prune_merged_branches() {
-	local checked_out branch
+	local checked_out branch merged
+	[ -n "$BASE" ] || return 0
 
-	checked_out="$(list_worktrees | cut -f2)"
+	checked_out="$(list_worktrees | cut -f2)" || return 1
+	merged="$(git for-each-ref --merged "$BASE" refs/heads --format='%(refname:lstrip=2)')" || return 1
 
 	while IFS= read -r branch; do
 		[ -n "$branch" ] || continue
-		[ "$branch" != "${BASE#origin/}" ] || continue
+		[[ "$branch" != main && "refs/heads/$branch" != "$LOCAL_MAIN" ]] || continue
 		grep -qxF "$branch" <<<"$checked_out" && continue
 
 		if [ "$APPLY" -eq 0 ]; then
-			printf '%s\t%s\tWOULD-DELETE (merged into %s)\n' "$branch" "branch-merged" "$BASE"
+			printf '%s\t%s\tWOULD-DELETE (merged into %s)\n' "$branch" "branch-merged" "${BASE#refs/remotes/}"
 		else
-			if git branch -D "$branch" >/dev/null 2>&1; then
-				printf '%s\t%s\tDELETED (merged into %s)\n' "$branch" "branch-merged" "$BASE"
+			if git branch -D -- "$branch" >/dev/null 2>&1; then
+				printf '%s\t%s\tDELETED (merged into %s)\n' "$branch" "branch-merged" "${BASE#refs/remotes/}"
 			else
 				printf '%s\t%s\tSKIP (branch delete failed)\n' "$branch" "branch-merged" >&2
 				continue
 			fi
 		fi
 		deleted_branches=$((deleted_branches + 1))
-	done < <(git for-each-ref --merged "$BASE" refs/heads --format='%(refname:short)')
+	done <<<"$merged"
 }
 
 RUN_LOCK_DIR="$WORKTREES_DIR/.cleanup-worktrees.lock"
@@ -265,40 +367,103 @@ acquire_run_lock() {
 	trap 'rm -rf "$RUN_LOCK_DIR"' EXIT
 }
 
-main() {
-	command -v gh >/dev/null || die "gh CLI not found"
-	[ "$APPLY" -eq 1 ] && acquire_run_lock
-	if [ "$APPLY" -eq 1 ]; then
-		git -C "$ROOT" fetch origin --prune --quiet
-	else
-		echo "would run: git -C $ROOT fetch origin --prune"
-	fi
-	load_pr_state
+orphan_cwd() {
+	local cwd="$1" relative top
+	case "$cwd" in
+		"$WORKTREES_DIR"/*) relative="${cwd#"$WORKTREES_DIR"/}" ;;
+		"${WORKTREES_PATH%/}"/*) relative="${cwd#"${WORKTREES_PATH%/}"/}" ;;
+		*) return 1 ;;
+	esac
+	top="$WORKTREES_DIR/${relative%%/*}"
+	[[ ! -e "$top" && ! -L "$top" ]] || return 1
+	top="${top% (deleted)}"
+	[[ ! -e "$top" && ! -L "$top" ]]
+}
 
-	local prefix="WOULD-"
+sweep_orphan_processes() {
+	local table family scan_at pid cwd start started stamp="" alive i
+	local pids=() cwds=()
+	scan_at="$(date +%s)"
+	table="$(reap_cwd_table)" && family="$(reap_family)" || {
+		echo 'cleanup-worktrees: orphan process sweep skipped (process scan failed)' >&2
+		return 0
+	}
+	family=" $(tr '\n' ' ' <<<"$family")"
+	while IFS=$'\t' read -r pid cwd; do
+		[[ "$pid" =~ ^[1-9][0-9]*$ && "$family" != *" $pid "* ]] || continue
+		cwd="$(printf '%b.' "$cwd")"
+		cwd="${cwd%.}"
+		orphan_cwd "$cwd" || continue
+		if [ "$APPLY" -eq 0 ]; then
+			printf 'orphan-pid\t%s\tWOULD-STOP (worktree gone, cwd %q)\n' "$pid" "$cwd"
+			stopped_orphans=$((stopped_orphans + 1))
+			continue
+		fi
+		start="$(ps -o lstart= -p "$pid" 2>/dev/null)" || continue
+		started="$(reap_epoch "$start")" || continue
+		[ "$started" -lt "$scan_at" ] || continue
+		[ -n "$(reap_alive <<<"$pid|$start")" ] && kill -TERM "$pid" 2>/dev/null || continue
+		stamp="$stamp$pid|$start"$'\n'
+		pids+=("$pid")
+		cwds+=("$cwd")
+	done < <(awk '
+		/^p[0-9]+$/ { pid = substr($0, 2) }
+		/^n\// && pid && !seen[pid]++ { print pid "\t" substr($0, 2) }
+	' <<<"$table")
+	[ -n "$stamp" ] || return 0
+
+	for _ in 1 2 3 4 5 6; do
+		[ -n "$(reap_alive <<<"$stamp")" ] || break
+		sleep 0.5
+	done
+	for pid in $(reap_alive <<<"$stamp"); do kill -KILL "$pid" 2>/dev/null || continue; done
+	for _ in 1 2 3 4; do
+		alive="$(reap_alive <<<"$stamp")"
+		[ -n "$alive" ] || break
+		sleep 0.5
+	done
+	alive=" $(tr '\n' ' ' <<<"$alive")"
+	for i in "${!pids[@]}"; do
+		pid="${pids[i]}"
+		if [[ "$alive" == *" $pid "* ]]; then
+			printf 'orphan-pid\t%s\tSTOP-FAILED (worktree gone, cwd %q)\n' "$pid" "${cwds[i]}"
+		else
+			printf 'orphan-pid\t%s\tSTOPPED (worktree gone, cwd %q)\n' "$pid" "${cwds[i]}"
+			stopped_orphans=$((stopped_orphans + 1))
+		fi
+	done
+}
+
+main() {
+	[ "$APPLY" -eq 1 ] && acquire_run_lock
+
+	local prefix="WOULD-" worktrees wt branch lock_reason classification class head local_patch patch_path
 	[ "$APPLY" -eq 1 ] && prefix=""
 
-	echo -e "TARGET\tCLASS\tACTION"
-	local wt branch lock_reason class
+	printf 'TARGET\tCLASS\tACTION\n'
+	sweep_orphan_processes
+	load_git_refs
+	worktrees="$(list_worktrees)" || die "cannot list worktrees"
 	while IFS=$'\t' read -r wt branch lock_reason; do
 		case "$wt" in
 			"$WORKTREES_DIR"/*) ;;
 			*) continue ;;
 		esac
 
-		class="$(classify_worktree "$wt" "$branch" "$lock_reason")"
+		classification="$(classify_worktree "$wt" "$lock_reason")"
+		IFS=$'\t' read -r class head <<<"$classification"
 		case "$class" in
 			SKIP-*)
 				printf '%s\t%s\t%sSKIP (%s)\n' "$wt" "$class" "$prefix" "$class"
 				skipped=$((skipped + 1))
 				;;
 			PATCH-REMOVE-*)
-				local_patch="$AGENT_STATE_DIR/abandoned-patches/$(basename "$ROOT")-$(basename "$wt")-$(git -C "$wt" rev-parse --short=8 HEAD).patch"
+				local_patch="$AGENT_STATE_DIR/abandoned-patches/$(basename "$ROOT")-$(basename "$wt")-${head:0:8}.patch"
 				if [ "$APPLY" -eq 0 ]; then
 					printf '%s\t%s\tWOULD-PATCH-REMOVE (%s)\n' "$wt" "$class" "$local_patch"
 					removed_worktrees=$((removed_worktrees + 1))
-				elif patch_path="$(write_worktree_patch "$wt" "$branch")"; then
-					if remove_worktree "$wt" "$lock_reason" 1; then
+				elif patch_path="$(write_worktree_patch "$wt" "$branch" "$head")"; then
+					if remove_worktree "$wt" "$head" 1; then
 						printf '%s\t%s\tPATCH-REMOVE (%s)\n' "$wt" "$class" "$patch_path"
 						removed_worktrees=$((removed_worktrees + 1))
 					else
@@ -314,11 +479,11 @@ main() {
 				if [ "$APPLY" -eq 0 ]; then
 					printf '%s\t%s\tWOULD-REMOVE\n' "$wt" "$class"
 					removed_worktrees=$((removed_worktrees + 1))
-				elif remove_worktree "$wt" "$lock_reason"; then
+				elif remove_worktree "$wt" "$head"; then
 					printf '%s\t%s\tREMOVED\n' "$wt" "$class"
 					removed_worktrees=$((removed_worktrees + 1))
 				else
-					printf '%s\t%s\tSKIP (removal refused, still registered — treat as live)\n' "$wt" "$class"
+					printf '%s\t%s\tSKIP (removal refused)\n' "$wt" "$class"
 					skipped=$((skipped + 1))
 				fi
 				;;
@@ -327,13 +492,12 @@ main() {
 				need_human=$((need_human + 1))
 				;;
 		esac
-	done < <(list_worktrees)
+	done <<<"$worktrees"
 
-	prune_merged_branches
+	prune_merged_branches || echo 'cleanup-worktrees: local branch prune skipped (Git check failed)' >&2
 	[ "$APPLY" -eq 0 ] || prune_old_patches
 
-	echo "# remote branches: untouched — GitHub auto-deletes on merge"
-	echo "summary: ${prefix}removed $removed_worktrees worktrees, ${prefix}deleted $deleted_branches branches, skipped $skipped, $need_human need a human"
+	echo "summary: ${prefix}removed $removed_worktrees worktrees, ${prefix}deleted $deleted_branches branches, ${prefix}stopped $stopped_orphans orphan processes, skipped $skipped, $need_human need a human"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

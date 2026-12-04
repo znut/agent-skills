@@ -16,8 +16,8 @@ reap_cwd_table() {
 	local err out self_cwd rc
 	reap_set_self || { echo 'reap-worktree: cannot read own pid' >&2; return 1; }
 	self_cwd="$(pwd -P)"
-	err="$(mktemp)"
-	if out="$(perl -e 'alarm 10; exec @ARGV' lsof -d cwd -n 2>"$err")"; then
+	err="$(mktemp)" || return 1
+	if out="$(perl -e 'alarm 10; exec @ARGV' lsof -d cwd -n -P -Fpn 2>"$err")"; then
 		rc=0
 	else
 		rc=$?
@@ -28,7 +28,11 @@ reap_cwd_table() {
 		return 1
 	fi
 	rm -f "$err"
-	if ! awk -v pid="$REAP_SELF" -v w="$self_cwd" 'NR>1 && $2==pid && ($NF==w || index($NF,w"/")==1){f=1} END{exit !f}' <<<"$out"; then
+	if ! awk -v pid="$REAP_SELF" -v w="$self_cwd" '
+		/^p[0-9]+$/ { caller = (substr($0, 2) == pid) }
+		/^n\// && caller && substr($0, 2) == w { found = 1 }
+		END { exit !found }
+	' <<<"$out"; then
 		printf 'reap-worktree: lsof probe table missing its own caller (pid %s) — partial scan\n' "$REAP_SELF" >&2
 		return 1
 	fi
@@ -42,7 +46,9 @@ reap_find() {
 	procs="$(ps -axww -o pid=,command=)" || { echo 'reap-worktree: ps failed' >&2; return 1; }
 	hits="$(printf '%s\n--ps--\n%s\n' "$table" "$procs" | awk -v w="$real" -v keep_proxy="${REAP_KEEP_PROXY:-}" '
 		$0 == "--ps--" { ps = 1; next }
-		!ps { if (NR > 1 && ($NF == w || index($NF, w "/") == 1)) hit[$2] = 1; next }
+		!ps && /^p[0-9]+$/ { pid = substr($0, 2); next }
+		!ps && /^n\// { cwd = substr($0, 2); if (cwd == w || index(cwd, w "/") == 1) hit[pid] = 1; next }
+		!ps { next }
 		{
 			cmd = $0
 			sub(/^ *[0-9]+ +/, "", cmd)

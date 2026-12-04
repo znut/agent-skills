@@ -24,7 +24,7 @@ also removes dangling symlinks directly inside `~/.claude/skills/`,
 | `codex-child`, `agy-child`, `claude-child` | Run and resume workers in their assigned worktrees. |
 | `model-runs` | Records worker results and manager decisions for the model draw. |
 | `worktree-create` | Prepares the isolated checkout for a worker. |
-| `cleanup-worktrees` | Preview which finished worktrees can be retired before applying cleanup. |
+| `cleanup-worktrees` | Retires idle worktrees whose work is saved elsewhere and stops processes left in deleted worktrees. Preview before applying cleanup and review any trees flagged for unsaved commits. See `cleanup-worktrees --help`. |
 | `heavy-slot <command…>` | Runs the command once one of `heavySlots` CPU slots is free (`worker-caps.json`, default 2); runs it directly when there is no caps file or `CI` is set. |
 
 `reap-worktree.sh` and `watch-wait.sh` are libraries the launchers source.

@@ -382,18 +382,45 @@ describe("repos sharing one state", () => {
 });
 
 describe("cleanup-worktrees", () => {
+	const age = (worktree: string) => {
+		const old = Date.now() / 1000 - 3 * 3600;
+		fs.utimesSync(path.join(worktree, ".git"), old, old);
+	};
+
+	const worktree = (w: ReturnType<typeof world>, name: string, start = "HEAD") => {
+		const target = path.join(w.worktrees, name);
+		git(w.repo, "worktree", "add", "-b", name, target, start);
+		age(target);
+		return target;
+	};
+
+	const commitFile = (cwd: string, file: string, content: string) => {
+		fs.writeFileSync(path.join(cwd, file), content);
+		git(cwd, "add", file);
+		git(cwd, "commit", "-m", file);
+	};
+
+	test("prints usage outside a checkout without a configured state directory", () => {
+		const w = world();
+		const help = w.run("cleanup-worktrees.sh", ["--help"], {
+			cwd: w.home, env: { AGENT_STATE_DIR: "" },
+		});
+		expect(help.status).toBe(0);
+		expect(help.stdout).toContain("--apply");
+		expect(help.stdout).toContain("abandoned-patches/");
+		expect(help.stdout).toContain("AGENT_WORKTREES_DIR");
+	});
+
 	test("a merged, idle worktree is a removal candidate in the dry run and is removed with --apply", () => {
 		const w = world();
-		w.fake("bgh", "echo");
-		w.fake("gh", "exit 0");
 		const made = w.run("worktree-create.sh", [], { input: '{"name":"old"}' });
 		const wt = made.stdout.trim();
-		const old = Date.now() / 1000 - 3 * 3600;
-		fs.utimesSync(path.join(wt, ".git"), old, old);
+		age(wt);
 		const dry = w.run("cleanup-worktrees.sh", []);
 		expect(dry.status).toBe(0);
 		expect(dry.stdout).toContain(`${wt}\tREMOVE-ANCESTOR\tWOULD-REMOVE`);
 		expect(fs.existsSync(wt)).toBe(true);
+		git(w.repo, "remote", "remove", "origin");
 		const applied = w.run("cleanup-worktrees.sh", ["--apply"]);
 		expect(applied.stdout).toContain(`${wt}\tREMOVE-ANCESTOR\tREMOVED`);
 		expect(fs.existsSync(wt)).toBe(false);
@@ -401,17 +428,133 @@ describe("cleanup-worktrees", () => {
 
 	test("a dirty worktree's patch is named after its checkout too", () => {
 		const w = world();
-		w.fake("bgh", "echo");
-		w.fake("gh", "exit 0");
 		const wt = w.run("worktree-create.sh", [], { input: '{"name":"dirty"}' }).stdout.trim();
 		fs.writeFileSync(path.join(wt, "a.txt"), "changed\n");
-		const old = Date.now() / 1000 - 3 * 3600;
-		fs.utimesSync(path.join(wt, ".git"), old, old);
+		fs.writeFileSync(path.join(wt, "untracked.bin"), Buffer.from([0, 255]));
+		age(wt);
 		const applied = w.run("cleanup-worktrees.sh", ["--apply"]);
 		expect(applied.stdout).toContain(`${wt}\tPATCH-REMOVE-ANCESTOR\tPATCH-REMOVE`);
-		const patches = fs.readdirSync(path.join(w.state, "abandoned-patches"));
+		const patchDir = path.join(w.state, "abandoned-patches");
+		const patches = fs.readdirSync(patchDir);
 		expect(patches).toHaveLength(1);
 		expect(patches[0]).toMatch(/^proj-dirty-[0-9a-f]{8}\.patch$/);
+		git(w.repo, "apply", path.join(patchDir, patches[0]));
+		expect(fs.readFileSync(path.join(w.repo, "untracked.bin"))).toEqual(Buffer.from([0, 255]));
+	});
+
+	test("keeps dirty work when the patch would omit local data", () => {
+		const w = world();
+		const large = worktree(w, "large");
+		fs.writeFileSync(path.join(large, "untracked.bin"), Buffer.alloc(1048576));
+		const mixed = worktree(w, "mixed");
+		fs.writeFileSync(path.join(mixed, "a.txt"), "staged\n");
+		git(mixed, "add", "a.txt");
+		fs.writeFileSync(path.join(mixed, "a.txt"), "a\n");
+		const applied = w.run("cleanup-worktrees.sh", ["--apply"]);
+		expect(applied.status).toBe(0);
+		for (const target of [large, mixed]) {
+			expect(applied.stdout).toContain(`${target}\tPATCH-REMOVE-ANCESTOR\tSKIP (patch write failed)`);
+			expect(fs.existsSync(target)).toBe(true);
+		}
+	});
+
+	test("removes local squash and cherry-picks and a pushed ancestor, and retains unsaved commits", () => {
+		const w = world();
+		const squash = worktree(w, "squash");
+		commitFile(squash, "squash.txt", "first\n");
+		commitFile(squash, "squash.txt", "first\nsecond\n");
+		const cherry = worktree(w, "cherry");
+		commitFile(cherry, "cherry.txt", "picked\n");
+		const unsaved = worktree(w, "unsaved");
+		commitFile(unsaved, "unsaved.txt", "local only\n");
+		const reverted = worktree(w, "reverted");
+		commitFile(reverted, "reverted.txt", "local only, even with an empty net patch\n");
+		git(reverted, "revert", "--no-edit", "HEAD");
+
+		const side = worktree(w, "side");
+		commitFile(side, "squash.txt", "first\nsecond\n");
+		const merged = worktree(w, "with-merge");
+		git(merged, "merge", "--no-ff", "--no-edit", "side");
+
+		const pushed = worktree(w, "pushed");
+		commitFile(pushed, "pushed.txt", "pushed\n");
+		const pushedHead = git(pushed, "rev-parse", "HEAD");
+		commitFile(pushed, "pushed.txt", "pushed again\n");
+		const mirror = path.join(w.root, "mirror.git");
+		git(w.root, "init", "--bare", mirror);
+		git(w.repo, "remote", "add", "mirror", mirror);
+		git(pushed, "push", "mirror", "HEAD:refs/heads/published");
+		git(pushed, "reset", "--hard", pushedHead);
+
+		git(w.repo, "merge", "--squash", "squash");
+		git(w.repo, "commit", "-m", "squash");
+		git(w.repo, "cherry-pick", "cherry");
+		commitFile(w.repo, "squash.txt", "edited since squash\n");
+		commitFile(w.repo, "cherry.txt", "edited since cherry-pick\n");
+
+		const applied = w.run("cleanup-worktrees.sh", ["--apply"]);
+		expect(applied.status).toBe(0);
+		for (const [target, rule] of [[squash, "PATCH-IN-MAIN"], [cherry, "PATCH-IN-MAIN"], [pushed, "ON-REMOTE"]]) {
+			expect(applied.stdout).toContain(`${target}\tREMOVE-${rule}\tREMOVED`);
+			expect(fs.existsSync(target)).toBe(false);
+		}
+		for (const target of [unsaved, reverted, merged]) {
+			expect(applied.stdout).toContain(`${target}\tREPORT-UNSAVED\tREPORT`);
+			expect(fs.existsSync(target)).toBe(true);
+		}
+	});
+
+	test("retains a worktree when a Git safety check fails", () => {
+		const w = world();
+		const target = worktree(w, "candidate");
+		commitFile(target, "candidate.txt", "already picked\n");
+		const head = git(target, "rev-parse", "HEAD");
+		commitFile(w.repo, "main.txt", "independent change\n");
+		git(w.repo, "cherry-pick", head);
+		const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+		w.fake("git", `if [[ "$3" == "$CLEANUP_TEST_FAIL" && "$*" == *"$CLEANUP_TEST_HEAD"* ]]; then
+  exit 42
+fi
+exec "$CLEANUP_TEST_GIT" "$@"`);
+		for (const check of ["merge-base", "for-each-ref", "rev-list", "cherry"]) {
+			const applied = w.run("cleanup-worktrees.sh", ["--apply"], {
+				env: { CLEANUP_TEST_GIT: realGit, CLEANUP_TEST_FAIL: check, CLEANUP_TEST_HEAD: head },
+			});
+			expect(applied.status).toBe(0);
+			expect(applied.stdout).toContain(`${target}\tSKIP-CHECK-FAILED\tSKIP`);
+			expect(fs.existsSync(target)).toBe(true);
+		}
+	});
+
+	test("stops a process in a deleted worktree through a symlinked root", async () => {
+		const w = world();
+		const realRoot = path.join(w.root, "physical worktrees");
+		const gone = path.join(realRoot, "gone worktree", "subdir");
+		const kept = path.join(realRoot, "kept", "subdir");
+		for (const dir of [gone, kept]) fs.mkdirSync(dir, { recursive: true });
+		fs.symlinkSync(realRoot, w.worktrees);
+		const orphan = spawn("sleep", ["60"], { cwd: gone });
+		const live = spawn("sleep", ["60"], { cwd: kept });
+		try {
+			await Bun.sleep(1100);
+			fs.rmSync(path.dirname(gone), { recursive: true });
+			fs.rmdirSync(kept);
+			const dry = w.run("cleanup-worktrees.sh", []);
+			expect(dry.stdout).toContain(`orphan-pid\t${orphan.pid}\tWOULD-STOP`);
+			expect(dry.stdout).not.toContain(`orphan-pid\t${live.pid}\t`);
+			expect(orphan.signalCode).toBeNull();
+			const cleanup = Bun.spawn(["bash", path.join(here, "cleanup-worktrees.sh"), "--apply"], {
+				cwd: w.repo, env: w.env, stdout: "pipe", stderr: "pipe",
+			});
+			const output = await new Response(cleanup.stdout).text();
+			expect(await cleanup.exited).toBe(0);
+			expect(output).toContain(`orphan-pid\t${orphan.pid}\tSTOPPED`);
+			expect(orphan.signalCode).toBe("SIGTERM");
+			expect(live.signalCode).toBeNull();
+		} finally {
+			orphan.kill();
+			live.kill();
+		}
 	});
 });
 
