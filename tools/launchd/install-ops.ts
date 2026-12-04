@@ -16,6 +16,7 @@ if (
 	!roleArgs.every(isRole)
 ) {
 	console.error("Usage: bun tools/launchd/install-ops.ts daily-summary|mailroom-session [pm-<harness>-<lane>...] [--apply]")
+	console.error("  AGENT_LAUNCH_AGENTS_DIR overrides the plist destination (~/Library/LaunchAgents).")
 	process.exit(2)
 }
 const prefix = agentSetting("AGENT_LAUNCHD_PREFIX") || "com.agent-tools"

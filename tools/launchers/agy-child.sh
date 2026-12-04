@@ -291,5 +291,8 @@ case "${1:-}" in
 	probe) shift; probe "$@" ;;
 	available) agy_cli_ready > /dev/null 2>&1 ;;
 	count-live) acquire_draw_lock; count_workers; echo "$antigravity_live" ;;
-	*) echo "Usage: agy-child.sh <run|wait|result|stop|probe|available|count-live> [arguments]"; exit 2 ;;
+	*)
+		echo "Usage: agy-child.sh <run|wait|result|stop|probe|available|count-live> [arguments]"
+		echo "  run --model <name> --agent <agent> --effort <effort> --cwd <worktree> --prompt-file <contract> --out <dir> [--resume <session-id>] [--no-queue]"
+		exit 2 ;;
 esac

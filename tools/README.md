@@ -52,7 +52,8 @@ GitHub activity, with `warm-snapshot/`, `gate/`, and `chains/` for sessions.
 Files keyed by [role](watch/README.md#role-names) survive session restarts:
 `session-bus/<role>-inbox/` (with `archive/`), `self-events/<role>.ids`,
 `comment-cursor/<role>.json`, `notes/<role>.md`, and `rules-read/<role>.stamp`.
-Use the paths reported by `boot-report` when resuming a role.
+Use the paths reported by `boot-report` when resuming a role. Set
+`mailroom-channels.json` here to limit the channels that wake each role.
 
 ## Config contract (`$AGENT_TOOLS_HOME/config/<name>.json`)
 

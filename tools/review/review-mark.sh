@@ -8,7 +8,8 @@ cd "$(git rev-parse --show-toplevel)"
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 if [ $# -ne 1 ]; then
-	die "usage: $0 <branch>"
+	printf 'usage: [BRANCH_BASE=<ref-or-sha>] %s <branch>\n' "$0" >&2
+	exit 1
 fi
 branch="$1"
 
