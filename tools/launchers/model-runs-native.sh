@@ -9,7 +9,8 @@ native_record_owned() {
 }
 
 native_record_matches() {
-	[[ -s "$1/prompt" ]] && jq -e --arg agent "$2" '.agent == $agent' "$1/native" >/dev/null 2>&1 && cmp -s - "$1/prompt"
+	# $(…) drops trailing newlines on both sides: the record's prompt file ends in one, the Agent prompt does not.
+	[[ -s "$1/prompt" ]] && jq -e --arg agent "$2" '.agent == $agent' "$1/native" >/dev/null 2>&1 && [[ "$(cat)" == "$(cat "$1/prompt")" ]]
 }
 
 native_prompt() {

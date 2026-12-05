@@ -118,6 +118,52 @@ test("user installer previews and merges harness settings, preserves existing ke
 	}
 })
 
+test("force-push guard refuses only a git push whose own arguments force it", () => {
+	const guard = (command: string) => spawnSync("bash", [join(tools, "hooks/force-push-guard.sh")], {
+		input: JSON.stringify({ tool_input: { command } }), encoding: "utf8", timeout: 8000,
+	}).status
+	const refused = [
+		"git push --force origin main",
+		"git push -f",
+		"git push -uf origin feat/x",
+		"git -C /tmp/repo push --force",
+		"git push origin +main",
+		"[ -f x ] && git push --force origin main",
+		"cd /tmp/repo && git push -f",
+		"git status; git push -f origin main",
+		"git fetch\ngit push origin +main:main",
+		"echo ok | git push -f",
+		"FOO=1 /usr/bin/git -c push.default=current push -f",
+		"git push origin '+main'",
+		"cat <<'EOF' > note.md\ngit push\nEOF\ngit push -f",
+		'git pu"sh" --force origin main',
+		"args=(git status) && git push backup +HEAD",
+	]
+	const allowed = [
+		"git push",
+		"git push -u origin feat/x",
+		"git push --force-with-lease origin feat/x",
+		"git push --force-with-lease=main:abc origin main",
+		"[ -f x ] && git push origin main",
+		"rm -rf dist && git push",
+		"git push origin main && tail -f log",
+		"git push 2>&1 | tail -f out.log",
+		"chmod +x run.sh && git push",
+		"cat <<'EOF' > note.md\nRun git push -f only after review\nEOF",
+		"cat <<-EOF\n\tgit push --force origin +main\n\tEOF\ngit push",
+		'echo "git push --force"',
+		"git commit -m 'git push -f is refused' && git push",
+		"git -C push status -f",
+		"grep -rf patterns push.txt",
+		"cat <<EOF\nprefix\\\nEOF\ngit push -f\nEOF",
+		`echo "$(printf '%s' "note; git push -f; end")"`,
+		"args=(git push -f)",
+		"git push +backup HEAD",
+	]
+	expect(refused.filter(command => guard(command) !== 2)).toEqual([])
+	expect(allowed.filter(command => guard(command) !== 0)).toEqual([])
+})
+
 test("installed watch-lane consumes a PR timeline event once and pane commands run from the checkout", () => {
 	const w = fixture()
 	try {
