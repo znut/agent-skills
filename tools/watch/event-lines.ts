@@ -2,9 +2,9 @@ import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-const usage = `usage: event-lines.ts timeline <pr|issue> <number> < new timeline JSONL
+const usage = `usage: event-lines.ts timeline <pr|issue> <number> [codex-cursor] < new timeline JSONL
        event-lines.ts ci-log <lane> < new ci.log JSONL
-       event-lines.ts codex <pr> <head-sha> [head-committed-at]
+       event-lines.ts codex <pr> <codex-cursor>
        event-lines.ts workers <lane> <cursor-dir>
 env: AGENT_WATCH_LANE_BOT_LOGIN, AGENT_WATCH_LANE_CC_PLUGIN, RUN_RECORD_DIR`
 
@@ -53,7 +53,8 @@ function ghJson<T>(path: string): T | null {
 function capSources(lines: string[]): string[] {
 	const counts = new Map<string, number>()
 	const out: string[] = []
-	for (const line of lines) {
+	for (const raw of lines) {
+		const line = raw.replace(/[\r\n]+/g, " ")
 		const id = line.split(" ", 1)[0]
 		const seen = (counts.get(id) ?? 0) + 1
 		counts.set(id, seen)
@@ -115,9 +116,10 @@ function codexFinding(event: TimelineEvent): string {
 	return `codex ${badge} [${event.path ?? ""}:L${event.line ?? "?"}:${quote(cap(redact(text), FINDING_CHARS))}]`
 }
 
-export function timelineLines(source: string, number: string, input: string, bot: string): string[] {
+export function timelineLines(source: string, number: string, input: string, bot: string, codexCursor = ""): string[] {
 	const id = `${source}:${number}`
 	const out: string[] = []
+	const said = new Set<string>()
 	let threads: { actor: string; items: string[] } | null = null
 	const flush = () => {
 		if (threads) out.push(`${id} ${threads.actor} comments [${threads.items.join(", ")}]`)
@@ -143,14 +145,22 @@ export function timelineLines(source: string, number: string, input: string, bot
 		}
 		flush()
 		const body = clean(event.body)
-		const said = body ? ` [${quote(cap(body, COMMENT_CHARS))}]` : ""
+		const text = body ? ` [${quote(cap(body, COMMENT_CHARS))}]` : ""
+		const comment = () => {
+			if (said.has(`${actor}\n${body}`)) return
+			said.add(`${actor}\n${body}`)
+			out.push(`${id} ${actor} comments${text}`)
+		}
 		if (event.type === "commented") {
 			if (actor === bot) continue
 			if (CODEX.test(actor)) {
-				if ((event.body ?? "").includes("codex-review-receipt")) continue
-				if ((event.body ?? "").includes("codex-review-state")) {
-					const state = /"code_review":\{"commit_sha":"([0-9a-f]+)","has_any_findings":false,"has_unresolved_findings":\w+,"status":"completed"/.exec(event.body ?? "")
-					if (state) out.push(`${id} codex approved ${sha9(state[1])}`)
+				const raw = event.body ?? ""
+				const answered = /"code_review":\{"commit_sha":"([0-9a-f]+)","has_any_findings":(\w+),"has_unresolved_findings":\w+,"status":"completed"/.exec(raw)
+					?? /Reviewed commit:\*\* `([0-9a-f]{7,40})`/.exec(raw)
+				if (answered && codexCursor) markAnswered(codexCursor, answered[1])
+				if (raw.includes("codex-review-receipt")) continue
+				if (raw.includes("codex-review-state")) {
+					if (answered?.[2] === "false") out.push(`${id} codex approved ${sha9(answered[1])}`)
 					continue
 				}
 				if (event.kind === "review-thread") {
@@ -158,9 +168,10 @@ export function timelineLines(source: string, number: string, input: string, bot
 					continue
 				}
 			}
-			if (body) out.push(`${id} ${actor} comments${said}`)
-		} else if (event.type === "approved") out.push(`${id} ${actor} approved${said}`)
-		else if (event.type === "changes-requested") out.push(`${id} ${actor} requests-changes${said}`)
+			if (body) comment()
+		} else if (event.type === "approved") {
+			if (body) comment()
+		} else if (event.type === "changes-requested") out.push(`${id} ${actor} requests-changes${text}`)
 		else if (event.type === "checks-success") out.push(`${id} checks success ${sha9(event.sha)}`.trimEnd())
 		else if (event.type === "checks-cancelled") out.push(`${id} checks cancelled ${sha9(event.sha)}`.trimEnd())
 		else if (event.type === "checks-failure") out.push(`${id} checks failed ${sha9(event.sha)}`.trimEnd() + (event.sha ? checksFailedDetail(event.sha) : ""))
@@ -191,15 +202,37 @@ export function ciLogLines(lane: string, input: string): string[] {
 	return capSources(out)
 }
 
-export function codexApproval(pr: string, head: string, headAt: string): string[] {
+const ANSWERED_KEPT = 20
+const answeredHeads = (cursor: string) => read(cursor).split("\n").filter(Boolean)
+function markAnswered(cursor: string, sha: string) {
+	const heads = answeredHeads(cursor).filter((head) => head !== sha)
+	writeFileSync(cursor, `${[...heads, sha].slice(-ANSWERED_KEPT).join("\n")}\n`)
+}
+
+export function pushedAt(ref: string, sha: string): number {
+	const pushes = ghJson<Array<{ after: string; timestamp: string }>>(
+		`repos/{owner}/{repo}/activity?ref=${encodeURIComponent(`refs/heads/${ref}`)}&per_page=100`,
+	)
+	const push = (pushes ?? []).find((entry) => entry.after === sha)
+	return push ? Date.parse(push.timestamp) : Number.NaN
+}
+
+export function codexApproval(pr: string, codexCursor: string): string[] {
+	const live = ghJson<{ state: string; draft: boolean; head: { sha: string; ref: string } }>(`repos/{owner}/{repo}/pulls/${pr}`)
+	if (!live || live.state !== "open" || live.draft || !live.head?.sha) return []
+	if (answeredHeads(codexCursor).some((head) => live.head.sha.startsWith(head))) return []
+	const since = pushedAt(live.head.ref, live.head.sha)
+	if (!Number.isFinite(since)) return []
 	const reactions = ghJson<Array<{ content: string; created_at: string; user: { login: string } | null }>>(
 		`repos/{owner}/{repo}/issues/${pr}/reactions?per_page=100`,
 	)
-	const since = Date.parse(headAt)
 	const approved = (reactions ?? []).some((reaction) =>
-		reaction.content === "+1" && CODEX.test(reaction.user?.login ?? "")
-		&& (!Number.isFinite(since) || Date.parse(reaction.created_at) >= since))
-	return approved ? [`pr:${pr} codex approved ${sha9(head)}`] : []
+		reaction.content === "+1" && CODEX.test(reaction.user?.login ?? "") && Date.parse(reaction.created_at) >= since)
+	if (!approved) return []
+	const after = ghJson<{ head: { sha: string } }>(`repos/{owner}/{repo}/pulls/${pr}`)
+	if (after?.head?.sha !== live.head.sha) return []
+	markAnswered(codexCursor, live.head.sha)
+	return [`pr:${pr} codex approved ${sha9(live.head.sha)}`]
 }
 
 const read = (path: string) => {
@@ -214,6 +247,15 @@ const mtime = (path: string) => {
 		return statSync(path).mtimeMs
 	} catch {
 		return 0
+	}
+}
+const alive = (pid: string) => {
+	if (!/^[1-9]\d*$/.test(pid)) return false
+	try {
+		process.kill(Number(pid), 0)
+		return true
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM"
 	}
 }
 const lastLine = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) ?? ""
@@ -240,7 +282,7 @@ export function parseResult(message: string): WorkerResult {
 		if (start < 0) return []
 		const out: string[] = []
 		for (const line of lines.slice(start + 1)) {
-			if (!/^\s/.test(line) && line.trim()) break
+			if (!/^(\s|- )/.test(line) && line.trim()) break
 			if (line.trim()) out.push(line.trim())
 		}
 		return out
@@ -250,7 +292,16 @@ export function parseResult(message: string): WorkerResult {
 	let questions: string[]
 	if (/^(\[\s*\]|none|n\/a|-)?$/i.test(inline)) {
 		questions = inline ? [] : blockAfter("open_questions").map((line) => unquote(line.replace(/^-\s*/, "")))
-	} else questions = [unquote(inline.replace(/^\[(.*)\]$/, "$1").trim())]
+	} else {
+		let listed: unknown
+		try {
+			listed = JSON.parse(inline)
+		} catch {}
+		const flow = /^\[(.*)\]$/.exec(inline)?.[1]
+		questions = Array.isArray(listed) ? listed.map(String)
+			: flow !== undefined ? flow.split(",").map((item) => unquote(item.trim()))
+			: [unquote(inline)]
+	}
 	const review = field("review") ?? ""
 	const pass = review.lastIndexOf("PASS")
 	const block = review.lastIndexOf("BLOCK")
@@ -270,7 +321,8 @@ export function awaitedRun(awaiting: string): { run: string; repo: string } | nu
 	const url = /github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)/.exec(awaiting)
 	if (url) return { run: url[2], repo: url[1] }
 	const id = /\b(\d{9,})\b/.exec(awaiting)
-	return id ? { run: id[1], repo: "{owner}/{repo}" } : null
+	const repo = /(?:--repo|-R)[ =]([^/\s]+\/[^/\s]+)/.exec(awaiting)?.[1] ?? "{owner}/{repo}"
+	return id ? { run: id[1], repo } : null
 }
 
 const PROVIDER_NAMES: Record<string, string> = { antigravity: "agy", openai: "codex" }
@@ -280,7 +332,12 @@ function completionLines(task: string, record: string, waitFile: string): string
 	const provider = read(join(record, "provider")).trim()
 	if (read(join(record, "fault")).startsWith("quota")) return [`${id} quota ${PROVIDER_NAMES[provider] ?? provider}`]
 	const exit = read(join(record, "exit-code")).trim()
-	const message = read(join(record, "last-message"))
+	let message = read(join(record, "last-message"))
+	if (!message && provider === "claude") {
+		try {
+			message = String(JSON.parse(read(join(record, "result.json"))).result ?? "")
+		} catch {}
+	}
 	const result = parseResult(message)
 	const ask = result.questions.length ? [`${id} needs-help ${JSON.stringify(result.questions.map((q) => cap(q, COMMENT_CHARS)))}`] : []
 	if (exit !== "0" || !["pass", "blocked", "awaiting_external", "review_pending"].includes(result.status ?? "")) {
@@ -358,6 +415,7 @@ export function workerLines(lane: string, cursorDir: string, records: string, cc
 			continue
 		}
 		rmSync(waitFile, { force: true })
+		if (alive(read(join(record, "queue-pid")).trim())) continue
 		const admitted = native ? (existsSync(join(record, "started")) ? 0 : mtime(join(record, "native")))
 			: existsSync(join(record, "start-epoch")) ? 0 : mtime(join(record, "admission"))
 		if (admitted) {
@@ -385,9 +443,9 @@ if (import.meta.main) {
 	const stdin = () => readFileSync(0, "utf8")
 	let lines: string[]
 	if (command === "timeline" && (args[0] === "pr" || args[0] === "issue") && /^\d+$/.test(args[1] ?? "")) {
-		lines = timelineLines(args[0], args[1], stdin(), process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? "")
+		lines = timelineLines(args[0], args[1], stdin(), process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? "", args[2] ?? "")
 	} else if (command === "ci-log" && args[0]) lines = ciLogLines(args[0], stdin())
-	else if (command === "codex" && /^\d+$/.test(args[0] ?? "") && args[1]) lines = codexApproval(args[0], args[1], args[2] ?? "")
+	else if (command === "codex" && /^\d+$/.test(args[0] ?? "") && args[1]) lines = codexApproval(args[0], args[1])
 	else if (command === "workers" && args[0] && args[1]) {
 		lines = workerLines(args[0], args[1], process.env.RUN_RECORD_DIR ?? "", process.env.AGENT_WATCH_LANE_CC_PLUGIN === "1")
 	} else {

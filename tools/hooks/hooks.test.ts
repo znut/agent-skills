@@ -255,13 +255,15 @@ test("watch-lane prints failed checks with their reason, whole comments, review 
 		writeFileSync(join(w.events, "pr-21.log"), [
 			{ type: "checks-failure", sha },
 			{ type: "commented", id: 1, actor: "znut", kind: "issue", body: "<!-- hidden -->First line\n\nSecond paragraph" },
+			{ type: "approved", actor: "znut", body: "" },
+			{ type: "commented", id: 8, actor: "ham", kind: "review", body: "Looks right" },
+			{ type: "approved", actor: "ham", body: "Looks right" },
 			{ type: "commented", id: 2, actor: "znut", kind: "review-thread", path: "apps/a.ts", line: 3, body: "fix this" },
 			{ type: "commented", id: 3, actor: "znut", kind: "review-thread", path: "apps/b.ts", line: 9, body: "and this" },
 			{ type: "commented", id: 4, actor: "chatgpt-codex-connector[bot]", kind: "review-thread", path: "apps/a.ts", line: 42, body: finding },
 			{ type: "commented", id: 5, actor: "chatgpt-codex-connector[bot]", kind: "review", body: "<!-- codex-review-receipt:v1 -->\n### Codex Review" },
 			{ type: "commented", id: 6, actor: "agent-bot", kind: "issue", body: "my own note" },
 			{ type: "commented", id: 7, actor: "ham", kind: "issue", body: long },
-			{ type: "approved", actor: "znut", body: "" },
 			{ type: "changes-requested", actor: "ham", body: "Split it" },
 		].map(event => JSON.stringify(event)).join("\n") + "\n")
 		const run = w.watch()
@@ -269,9 +271,9 @@ test("watch-lane prints failed checks with their reason, whole comments, review 
 		expect(run.stdout.trimEnd().split("\n")).toEqual([
 			'pr:21 checks failed 81730d42c [build@ZM1 #1 "Failed: @ez-opd/hrm#check (137)", test@ZM5 #2 "Required artifact was missing.", +1 more]',
 			'pr:21 znut comments ["First line\\n\\nSecond paragraph"]',
+			'pr:21 ham comments ["Looks right"]',
 			'pr:21 znut comments [apps/a.ts:L3:"fix this", apps/b.ts:L9:"and this"]',
 			'pr:21 codex P1 [apps/a.ts:L42:"Guard the null. The loader returns null when the row is gone."]',
-			`pr:21 ham comments [${JSON.stringify("x".repeat(499) + "…")}]`,
 			"pr:21 +2 more",
 		])
 		expect(w.watch().stdout).toStartWith("timeout:")
@@ -280,24 +282,43 @@ test("watch-lane prints failed checks with their reason, whole comments, review 
 	}
 })
 
-test("watch-lane reports a Codex thumbs-up on the ready head once and stops polling", () => {
+test("watch-lane binds a Codex thumbs-up to the live head pushed before it, once, and a reply marks only its head", () => {
 	const w = laneFixture()
 	try {
+		const old = "0123456789".padEnd(40, "0")
 		const head = "abcdef0123".padEnd(40, "0")
-		writeFileSync(join(w.status, "pr-21.json"), JSON.stringify({ state: "OPEN", isDraft: false, headOid: head, headAt: "2026-12-05T00:00:00Z" }))
-		w.reply("repos/{owner}/{repo}/issues/21/reactions?per_page=100", [
-			{ content: "+1", created_at: "2026-12-04T23:00:00Z", user: { login: "chatgpt-codex-connector[bot]" } },
-			{ content: "+1", created_at: "2026-12-05T00:05:00Z", user: { login: "znut" } },
-			{ content: "+1", created_at: "2026-12-05T00:05:00Z", user: { login: "project-codex-helper" } },
+		const cursors = join(w.state, "watch-lane-cursors/pm-cc-platform")
+		writeFileSync(join(w.status, "pr-21.json"), JSON.stringify({ state: "OPEN", isDraft: false, headOid: old }))
+		w.reply("repos/{owner}/{repo}/pulls/21", { state: "open", draft: false, head: { sha: head, ref: "feat/x" } })
+		w.reply("repos/{owner}/{repo}/activity?ref=refs%2Fheads%2Ffeat%2Fx&per_page=100", [
+			{ after: head, timestamp: "2026-12-05T00:00:00Z" }, { after: old, timestamp: "2026-12-04T22:00:00Z" },
 		])
+		const reactions = (login: string, at: string) =>
+			w.reply("repos/{owner}/{repo}/issues/21/reactions?per_page=100", [{ content: "+1", created_at: at, user: { login } }])
+		writeFileSync(join(w.events, "pr-21.log"), JSON.stringify({
+			type: "commented", actor: "chatgpt-codex-connector[bot]", kind: "issue",
+			body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${old}","has_any_findings":true,"has_unresolved_findings":true,"status":"completed"}} -->`,
+		}) + "\n")
+		reactions("chatgpt-codex-connector[bot]", "2026-12-04T23:00:00Z")
 		expect(w.watch().stdout).toStartWith("timeout:")
-		w.reply("repos/{owner}/{repo}/issues/21/reactions?per_page=100", [
-			{ content: "+1", created_at: "2026-12-05T00:05:00Z", user: { login: "chatgpt-codex-connector[bot]" } },
-		])
+		expect(readFileSync(join(cursors, "codex-21"), "utf8")).toBe(`${old}\n`)
+		reactions("project-codex-helper", "2026-12-05T00:05:00Z")
+		rmSync(join(cursors, "codex-poll"))
 		expect(w.watch().stdout).toStartWith("timeout:")
-		rmSync(join(w.state, "watch-lane-cursors/pm-cc-platform/codex-poll"))
+		reactions("chatgpt-codex-connector[bot]", "2026-12-05T00:05:00Z")
+		expect(w.watch().stdout).toStartWith("timeout:")
+		rmSync(join(cursors, "codex-poll"))
 		expect(w.watch().stdout).toBe("pr:21 codex approved abcdef012\n")
+		writeFileSync(join(w.events, "pr-21.log"), readFileSync(join(w.events, "pr-21.log"), "utf8") + JSON.stringify({
+			type: "commented", actor: "chatgpt-codex-connector[bot]", kind: "review",
+			body: "<!-- codex-review-receipt:v1 -->\n**Reviewed commit:** `0123456789`",
+		}) + "\n")
+		rmSync(join(cursors, "codex-poll"))
 		expect(w.watch().stdout).toStartWith("timeout:")
+		const split = w.run([process.execPath, join(tools, "watch/event-lines.ts"), "timeline", "pr", "21"], JSON.stringify({
+			type: "commented", actor: "znut", kind: "review-thread", path: "apps/a\nb.ts", line: 1, body: "x",
+		}))
+		expect(split.stdout).toBe('pr:21 znut comments [apps/a b.ts:L1:"x"]\n')
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
@@ -342,6 +363,10 @@ test("main red and green reach every lane; other CI events reach only the platfo
 		renameSync(log, `${log}.1`)
 		writeFileSync(log, JSON.stringify({ type: "main-green", run: 11, branch: "main", workflow: "CI", sha: "b".repeat(40) }) + "\n")
 		expect(w.watch("pm-cc-product").stdout).toBe('main:red aaaaaaaaa ["CI"]\nmain:green bbbbbbbbb\n')
+		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-red", run: 12, branch: "main", workflow: "CI", sha: "c".repeat(40) }) + "\n")
+		renameSync(log, `${log}.1`)
+		writeFileSync(log, JSON.stringify({ type: "main-green", run: 13, branch: "main", workflow: "CI", sha: "d".repeat(40) }) + "\n")
+		expect(w.watch("pm-cc-product").stdout).toBe('main:red ccccccccc ["CI"]\nmain:green ddddddddd\n')
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
@@ -367,9 +392,15 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 		const finished = { "exit-code": "0", done: "" }
 		record("w-done", { ...finished, "last-message": result("status: pass\npr_url: https://github.com/o/r/pull/8662\nreviewed_sha: 1a2b3c4d5e6f\nreview: Round 1 BLOCK, round 2 PASS\nopen_questions: []") })
 		record("w-ask", { ...finished, "last-message": result("status: blocked\nopen_questions:\n  - Which tenant?\nreview: n/a") })
+		record("w-asks", { ...finished, "last-message": result('status: blocked\nopen_questions: ["Which tenant?", "Which owner?"]') })
+		record("w-asks-flow", { ...finished, "last-message": result("status: blocked\nopen_questions: [Which tenant?, Which owner?]") })
+		record("w-asks-list", { ...finished, "last-message": result("status: blocked\nopen_questions:\n- Which tenant?\n- Which owner?\nworktree: left") })
+		record("w-claude", { ...finished, provider: "claude\n", "result.json": JSON.stringify({ result: result("status: blocked\nopen_questions:\n  - Which tenant?") }) })
+		record("w-queued", { admission: "openai 1/4\n", "queue-pid": `${process.pid}\n` })
+		old(join(w.runtime, "run-records/w-queued/admission"), 16)
 		record("w-blocked", { ...finished, "last-message": result("status: blocked\nopen_questions: []", "Cannot reach the API.") })
 		record("w-wait", { ...finished, "last-message": result("status: awaiting_external\nopen_questions: []\nawaiting:\n  external: https://github.com/o/r/actions/runs/47461244063\n  check: gh run view") })
-		record("w-wait-id", { ...finished, "last-message": result("status: awaiting_external\nopen_questions: []\nawaiting: |\n  gh run view --json status,conclusion 47461244064") })
+		record("w-wait-id", { ...finished, "last-message": result("status: awaiting_external\nopen_questions: []\nawaiting: |\n  gh run view --json status,conclusion 47461244064 --repo o/other") })
 		record("w-stop", { "exit-code": "1", done: "", "last-message": "working\nlast words\n" })
 		record("w-quota", { "exit-code": "3", done: "", provider: "antigravity\n", fault: "quota 1765000000\n" })
 		record("w-native", { ...finished, provider: "claude\n", native: "{}", "last-message": result("status: pass") })
@@ -387,7 +418,11 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 		expect(first.stderr).toBe("")
 		expect(first.stdout.trimEnd().split("\n")).toEqual([
 			'worker:w-ask needs-help ["Which tenant?"]',
+			'worker:w-asks needs-help ["Which tenant?","Which owner?"]',
+			'worker:w-asks-flow needs-help ["Which tenant?","Which owner?"]',
+			'worker:w-asks-list needs-help ["Which tenant?","Which owner?"]',
 			'worker:w-blocked blocked ["Cannot reach the API."]',
+			'worker:w-claude needs-help ["Which tenant?"]',
 			"worker:w-done done pr:8662 review PASS 1a2b3c4d5",
 			"worker:w-idle no-start 16m",
 			"worker:w-idle-native no-start 20m",
@@ -399,7 +434,7 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 		])
 		expect(w.watch().stdout).toStartWith("timeout:")
 		w.reply("repos/o/r/actions/runs/47461244063", { status: "completed", conclusion: "success" })
-		w.reply("repos/{owner}/{repo}/actions/runs/47461244064", { status: "completed", conclusion: "failure" })
+		w.reply("repos/o/other/actions/runs/47461244064", { status: "completed", conclusion: "failure" })
 		rmSync(join(w.state, "watch-lane-cursors/pm-cc-platform/worker-wait-poll"))
 		expect(w.watch().stdout).toBe("worker:w-wait waiting-done run 47461244063 success\nworker:w-wait-id waiting-done run 47461244064 failure\n")
 		expect(w.watch().stdout).toStartWith("timeout:")

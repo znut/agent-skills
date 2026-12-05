@@ -237,8 +237,13 @@ fire_bus_events() {
 	done < <(find "$inbox" -maxdepth 1 -type f ! -name '.*' | sort)
 }
 
+first_line_sum() {
+	[ -s "$1" ] || return 0
+	head -n 1 "$1" | cksum | cut -d' ' -f1
+}
+
 pr_status() {
-	jq -r 'select(.state == "OPEN" and .isDraft == false and (.headOid // "") != "") | "\(.headOid) \(.headAt // "")"' \
+	jq -r 'select(.state == "OPEN" and .isDraft == false and (.headOid // "") != "") | .headOid' \
 		"$gh_dir/status/pr-$1.json" 2>/dev/null || true
 }
 
@@ -246,17 +251,14 @@ codex_poll_stamp="$cursor_dir/codex-poll"
 codex_poll_interval=60
 
 poll_codex_approvals() {
-	local now n head head_at out
+	local now n out
 	now=$(date +%s)
 	[ "$((now - $(cat "$codex_poll_stamp" 2>/dev/null || echo 0)))" -ge "$codex_poll_interval" ] || return 0
 	printf '%s\n' "$now" > "$codex_poll_stamp"
 	for n in "${watch_prs[@]+"${watch_prs[@]}"}"; do
 		[ ! -f "$events/pr-$n.merged" ] || continue
-		read -r head head_at < <(pr_status "$n") || continue
-		[ "$(cat "$cursor_dir/codex-$n" 2>/dev/null)" != "$head" ] || continue
-		out=$(event_lines codex "$n" "$head" "$head_at") || continue
-		[ -n "$out" ] || continue
-		printf '%s\n' "$head" > "$cursor_dir/codex-$n"
+		[ -n "$(pr_status "$n")" ] || continue
+		out=$(event_lines codex "$n" "$cursor_dir/codex-$n") || continue
 		emit "$out"
 	done
 }
@@ -327,12 +329,9 @@ while true; do
 				continue
 			}
 			all_bot_comments "$new_lines" && continue
-			if ! out=$(event_lines timeline "$kind" "$n" <<< "$new_lines"); then
+			if ! out=$(event_lines timeline "$kind" "$n" "$cursor_dir/codex-$n" <<< "$new_lines"); then
 				echo "$prev" > "$cursor_dir/$kind-$n"
 				continue
-			fi
-			if [ "$kind" = pr ] && grep -q "^pr:$n codex " <<< "$out"; then
-				read -r head _ < <(pr_status "$n") && printf '%s\n' "$head" > "$cursor_dir/codex-$n"
 			fi
 			emit "$out"
 		done
@@ -345,9 +344,13 @@ while true; do
 		ensure_cursor ci
 		total=$(wc -l < "$log" | tr -d ' ')
 		prev=$(cat "$cursor_dir/ci" 2>/dev/null || echo 0)
+		first=$(first_line_sum "$log")
+		stored=$(cat "$cursor_dir/ci-first" 2>/dev/null || true)
 		rotated=""
-		if [ "$total" -lt "$prev" ]; then
-			rotated=$(tail -n +"$((prev + 1))" "$log.1" 2>/dev/null || true)
+		if { [ -n "$stored" ] && [ "$stored" != "$first" ]; } || { [ -z "$stored" ] && [ "$total" -lt "$prev" ]; }; then
+			if [ -z "$stored" ] || [ "$(first_line_sum "$log.1")" = "$stored" ]; then
+				rotated=$(tail -n +"$((prev + 1))" "$log.1" 2>/dev/null || true)
+			fi
 			prev=0
 		fi
 		if [ "$total" -gt "$prev" ] || [ -n "$rotated" ]; then
@@ -355,8 +358,11 @@ while true; do
 			[ $((total - prev)) -gt "$ci_fire_cap" ] && last=$((prev + ci_fire_cap))
 			if out=$({ [ -z "$rotated" ] || printf '%s\n' "$rotated"; sed -n "$((prev + 1)),${last}p" "$log"; } | event_lines ci-log "$lane"); then
 				echo "$last" > "$cursor_dir/ci"
+				printf '%s\n' "$first" > "$cursor_dir/ci-first"
 				emit "$out"
 			fi
+		elif [ -z "$stored" ] && [ -n "$first" ]; then
+			printf '%s\n' "$first" > "$cursor_dir/ci-first"
 		fi
 	fi
 

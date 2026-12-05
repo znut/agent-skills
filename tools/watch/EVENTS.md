@@ -24,15 +24,15 @@ One event per line: `<source>:<id> <event> [details]`.
 | `pr:8621 checks failed 81730d42c [build@ZM1 #1 "Failed: @ez-opd/hrm#check (137)" timeout 90s]` | Failure: job, runner, attempt, first matching log line (turbo `Failed:`, then `error`/`FAIL`, then exit code; 200 chars). At most 2 jobs, then `+N more` |
 | `pr:8656 znut comments ["<whole body>"]` | Comment; body whole, capped at 500 chars |
 | `pr:8656 znut comments [test.ts:L1234:"fix this", …]` | Review threads |
-| `pr:8656 znut approved` / `pr:8656 znut requests-changes ["…"]` | Review verdict |
+| `pr:8656 znut requests-changes ["…"]` | Review verdict. A bare approval stays silent (the merge follows it); an approval with a body is a comment line |
 | `pr:8656 codex P1 [file.ts:L42:"<title>. <body>"]` | Codex finding; badge, footer and HTML comments stripped; 1500 chars per finding |
-| `pr:8656 codex approved 81730d42c` | Codex 👍 on the PR while the head is unchanged since the reaction (polled: `GET /issues/N/reactions`, ready lane PRs only, between head push and Codex reply) |
+| `pr:8656 codex approved 81730d42c` | Codex 👍 on the PR, given after the live head was pushed; the SHA is that live head (polled: `GET /issues/N/reactions`, ready lane PRs only, between head push and Codex reply). A Codex reply marks only the head it answered |
 | `issue:8613 znut comments ["…"]` | Comment on a lane issue (same shapes as PRs) |
 | `main:red 87f1abfe0 [build "reason"]` / `main:green 9a8b7c6d5` | Main red; green only after a red |
-| `release:rc red ["reason"]` / `release:alpha promoted 6c217d2d1` | Release stages (alpha, rc, stable) |
-| `deploy:demo 6c217d2d1 live` | Demo or a release stage serves a new SHA; never per-worker deploys |
+| `release:rc red ["reason"]` / `release:alpha promoted 6c217d2d1` | Release stages (alpha, rc, stable). Not produced yet |
+| `deploy:demo 6c217d2d1 live` | Demo or a release stage serves a new SHA; never per-worker deploys. Not produced yet |
 | `ci:<type> <branch> run 47368239901` | Platform-lane CI log events |
-| `bus:pm-cc-product 20261205-x.md "subject"` | Inbox note; the inbox dir is the role's own. Notes the boot report already listed never fire |
+| `bus:pm-cc-product 20261205-x.md "subject"` | Inbox note from the sender in `from:`; the inbox dir is the role's own. Notes the boot report already listed never fire |
 | `keep-warm 2/8: just end turn` | Cache refresh while idle |
 
 ## Worker lines
