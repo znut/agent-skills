@@ -67,9 +67,7 @@ test('an inline /pm-v2 command runs boot-report and supplies its context', async
   expect(w.boots).toEqual([{
     argv: ['boot-report', 'pm-cc-platform'], init: { cwd: CWD, env, timeoutMs: 600_000 },
   }])
-  expect(result.context?.[0]).toBe(REPORT)
-  expect(result.context?.[1]).toContain('role inbox procedure')
-  expect(result.context?.[1]).toContain('Codex and Antigravity')
+  expect(result.context).toEqual([REPORT])
   expect(w.watches).toEqual([{
     argv: ['watch-lane', 'pm-cc-platform'], cwd: CWD, env: { ...env, AGENT_WATCH_LANE_CC_PLUGIN: '1' },
   }])
@@ -87,13 +85,13 @@ test('a partial boot report still starts the lane', async ($, on) => {
 })
 
 test('the watcher re-arms only after the specific wake turn completes', async ($, on) => {
-  const w = world(on, ['worker:task done\n', 'activity:21 fixture commented'], { watchDelay: MINUTE })
+  const lines = 'worker:task needs-help ["Which tenant?"]\nworker:other waiting-done run 47461244063 success\n'
+  const w = world(on, [lines, 'pr:21 znut comments ["Ship it"]'], { watchDelay: MINUTE })
   await boot($)
   await w.clock.advance(1)
   expect(w.prompts).toEqual([])
   await w.clock.advance(MINUTE)
-  expect(w.prompts[0]).toContain('worker:task done')
-  expect(w.prompts[0]).toContain('recorded result')
+  expect(w.prompts[0]).toBe(lines.trim())
   expect(w.watches).toHaveLength(1)
 
   await turn($, 'earlier-user-turn', 'I am still working.')
@@ -105,18 +103,7 @@ test('the watcher re-arms only after the specific wake turn completes', async ($
   await done($, 'wake')
   await w.clock.advance(MINUTE)
   expect(w.watches).toHaveLength(2)
-  expect(w.prompts[1]).toContain('activity:21')
-})
-
-test('a bus wake identifies the file and points to the inbox procedure', async ($, on) => {
-  const event = 'bus:/fixture/session-bus/pm-cc-platform-inbox/message.md from=pm-cc-product subject="Handoff"'
-  const w = world(on, [event])
-  await boot($)
-  await w.clock.advance(1)
-
-  const [instructions, details] = w.prompts[0]?.split('\n') ?? []
-  expect(instructions).toContain('role inbox procedure from the boot report')
-  expect(details).toBe(JSON.stringify(event))
+  expect(w.prompts[1]).toBe('pr:21 znut comments ["Ship it"]')
 })
 
 test('a timeout starts another watcher silently', async ($, on) => {
@@ -151,7 +138,7 @@ test('keep-warm starts at 57 idle minutes, caps at eight, and resets after a rea
   for (let count = 1; count <= 8; count++) {
     expect(w.prompts).toHaveLength(count)
     const prompt = w.prompts[count - 1] ?? ''
-    expect(prompt.split('\n')).toHaveLength(1)
+    expect(prompt).toBe(`keep-warm ${count}/8: just end turn`)
     await turn($, `ping-${count}`, prompt)
     await w.clock.advance(57 * MINUTE)
   }
@@ -160,4 +147,5 @@ test('keep-warm starts at 57 idle minutes, caps at eight, and resets after a rea
   await turn($, 'real', 'Check the board.')
   await w.clock.advance(57 * MINUTE)
   expect(w.prompts).toHaveLength(9)
+  expect(w.prompts[8]).toBe('keep-warm 1/8: just end turn')
 })

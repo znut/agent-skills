@@ -1,2 +1,2 @@
 [test]
-pathIgnorePatterns = ["plugins/agent-ui/tests/**", "plugins/lane-wake/tests/**"]
+pathIgnorePatterns = ["plugins/agent-ui/tests/**", "plugins/fyi/tests/**"]

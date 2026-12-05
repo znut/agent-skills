@@ -147,6 +147,18 @@ describe("ciTransitions", () => {
 		expect(types(runs).events).toEqual([])
 	})
 
+	it("main-green fires once when a red workflow's newest main run passes, carrying its SHA", () => {
+		const red = run(1, "completed", 30, { head_branch: "main", conclusion: "failure", head_sha: "a".repeat(40) })
+		const first = types([red])
+		expect(first.events.map((e) => [e.type, e.sha])).toEqual([["main-red", "a".repeat(40)]])
+		expect(first.red).toEqual(["ci"])
+		const green = run(2, "completed", 10, { head_branch: "main", conclusion: "success", head_sha: "b".repeat(40) })
+		const second = ciTransitions([red, green], NOW, "main", first.fired, null, calm, first.red)
+		expect(second.events.map((e) => [e.type, e.run, e.sha])).toEqual([["main-green", 2, "b".repeat(40)]])
+		expect(ciTransitions([red, green], NOW, "main", second.fired, null, calm, second.red).events).toEqual([])
+		expect(ciTransitions([red, green], NOW, "main", first.fired, null, calm).events.map((e) => e.type)).toEqual(["main-green"])
+	})
+
 	it("ci-slow counts from run_started_at", () => {
 		expect(types([run(1, "in_progress", 30, { run_started_at: ago(5) })]).events).toEqual([])
 		expect(types([run(1, "in_progress", 30, { run_started_at: ago(12) })]).events.map((e) => e.type)).toEqual(["ci-slow"])

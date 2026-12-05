@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 readonly NATIVE_STALE_DAYS=3
+readonly NATIVE_LAUNCH_DAYS=0.0104
 readonly DRAW_LOCK="${AGENT_RUNTIME_DIR:-${EZOPD_RUNTIME_DIR:-}}/spawn-worker-draw.lock"
 
 load_heavy_slots() {
@@ -99,6 +100,9 @@ count_workers() {
 			[[ -f "$d/owner-session" ]] || continue
 			if perl -e 'exit !(-M $ARGV[0] >= $ARGV[1])' "$d/native" "$NATIVE_STALE_DAYS"; then
 				touch "$d/done"
+				continue
+			fi
+			if [[ ! -f "$d/started" ]] && perl -e 'exit !(-M $ARGV[0] >= $ARGV[1])' "$d/native" "$NATIVE_LAUNCH_DAYS"; then
 				continue
 			fi
 			if [[ "$(cat "$d/native")" == native ]]; then

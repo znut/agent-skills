@@ -8,5 +8,5 @@ the reply names, up to four, under each finished Read or Write of an image file,
 on `/peek <absolute path>`. Non-PNG files are converted with macOS `sips`. Pictures need a
 terminal that draws them (Ghostty, kitty); elsewhere the path shows as text.
 
-Load it like [lane-wake](../lane-wake/README.md): add this directory to
+Load it like [fyi](../fyi/README.md): add this directory to
 `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`.

@@ -1,0 +1,5 @@
+{
+  "name": "fyi",
+  "version": "0.2.0",
+  "description": "Starts Claude Code PM lanes, delivers watcher event lines as turns, and keeps idle PM sessions warm."
+}

@@ -151,7 +151,7 @@ native_line() {
 		release_draw_lock
 		sleep 5
 	done
-	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/lane"
+	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/lane" "$out/started"
 	if [[ ! "$prompt_file" -ef "$out/prompt" ]]; then
 		cp "$prompt_file" "$out/prompt"
 	fi

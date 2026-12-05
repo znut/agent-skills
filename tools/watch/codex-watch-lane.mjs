@@ -11,7 +11,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
@@ -115,15 +115,7 @@ function validateEvent(raw) {
 		"timeout: no event in 55m. Check open work (chains file, handoff note, unanswered asks, queued tickets) and continue it before re-arming"
 	)
 		return event
-	if (event.split("\n").every((line) => /^(merged|activity|issue-activity):[1-9][0-9]*( [^\r]*)?$/.test(line))) return event
-	if (event.split("\n").every((line) => /^main-red:[0-9a-f]+ [^\r]+$/.test(line))) return event
-	if (event.split("\n").every((line) => /^ci:[a-z0-9-]+ run=\S+ branch=\S+$/.test(line))) return event
-	if (/^worker:[a-z0-9-]+ (pass|blocked|awaiting_external|review_pending|stopped)$/.test(event)) return event
-	const bus = /^bus:(.*?\.md)((?: (?:from|subject)=[^\r\n]*)?)$/.exec(event)
-	if (bus) {
-		const name = basename(bus[1])
-		if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(name)) return `bus:${name}${bus[2]}`
-	}
+	if (event && event.split("\n").every((line) => /^(pr|issue|main|release|deploy|worker|bus|ci):\S+ [^\r]+$/.test(line))) return event
 	throw new Error("Unrecognized watcher event; no message sent")
 }
 
@@ -228,7 +220,7 @@ function waitForEvent(env) {
 		let output = ""
 		watcher.stdout.on("data", (chunk) => {
 			output += chunk
-			if (output.length > 8192) {
+			if (output.length > 65536) {
 				watcher.kill("SIGTERM")
 				reject(new Error("Watcher output exceeded event limit"))
 			}

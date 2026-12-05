@@ -16,12 +16,6 @@ native_prompt() {
 	local input="$1" agent cwd policy session record files=""
 	agent="$(jq -r '.tool_input.subagent_type // empty' <<< "$input")" || return 2
 	[[ "$agent" == worker-* ]] || return 0
-	cwd="$(jq -r '.cwd // empty' <<< "$input")"
-	cwd="$(git -C "${cwd:-$PWD}" rev-parse --show-toplevel 2>/dev/null)" || return 0
-	policy="$cwd/.agent/orchestrate.md"
-	# Honor the explicit setting, and recognize the existing launcher contract.
-	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*off([[:space:]]|$)' "$policy" 2>/dev/null && return 0
-	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*on([[:space:]]|$)|^Dispatch with `spawn-worker([[:space:]]|`)' "$policy" 2>/dev/null || return 0
 	session="$(jq -r '.session_id // empty' <<< "$input")" || return 2
 
 	if [[ -n "$session" ]]; then
@@ -29,10 +23,18 @@ native_prompt() {
 			[[ ! -f "$record/done" ]] && native_record_owned "$record" "$session" || continue
 			files+=$'\n'"  $record/prompt"
 			if jq -ej '.tool_input.prompt | strings' <<< "$input" | native_record_matches "$record" "$agent"; then
+				touch "$record/started"
 				return 0
 			fi
 		done
 	fi
+
+	cwd="$(jq -r '.cwd // empty' <<< "$input")"
+	cwd="$(git -C "${cwd:-$PWD}" rev-parse --show-toplevel 2>/dev/null)" || return 0
+	policy="$cwd/.agent/orchestrate.md"
+	# Honor the explicit setting, and recognize the existing launcher contract.
+	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*off([[:space:]]|$)' "$policy" 2>/dev/null && return 0
+	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*on([[:space:]]|$)|^Dispatch with `spawn-worker([[:space:]]|`)' "$policy" 2>/dev/null || return 0
 
 	if [[ -n "$files" ]]; then
 		printf 'Use the exact text of the launcher prompt file for %s. Open native runs owned by this session:%s\n' "$agent" "$files" >&2
@@ -74,11 +76,7 @@ native_hook() {
 	prompt="$(jq -r . <<< "$prompt_json")"
 	if [[ "$agent_type" == worker-* && -n "$session" ]]; then
 		for candidate in "$RUN_RECORD_DIR"/*; do
-			if [[ "$event" == subagent-start ]]; then
-				[[ -f "$candidate/done" ]] || continue
-			else
-				[[ ! -f "$candidate/done" ]] || continue
-			fi
+			[[ "$event" == subagent-start || ! -f "$candidate/done" ]] || continue
 			native_record_owned "$candidate" "$session" || continue
 			jq -ej . <<< "$prompt_json" | native_record_matches "$candidate" "$agent_type" || continue
 			candidate_started="$(read_file "$candidate/start-ms")"
@@ -95,8 +93,9 @@ native_hook() {
 		done
 	fi
 	if [[ "$event" == subagent-start ]]; then
-		[[ -n "$record" && -f "$record/done" ]] || return 0
-		touch -c "$record/native" && rm -f "$record/done"
+		[[ -n "$record" ]] || return 0
+		touch "$record/started"
+		[[ ! -f "$record/done" ]] || { touch -c "$record/native" && rm -f "$record/done"; }
 		return
 	fi
 	hook_cwd="$(jq -r '.cwd // empty' <<< "$input")"

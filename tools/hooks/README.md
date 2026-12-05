@@ -21,7 +21,7 @@ checkout, so run the installer from the permanent clone after the change lands.
 
 Restart Claude Code and Codex and reload Pi. Open `/hooks` in Codex to inspect
 and trust the user hooks. The installer removes its retired Claude Code Stop
-watch guard. Load [lane-wake](../../plugins/lane-wake/README.md) for Claude
+watch guard. Load [fyi](../../plugins/fyi/README.md) for Claude
 Code PM sessions. Remove superseded project hook entries at cutover.
 
 ## Commands

@@ -34,8 +34,8 @@
  *
  * CI health: one extra REST call per repo per cycle (`actions/runs?per_page=20`).
  * Transitions append to `events/ci.log` (one per config var dir) as JSONL
- * {at, type, run, branch, workflow, minutes?, detail?}: main-red, ci-queued,
- * ci-slow, host-strain. Fired run ids persist in state.json (ciFired); first
+ * {at, type, run, branch, workflow, sha?, minutes?, detail?}: main-red, main-green
+ * (a red workflow's newest main run passed), ci-queued, ci-slow, host-strain. Fired run ids persist in state.json (ciFired); first
  * sight seeds them without emitting. ci.log rotates to ci.log.1 past CI_LOG_MAX_BYTES.
  *
  * The comments payload fetch only runs on a detected change, and a
@@ -75,10 +75,12 @@ query($owner: String!, $name: String!) {
         updatedAt
         reviewDecision
         mergeable
+        mergeCommit { oid }
         commits(last: 1) {
           nodes {
             commit {
               oid
+              committedDate
               statusCheckRollup {
                 state
                 contexts(first: 1) {
@@ -129,7 +131,8 @@ type Pr = {
 	updatedAt: string
 	reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null
 	mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN"
-	commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: CheckRollup | null } }> }
+	mergeCommit: { oid: string } | null
+	commits: { nodes: Array<{ commit: { oid: string; committedDate?: string; statusCheckRollup: CheckRollup | null } }> }
 	comments: { totalCount: number; nodes: Array<{ updatedAt: string }> }
 	reviews: { totalCount: number; nodes: Array<{ updatedAt: string; state: string; body: string | null; author: { login: string } | null }> }
 }
@@ -142,12 +145,13 @@ type PollState = {
 	issueCommentCursor?: string | null
 	prunedAt?: string | null
 	ciFired?: Partial<Record<CiType, number[]>>
+	redWorkflows?: string[]
 	hostStrainAt?: string | null
 }
 
-export type CiType = "main-red" | "ci-queued" | "ci-slow" | "host-strain"
-export type CiRun = { id: number; head_branch: string; name: string | null; status: string; conclusion: string | null; created_at: string; run_started_at?: string | null }
-export type CiEvent = { at: string; type: CiType; run: number; branch: string; workflow: string; minutes?: number; detail?: string }
+export type CiType = "main-red" | "main-green" | "ci-queued" | "ci-slow" | "host-strain"
+export type CiRun = { id: number; head_branch: string; head_sha?: string; name: string | null; status: string; conclusion: string | null; created_at: string; run_started_at?: string | null }
+export type CiEvent = { at: string; type: CiType; run: number; branch: string; workflow: string; sha?: string; minutes?: number; detail?: string }
 export type HostSample = { load: number; freeGb: number }
 
 /**
@@ -163,18 +167,20 @@ export function ciTransitions(
 	firedIn: Partial<Record<CiType, number[]>> | undefined,
 	lastStrainAt: string | null | undefined,
 	host: () => HostSample,
-): { events: CiEvent[]; fired: Partial<Record<CiType, number[]>>; hostStrainAt: string | null } {
+	redIn?: string[],
+): { events: CiEvent[]; fired: Partial<Record<CiType, number[]>>; hostStrainAt: string | null; red: string[] } {
 	const at = new Date(now).toISOString()
 	const baseline = firedIn === undefined
 	const fired = firedIn ?? {}
 	const events: CiEvent[] = []
 	const next: Partial<Record<CiType, number[]>> = {}
 	const ids = new Set(runs.map((r) => r.id))
-	for (const t of ["main-red", "ci-queued", "ci-slow"] as const) next[t] = (fired[t] ?? []).filter((id) => ids.has(id))
+	for (const t of ["main-red", "main-green", "ci-queued", "ci-slow"] as const) next[t] = (fired[t] ?? []).filter((id) => ids.has(id))
+	const red = new Set(redIn ?? runs.filter((r) => fired["main-red"]?.includes(r.id)).map((r) => r.name ?? ""))
 	const fire = (t: CiType, r: CiRun, extra: Partial<CiEvent> = {}) => {
 		if (next[t]?.includes(r.id)) return
 		next[t]?.push(r.id)
-		events.push({ at, type: t, run: r.id, branch: r.head_branch, workflow: r.name ?? "", ...extra })
+		events.push({ at, type: t, run: r.id, branch: r.head_branch, workflow: r.name ?? "", ...(r.head_sha ? { sha: r.head_sha } : {}), ...extra })
 	}
 	// main-red: the newest completed default-branch run of a workflow failed (a later green run clears it)
 	const newest = new Map<string, CiRun>()
@@ -185,7 +191,12 @@ export function ciTransitions(
 	}
 	let running: CiRun | undefined
 	for (const r of runs) {
-		if (newest.get(r.name ?? "") === r && r.conclusion === "failure") fire("main-red", r)
+		if (newest.get(r.name ?? "") === r && r.conclusion === "failure") {
+			red.add(r.name ?? "")
+			fire("main-red", r)
+		} else if (newest.get(r.name ?? "") === r && r.conclusion === "success" && red.delete(r.name ?? "")) {
+			fire("main-green", r)
+		}
 		if (r.status === "queued") {
 			const minutes = Math.floor((now - Date.parse(r.created_at)) / 60_000)
 			if (minutes > CI_QUEUED_MIN) fire("ci-queued", r, { minutes })
@@ -205,7 +216,7 @@ export function ciTransitions(
 			hostStrainAt = at
 		}
 	}
-	return { events, fired: next, hostStrainAt }
+	return { events, fired: next, hostStrainAt, red: [...red] }
 }
 
 function vmStat(): string {
@@ -239,13 +250,13 @@ export function appendCiEvents(eventsDir: string, events: CiEvent[]): void {
 	appendFileSync(log, events.map((e) => `${JSON.stringify(e)}\n`).join(""))
 }
 
-async function pollCi(config: RepoConfig, prev: PollState | null, eventsDir: string, token: string): Promise<Pick<PollState, "ciFired" | "hostStrainAt">> {
+async function pollCi(config: RepoConfig, prev: PollState | null, eventsDir: string, token: string): Promise<Pick<PollState, "ciFired" | "redWorkflows" | "hostStrainAt">> {
 	const res = await fetch(`https://api.github.com/repos/${config.org}/${config.repo}/actions/runs?per_page=${CI_RUNS_PER_PAGE}`, { headers: ghHeaders(token) })
 	if (!res.ok) throw new Error(`actions runs fetch HTTP ${res.status}`)
 	const { workflow_runs } = (await res.json()) as { workflow_runs: CiRun[] }
-	const r = ciTransitions(workflow_runs, Date.now(), config.defaultBranch ?? "main", prev?.ciFired, prev?.hostStrainAt, sampleHost)
+	const r = ciTransitions(workflow_runs, Date.now(), config.defaultBranch ?? "main", prev?.ciFired, prev?.hostStrainAt, sampleHost, prev?.redWorkflows)
 	appendCiEvents(eventsDir, r.events)
-	return { ciFired: r.fired, hostStrainAt: r.hostStrainAt }
+	return { ciFired: r.fired, redWorkflows: r.red, hostStrainAt: r.hostStrainAt }
 }
 
 type Snapshot = {
@@ -618,6 +629,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 			lastCommentAt,
 			updatedAt: pr.updatedAt,
 			headOid: sha,
+			headAt: pr.commits.nodes[0]?.commit.committedDate ?? null,
 			fetchedAt,
 		}
 		await writeAtomic(`${statusDir}/pr-${pr.number}.json`, `${JSON.stringify(snapshot, null, "\t")}\n`)
@@ -634,7 +646,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 
 		if (pr.merged) {
 			const marker = `${eventsDir}/pr-${pr.number}.merged`
-			if (!(await Bun.file(marker).exists())) await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "merged" })
+			if (!(await Bun.file(marker).exists())) await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "merged", sha: pr.mergeCommit?.oid ?? null })
 			await touch(marker)
 		} else if (pr.state === "CLOSED" && prev?.state !== "CLOSED") {
 			await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "closed" })
@@ -695,7 +707,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 		console.error(`${new Date().toISOString()} [${config.name}] issue comments poll failed: ${e instanceof Error ? e.message : e}`)
 	}
 
-	let ci: Pick<PollState, "ciFired" | "hostStrainAt"> = { ciFired: prevState?.ciFired, hostStrainAt: prevState?.hostStrainAt }
+	let ci: Pick<PollState, "ciFired" | "redWorkflows" | "hostStrainAt"> = { ciFired: prevState?.ciFired, redWorkflows: prevState?.redWorkflows, hostStrainAt: prevState?.hostStrainAt }
 	try {
 		ci = await pollCi(config, prevState, eventsDir, token)
 	} catch (e) {

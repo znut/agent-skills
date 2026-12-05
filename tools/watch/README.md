@@ -3,14 +3,18 @@
 Run from the checkout being watched. Install the commands with
 `bash tools/launchers/install.sh` in the permanent agent-skills clone.
 
-Invoke the watcher without arguments for usage. Handle the reported event
-before re-arming.
+Invoke the watcher without arguments for usage. It prints one batch of
+[event lines](EVENTS.md) and exits; handle the batch before re-arming.
+`event-lines.ts` beside it formats the lines. GitHub calls stay bounded: CI
+logs only for failed jobs, and Codex reactions only for ready lane PRs between
+a head push and Codex's reply, at most once a minute.
 
-In Claude Code PM sessions, [lane-wake](../../plugins/lane-wake/README.md)
-runs this command and re-arms after each wake turn. With the plugin,
-`worker:<task> <status>` reports `done`, `blocked`, `awaiting_external`,
-`review_pending` or `stopped`. Native Claude subagents use Claude Code's
-completion notice.
+Each inbox note fires once. `boot-report` records the notes it lists in the
+inbox's `.seen` file, so they do not fire again.
+
+In Claude Code PM sessions, [fyi](../../plugins/fyi/README.md)
+runs this command and re-arms after each wake turn. Native Claude subagents
+report their completion through Claude Code's notice.
 
 Run `codex-watch-lane` with the Codex app’s Node binary. It retries pending
 events on the next arm if delivery failed.
@@ -45,7 +49,7 @@ files when both exist):
 | `AGENT_WATCH_LANE_MAX_WAIT` | Shorten the wait in seconds for smoke tests. |
 | `AGENT_WATCH_LANE_CURSOR_DIR` | Absolute cursor directory override for the Bash watcher. Codex sets a thread-specific path. |
 | `AGENT_WATCH_LANE_BOT_LOGIN` | GitHub login for filtering bot comments. Defaults to the configured Git name for the Bash watcher. Codex resolves the clone's bot from `bgh` if configured. |
-| `AGENT_WATCH_LANE_CC_PLUGIN` | The Claude Code plugin sets this to `1` to report successful workers as `done` and leave native subagent notices to Claude Code. |
+| `AGENT_WATCH_LANE_CC_PLUGIN` | The Claude Code plugin sets this to `1` to leave native subagent completions to Claude Code. |
 
 ## Role inboxes
 

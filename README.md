@@ -91,9 +91,10 @@ pictures, which kitty and Ghostty show.
 Check it with `claude plugin validate`, `claude plugin test` and `tsc -p` on
 that folder.
 
-Load [lane-wake](plugins/lane-wake/README.md) alongside agent-ui for Claude Code
+Load [fyi](plugins/fyi/README.md) alongside agent-ui for Claude Code
 PM sessions. It runs the boot report on `/pm-v2 <lane>`, delivers watcher
-events as turns, and keeps the prompt cache warm while the lane is idle.
+[event lines](tools/watch/EVENTS.md) as turns, and keeps the prompt cache warm
+while the lane is idle.
 
 Load [image-peek](plugins/image-peek/README.md) to see the images sessions name drawn in place.
 Run each plugin's tests with `claude plugin test` in addition to the repo's

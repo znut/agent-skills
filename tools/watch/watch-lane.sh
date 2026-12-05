@@ -13,7 +13,6 @@ shift || true
 [[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]] || usage
 inbox_name="$role-inbox"
 lane="${role##*-}"
-cc_plugin="${AGENT_WATCH_LANE_CC_PLUGIN:-0}"
 
 wait_started="$SECONDS"
 max_wait="${AGENT_WATCH_LANE_MAX_WAIT:-3300}"
@@ -124,11 +123,6 @@ all_bot_comments() {
 	return 0
 }
 
-all_bare_approvals() {
-	local new_lines="$1"
-	printf '%s\n' "$new_lines" | jq -es 'all(.[]; .type == "approved" and ((.body // "") == ""))' >/dev/null 2>&1
-}
-
 prune_ids() {
 	local ids_file="$1" tmp
 	tmp="${ids_file}.tmp.$$"
@@ -136,63 +130,23 @@ prune_ids() {
 	mv "$tmp" "$ids_file"
 }
 
-describe_events() {
-	local prefix="$1" n="$2" lines="$3" out
-	out=$(printf '%s\n' "$lines" | jq -Rr --arg bot "$bot_login" '
-		def clean:
-			(. // "")
-			| gsub("(?s)<!--.*?-->"; "")
-			| gsub("!\\[(?<p>P[0-9]) Badge\\]\\([^)]*\\)"; .p)
-			| gsub("!\\[[^\\]]*\\]\\([^)]*\\)"; "")
-			| gsub("<[^>]*>"; "")
-			| gsub("\\*\\*"; "")
-			| split("\n")
-			| map(gsub("^[#>\\s]+"; "") | gsub("\\s+"; " ") | gsub("\\s+$"; ""))
-			| map(select(length > 0)) | (.[0] // "")
-			| gsub("(gh[pousr]_|github_pat_|sk-|xox[bp]-)[A-Za-z0-9_-]{12,}"; "[redacted]")
-			| gsub("(?i)bearer [A-Za-z0-9._~+/=-]{12,}"; "bearer [redacted]")
-			| if length > 160 then .[0:159] + "…" else . end;
-		def tail_text: clean | if . == "" then "" else ": " + . end;
-		fromjson? | select(.type != null) |
-		(.actor // "unknown") as $a |
-		if .type == "commented" then
-			if $a == $bot then empty
-			elif (.body // "" | test("codex-review-receipt")) then empty
-			elif (.body // "" | test("codex-review-state:v1")) then
-				(.body | capture("\"code_review\":\\{\"commit_sha\":\"(?<sha>[0-9a-f]+)\".*?\"status\":\"(?<st>[a-z_]+)\"") // null) as $c |
-				if $c then "\($a) codex review \($c.st) on \($c.sha[0:9])" else "\($a) commented" + (.body | tail_text) end
-			elif .kind == "review-thread" then "\($a) review \((.path // "") | split("/") | last):\(.line // "?")" + (.body | tail_text)
-			elif .kind == "review" then "\($a) review" + (.body | tail_text)
-			else "\($a) commented" + (.body | tail_text) end
-		elif .type == "approved" then "approved by \($a)" + (.body | tail_text)
-		elif .type == "changes-requested" then "changes requested by \($a)" + (.body | tail_text)
-		elif (.type | startswith("checks-")) then "checks: \(.type | ltrimstr("checks-")) on \((.sha // "") | .[0:9])"
-		else "\(.type)" + (if .sha then " \(.sha[0:9])" else "" end) end
-	') || out=""
-	[ -n "$out" ] || return 1
-	printf '%s\n' "$out" | awk -v p="$prefix" -v n="$n" '
-		NR <= 5 { print p ":" n " " $0 }
-		END { if (NR > 5) print p ":" n " +" NR - 5 " more" }'
+export AGENT_WATCH_LANE_BOT_LOGIN="$bot_login"
+event_lines() {
+	bun --config=/dev/null --no-env-file "$here/event-lines.ts" "$@" || { echo "watch-lane: event-lines $1 failed" >&2; return 1; }
 }
 
-bus_detail() {
+batch=""
+emit() {
+	[ -z "$1" ] || batch+="$1"$'\n'
+}
+
+bus_fields() {
 	awk '
 		NR == 1 && $0 != "---" { exit }
 		NR > 1 && $0 == "---" { exit }
 		/^from:/ { sub(/^from:[ \t]*/, ""); from = $0 }
 		/^(subject|re):/ { sub(/^[a-z]+:[ \t]*/, ""); if (subj == "") subj = $0 }
-		END {
-			gsub(/"/, "\x27", subj)
-			if (length(subj) > 160) subj = substr(subj, 1, 159) "…"
-			if (from != "") printf " from=%s", from
-			if (subj != "") printf " subject=\"%s\"", subj
-		}' "$1" 2>/dev/null | tr -d '\r'
-}
-
-merged_detail() {
-	local who
-	who=$(bgh pr view "$1" --json mergedBy --jq '.mergedBy.login // empty' 2>/dev/null </dev/null || true)
-	[ -z "$who" ] || printf ' by %s' "$who"
+		END { printf "%s\037%s\n", from, subj }' "$1" 2>/dev/null | tr -d '\r'
 }
 
 mkdir -p "$cursor_dir"
@@ -201,33 +155,6 @@ worker_baseline="$cursor_dir/worker-baseline"
 if [ ! -f "$worker_baseline" ]; then
 	(set -o noclobber; : > "$worker_baseline") 2>/dev/null || [ -f "$worker_baseline" ]
 fi
-
-fire_worker_event() {
-	local marker record task owner agent cursor status exit_code
-	[ -d "$RUN_RECORD_DIR" ] || return 0
-	while IFS= read -r -d '' marker; do
-		record="${marker%/done}"
-		task="${record##*/}"
-		[[ "$task" =~ ^[a-z0-9-]+$ ]] || continue
-		cursor="$cursor_dir/worker-done-$task"
-		[ "$marker" -nt "$cursor" ] || continue
-		IFS= read -r owner 2>/dev/null < "$record/lane" || continue
-		[ "$owner" = "$lane" ] || continue
-		IFS= read -r agent 2>/dev/null < "$record/agent" || continue
-		[ "$agent" != reviewer ] || continue
-		if [[ "$cc_plugin" == 1 && -f "$record/native" ]]; then continue; fi
-		status=
-		exit_code=$(cat "$record/exit-code" 2>/dev/null || true)
-		if [ "$exit_code" = 0 ]; then
-			status=$(awk '/^status: *(pass|blocked|awaiting_external|review_pending)[[:space:]]*$/ { status = $2 } END { print status }' \
-				"$record/last-message" 2>/dev/null || true)
-		fi
-		if [[ "$cc_plugin" == 1 && "$status" == pass ]]; then status=done; fi
-		touch -r "$marker" "$cursor" 2>/dev/null || continue
-		printf 'worker:%s %s\n' "$task" "${status:-stopped}"
-		exit 0
-	done < <(find "$RUN_RECORD_DIR" -mindepth 2 -maxdepth 2 -type f -name done -newer "$worker_baseline" -print0)
-}
 
 cursors_initialized=0
 if [ -f "$cursor_dir/.initialized" ] || [ -f "$cursor_dir/ci" ]; then
@@ -246,7 +173,7 @@ ensure_cursor() {
 	local name="$1"
 	local cfile="$cursor_dir/$name" log="$events/$name.log"
 	[ -f "$cfile" ] && return 0
-	if [ "$cursors_initialized" = 1 ]; then
+	if [ "$cursors_initialized" = 1 ] && [ "$name" != ci ]; then
 		echo 0 > "$cfile"
 	elif [ -f "$log" ]; then
 		wc -l < "$log" | tr -d ' ' > "$cfile"
@@ -254,16 +181,6 @@ ensure_cursor() {
 		echo 0 > "$cfile"
 	fi
 }
-
-main_red_seen="$watch_list_dir/$role.main-red-seen"
-if [ ! -f "$main_red_seen" ]; then
-	: > "$main_red_seen"
-	for marker in "$events"/main-health-*.red; do
-		[ -f "$marker" ] || continue
-		marker="${marker##*/main-health-}"
-		printf '%s\n' "${marker%.red}" >> "$main_red_seen"
-	done
-fi
 
 open_label_prs() {
 	bgh pr list --state open --label "role:$role" --json number,labels --limit 100 2>/dev/null |
@@ -308,17 +225,45 @@ refresh_label_prs() {
 	label_last_refresh="$now"
 }
 
-fire_bus_event() {
-	local f
-	f=$(find "$inbox" -maxdepth 1 -type f ! -name '.*' | head -1)
-	if [ -n "$f" ]; then
-		echo "bus:$f$(bus_detail "$f")"
-		exit 0
-	fi
+bus_seen="$inbox/.seen"
+fire_bus_events() {
+	local f name from subject
+	while IFS= read -r f; do
+		name="${f##*/}"
+		grep -Fxq -- "$name" "$bus_seen" 2>/dev/null && continue
+		printf '%s\n' "$name" >> "$bus_seen"
+		IFS=$'\037' read -r from subject < <(bus_fields "$f") || true
+		emit "bus:${from:-unknown} $name${subject:+ $(jq -Rn --arg s "$subject" '$s')}"
+	done < <(find "$inbox" -maxdepth 1 -type f ! -name '.*' | sort)
+}
+
+pr_status() {
+	jq -r 'select(.state == "OPEN" and .isDraft == false and (.headOid // "") != "") | "\(.headOid) \(.headAt // "")"' \
+		"$gh_dir/status/pr-$1.json" 2>/dev/null || true
+}
+
+codex_last_poll=0
+codex_poll_interval=60
+
+poll_codex_approvals() {
+	local now n head head_at out
+	now=$(date +%s)
+	[ "$((now - codex_last_poll))" -ge "$codex_poll_interval" ] || return 0
+	codex_last_poll="$now"
+	for n in "${watch_prs[@]+"${watch_prs[@]}"}"; do
+		[ ! -f "$events/pr-$n.merged" ] || continue
+		read -r head head_at < <(pr_status "$n") || continue
+		[ "$(cat "$cursor_dir/codex-$n" 2>/dev/null)" != "$head" ] || continue
+		out=$(event_lines codex "$n" "$head" "$head_at") || continue
+		[ -n "$out" ] || continue
+		printf '%s\n' "$head" > "$cursor_dir/codex-$n"
+		emit "$out"
+	done
 }
 
 while true; do
-	[ "$cursors_initialized" = 0 ] || fire_bus_event
+	batch=""
+	[ "$cursors_initialized" = 0 ] || fire_bus_events
 	refresh_label_prs
 
 	watch_prs=("${pr_numbers[@]+"${pr_numbers[@]}"}")
@@ -337,98 +282,86 @@ while true; do
 		for n in "${watch_issues[@]+"${watch_issues[@]}"}"; do
 			ensure_cursor "issue-$n"
 		done
-		[ "$lane" != platform ] || ensure_cursor ci
+		ensure_cursor ci
 		printf '1\n' > "$cursor_dir/.initialized"
 		cursors_initialized=1
-		fire_bus_event
+		fire_bus_events
 	fi
 
-	fire_worker_event
+	emit "$(event_lines workers "$lane" "$cursor_dir")"
 
 	while IFS= read -r n; do
 		[ -f "$events/pr-$n.merged" ] || continue
 		is_merged_seen "$n" && continue
 		mark_merged_seen "$n"
-		echo "merged:$n$(merged_detail "$n")"
-		exit 0
+		sha=$(jq -Rr 'fromjson? | select(.type == "merged") | .sha // empty' "$events/pr-$n.log" 2>/dev/null | tail -1 | cut -c1-9 || true)
+		emit "pr:$n merged${sha:+ $sha}"
 	done < <({
 		printf '%s\n' "${watch_prs[@]+"${watch_prs[@]}"}"
 		read_label_ids merged
 	} | awk 'FILENAME != "-" { seen[$0] = 1; next } NF && !("pr-" $0 in seen)' \
 		"$merged_baseline_file" "$merged_seen_file" -)
 
-	for n in "${watch_prs[@]+"${watch_prs[@]}"}"; do
-		[ ! -f "$events/pr-$n.merged" ] || continue
-		ensure_cursor "pr-$n"
-		log="$events/pr-$n.log"
-		[ -f "$log" ] || continue
-		total=$(wc -l < "$log" | tr -d ' ')
-		prev=$(cat "$cursor_dir/pr-$n" 2>/dev/null || echo 0)
-		if [ "$total" -lt "$prev" ]; then
-			prev=0
-			echo 0 > "$cursor_dir/pr-$n"
+	for kind in pr issue; do
+		if [ "$kind" = pr ]; then
+			numbers=("${watch_prs[@]+"${watch_prs[@]}"}")
+		else
+			numbers=("${watch_issues[@]+"${watch_issues[@]}"}")
 		fi
-		[ "$total" -gt "$prev" ] || continue
-		new_lines=$(tail -n +"$((prev + 1))" "$log")
-		echo "$total" > "$cursor_dir/pr-$n"
-		matched=$(self_swallow_ids "$new_lines") && {
-			prune_ids "$self_ids_file" <<< "$matched"
-			continue
-		}
-		all_bot_comments "$new_lines" && continue
-		all_bare_approvals "$new_lines" && continue
-		describe_events activity "$n" "$new_lines" || echo "activity:$n"
-		exit 0
-	done
-	for n in "${watch_issues[@]+"${watch_issues[@]}"}"; do
-		ensure_cursor "issue-$n"
-		log="$events/issue-$n.log"
-		[ -f "$log" ] || continue
-		total=$(wc -l < "$log" | tr -d ' ')
-		prev=$(cat "$cursor_dir/issue-$n" 2>/dev/null || echo 0)
-		if [ "$total" -lt "$prev" ]; then
-			prev=0
-			echo 0 > "$cursor_dir/issue-$n"
-		fi
-		[ "$total" -gt "$prev" ] || continue
-		new_lines=$(tail -n +"$((prev + 1))" "$log")
-		echo "$total" > "$cursor_dir/issue-$n"
-		matched=$(self_swallow_ids "$new_lines") && {
-			prune_ids "$self_ids_file" <<< "$matched"
-			continue
-		}
-		all_bot_comments "$new_lines" && continue
-		all_bare_approvals "$new_lines" && continue
-		describe_events issue-activity "$n" "$new_lines" || echo "issue-activity:$n"
-		exit 0
-	done
-	for marker in "$events"/main-health-*.red; do
-		[ -f "$marker" ] || continue
-		sha="${marker##*/main-health-}"
-		sha="${sha%.red}"
-		grep -Fxq -- "$sha" "$main_red_seen" && continue
-		printf '%s\n' "$sha" >> "$main_red_seen"
-		printf 'main-red:%s %s\n' "$sha" "$marker"
-		exit 0
-	done
-	log="$events/ci.log"
-	if [ "$lane" = platform ]; then
-		ensure_cursor ci
-		if [ -f "$log" ]; then
+		for n in "${numbers[@]+"${numbers[@]}"}"; do
+			[ "$kind" = issue ] || [ ! -f "$events/pr-$n.merged" ] || continue
+			ensure_cursor "$kind-$n"
+			log="$events/$kind-$n.log"
+			[ -f "$log" ] || continue
 			total=$(wc -l < "$log" | tr -d ' ')
-			prev=$(cat "$cursor_dir/ci" 2>/dev/null || echo 0)
+			prev=$(cat "$cursor_dir/$kind-$n" 2>/dev/null || echo 0)
 			if [ "$total" -lt "$prev" ]; then
 				prev=0
-				echo 0 > "$cursor_dir/ci"
+				echo 0 > "$cursor_dir/$kind-$n"
 			fi
-			if [ "$total" -gt "$prev" ]; then
-				last=$total
+			[ "$total" -gt "$prev" ] || continue
+			new_lines=$(tail -n +"$((prev + 1))" "$log")
+			echo "$total" > "$cursor_dir/$kind-$n"
+			matched=$(self_swallow_ids "$new_lines") && {
+				prune_ids "$self_ids_file" <<< "$matched"
+				continue
+			}
+			all_bot_comments "$new_lines" && continue
+			if ! out=$(event_lines timeline "$kind" "$n" <<< "$new_lines"); then
+				echo "$prev" > "$cursor_dir/$kind-$n"
+				continue
+			fi
+			if [ "$kind" = pr ] && grep -q "^pr:$n codex " <<< "$out"; then
+				read -r head _ < <(pr_status "$n") && printf '%s\n' "$head" > "$cursor_dir/codex-$n"
+			fi
+			emit "$out"
+		done
+	done
+
+	poll_codex_approvals
+
+	log="$events/ci.log"
+	if [ -f "$log" ]; then
+		ensure_cursor ci
+		total=$(wc -l < "$log" | tr -d ' ')
+		prev=$(cat "$cursor_dir/ci" 2>/dev/null || echo 0)
+		if [ "$total" -lt "$prev" ]; then
+			prev=0
+			echo 0 > "$cursor_dir/ci"
+		fi
+		if [ "$total" -gt "$prev" ]; then
+			last=$total
 			[ $((total - prev)) -gt "$ci_fire_cap" ] && last=$((prev + ci_fire_cap))
+			if out=$(sed -n "$((prev + 1)),${last}p" "$log" | event_lines ci-log "$lane"); then
 				echo "$last" > "$cursor_dir/ci"
-				fires=$(sed -n "$((prev + 1)),${last}p" "$log" | jq -Rr 'fromjson? | select(.type != "host-strain" and .type != "main-red") | "ci:\(.type) run=\(.run) branch=\(.branch)"')
-				[ -n "$fires" ] && { printf '%s\n' "$fires"; exit 0; }
+				emit "$out"
 			fi
 		fi
+	fi
+
+	if [ -n "$batch" ]; then
+		printf '%s' "$batch"
+		exit 0
 	fi
 	wait_for_next_poll_or_exit "$max_wait" "$wait_started" "$timeout_message"
 done
