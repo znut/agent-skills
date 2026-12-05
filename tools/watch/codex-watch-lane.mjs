@@ -247,7 +247,8 @@ try {
 		try {
 			const saved = JSON.parse(readFileSync(eventFile, "utf8"))
 			if (saved.role !== role) throw new Error(`Pending event belongs to ${saved.role}; resume that role first`)
-			event = validateEvent(saved.event)
+			if (typeof saved.event !== "string" || !saved.event.trim()) throw new Error("Pending event is empty; inspect it before retrying")
+			event = saved.event.trim()
 			console.log(`monitor_pid=${process.pid} pending_event=${event}`)
 		} catch (error) {
 			if (error.code !== "ENOENT") throw error

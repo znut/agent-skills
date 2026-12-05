@@ -80,7 +80,6 @@ query($owner: String!, $name: String!) {
           nodes {
             commit {
               oid
-              committedDate
               statusCheckRollup {
                 state
                 contexts(first: 1) {
@@ -132,7 +131,7 @@ type Pr = {
 	reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null
 	mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN"
 	mergeCommit: { oid: string } | null
-	commits: { nodes: Array<{ commit: { oid: string; committedDate?: string; statusCheckRollup: CheckRollup | null } }> }
+	commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: CheckRollup | null } }> }
 	comments: { totalCount: number; nodes: Array<{ updatedAt: string }> }
 	reviews: { totalCount: number; nodes: Array<{ updatedAt: string; state: string; body: string | null; author: { login: string } | null }> }
 }
@@ -266,6 +265,7 @@ type Snapshot = {
 	mergedAt?: string | null
 	updatedAt?: string
 	headOid?: string | null
+	headAt?: string | null
 	checks?: string | null
 	reviewDecision?: string | null
 	mergeable?: string | null
@@ -613,6 +613,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 		}
 
 		const merge = conflictTransition(prev?.mergeable, pr.mergeable)
+		const headMoved = !!sha && prev?.headOid !== sha
 
 		const snapshot = {
 			number: pr.number,
@@ -629,7 +630,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 			lastCommentAt,
 			updatedAt: pr.updatedAt,
 			headOid: sha,
-			headAt: pr.commits.nodes[0]?.commit.committedDate ?? null,
+			headAt: headMoved || !prev?.headAt ? fetchedAt : prev.headAt,
 			fetchedAt,
 		}
 		await writeAtomic(`${statusDir}/pr-${pr.number}.json`, `${JSON.stringify(snapshot, null, "\t")}\n`)
@@ -654,7 +655,6 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 
 		// CI rollup: an outcome is news when it differs from the last one seen,
 		// or when it belongs to a new head.
-		const headMoved = !!sha && prev?.headOid !== sha
 		if (rollup === "SUCCESS") {
 			if (prev?.checks !== "SUCCESS" || headMoved) await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "checks-success", sha })
 		} else if (rollup === "CANCELLED") {

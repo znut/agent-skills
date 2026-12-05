@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -246,7 +246,10 @@ test("watch-lane prints failed checks with their reason, whole comments, review 
 			"2026-12-05T01:00:02.1234567Z  Failed:    @ez-opd/hrm#check (137)",
 			"2026-12-05T01:00:03.1234567Z ##[error]Process completed with exit code 1.",
 		].join("\n"))
-		w.reply("repos/{owner}/{repo}/actions/jobs/53/logs", "2026-12-05T01:00:03.1Z ##[error]Process completed with exit code 2.\n")
+		w.reply("repos/{owner}/{repo}/actions/jobs/53/logs", [
+			"2026-12-05T01:00:02.1Z ##[error]Required artifact was missing.",
+			"2026-12-05T01:00:03.1Z ##[error]Process completed with exit code 2.",
+		].join("\n"))
 		const long = "x".repeat(600)
 		const finding = "**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Guard the null**\n\nThe loader returns null when the row is gone.\n\nUseful? React with 👍 / 👎."
 		writeFileSync(join(w.events, "pr-21.log"), [
@@ -264,7 +267,7 @@ test("watch-lane prints failed checks with their reason, whole comments, review 
 		const run = w.watch()
 		expect(run.stderr).toBe("")
 		expect(run.stdout.trimEnd().split("\n")).toEqual([
-			'pr:21 checks failed 81730d42c [build@ZM1 #1 "Failed: @ez-opd/hrm#check (137)", test@ZM5 #2 "Process completed with exit code 2.", +1 more]',
+			'pr:21 checks failed 81730d42c [build@ZM1 #1 "Failed: @ez-opd/hrm#check (137)", test@ZM5 #2 "Required artifact was missing.", +1 more]',
 			'pr:21 znut comments ["First line\\n\\nSecond paragraph"]',
 			'pr:21 znut comments [apps/a.ts:L3:"fix this", apps/b.ts:L9:"and this"]',
 			'pr:21 codex P1 [apps/a.ts:L42:"Guard the null. The loader returns null when the row is gone."]',
@@ -285,11 +288,14 @@ test("watch-lane reports a Codex thumbs-up on the ready head once and stops poll
 		w.reply("repos/{owner}/{repo}/issues/21/reactions?per_page=100", [
 			{ content: "+1", created_at: "2026-12-04T23:00:00Z", user: { login: "chatgpt-codex-connector[bot]" } },
 			{ content: "+1", created_at: "2026-12-05T00:05:00Z", user: { login: "znut" } },
+			{ content: "+1", created_at: "2026-12-05T00:05:00Z", user: { login: "project-codex-helper" } },
 		])
 		expect(w.watch().stdout).toStartWith("timeout:")
 		w.reply("repos/{owner}/{repo}/issues/21/reactions?per_page=100", [
 			{ content: "+1", created_at: "2026-12-05T00:05:00Z", user: { login: "chatgpt-codex-connector[bot]" } },
 		])
+		expect(w.watch().stdout).toStartWith("timeout:")
+		rmSync(join(w.state, "watch-lane-cursors/pm-cc-platform/codex-poll"))
 		expect(w.watch().stdout).toBe("pr:21 codex approved abcdef012\n")
 		expect(w.watch().stdout).toStartWith("timeout:")
 	} finally {
@@ -332,6 +338,10 @@ test("main red and green reach every lane; other CI events reach only the platfo
 		expect(w.watch("pm-cc-product").stdout).toBe('main:red 87f1abfe0 [build "error: boom"]\n')
 		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-green", run: 9, branch: "main", workflow: "CI", sha: "9a8b7c6d5".padEnd(40, "2") }) + "\n")
 		expect(w.watch("pm-cc-product").stdout).toBe("main:green 9a8b7c6d5\n")
+		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-red", run: 10, branch: "main", workflow: "CI", sha: "a".repeat(40) }) + "\n")
+		renameSync(log, `${log}.1`)
+		writeFileSync(log, JSON.stringify({ type: "main-green", run: 11, branch: "main", workflow: "CI", sha: "b".repeat(40) }) + "\n")
+		expect(w.watch("pm-cc-product").stdout).toBe('main:red aaaaaaaaa ["CI"]\nmain:green bbbbbbbbb\n')
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
@@ -359,10 +369,14 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 		record("w-ask", { ...finished, "last-message": result("status: blocked\nopen_questions:\n  - Which tenant?\nreview: n/a") })
 		record("w-blocked", { ...finished, "last-message": result("status: blocked\nopen_questions: []", "Cannot reach the API.") })
 		record("w-wait", { ...finished, "last-message": result("status: awaiting_external\nopen_questions: []\nawaiting:\n  external: https://github.com/o/r/actions/runs/47461244063\n  check: gh run view") })
+		record("w-wait-id", { ...finished, "last-message": result("status: awaiting_external\nopen_questions: []\nawaiting: |\n  gh run view --json status,conclusion 47461244064") })
 		record("w-stop", { "exit-code": "1", done: "", "last-message": "working\nlast words\n" })
 		record("w-quota", { "exit-code": "3", done: "", provider: "antigravity\n", fault: "quota 1765000000\n" })
 		record("w-native", { ...finished, provider: "claude\n", native: "{}", "last-message": result("status: pass") })
-		old(join(record("w-idle-native", { provider: "claude\n", native: "{}" }), "native"), 20)
+		const launched = join(w.runtime, "run-records", "w-idle-native")
+		mkdirSync(launched, { recursive: true })
+		writeFileSync(join(launched, "native"), JSON.stringify({ agent: "worker-medium", lane: "platform", task: "w-idle-native" }))
+		old(join(launched, "native"), 20)
 		old(join(record("w-idle", { admission: "openai 1/4\n" }), "admission"), 16)
 		record("w-busy", { admission: "openai 1/4\n", "start-epoch": "1\n", cwd: w.root })
 		const stuck = record("w-stuck", { admission: "openai 1/4\n", "start-epoch": "1\n", cwd: join(w.root, "gone") })
@@ -381,11 +395,13 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 			'worker:w-stop stopped exit 1 ["last words"]',
 			"worker:w-stuck stalled 61m",
 			"worker:w-wait waiting run 47461244063",
+			"worker:w-wait-id waiting run 47461244064",
 		])
 		expect(w.watch().stdout).toStartWith("timeout:")
 		w.reply("repos/o/r/actions/runs/47461244063", { status: "completed", conclusion: "success" })
+		w.reply("repos/{owner}/{repo}/actions/runs/47461244064", { status: "completed", conclusion: "failure" })
 		rmSync(join(w.state, "watch-lane-cursors/pm-cc-platform/worker-wait-poll"))
-		expect(w.watch().stdout).toBe("worker:w-wait waiting-done run 47461244063 success\n")
+		expect(w.watch().stdout).toBe("worker:w-wait waiting-done run 47461244063 success\nworker:w-wait-id waiting-done run 47461244064 failure\n")
 		expect(w.watch().stdout).toStartWith("timeout:")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
@@ -447,6 +463,9 @@ test("Codex watcher delivers through MCP and the Stop hook checks the role marke
 		expect(completion.stdout).toContain("notified=worker:passing-worker done")
 		const sent = readFileSync(join(w.root, "sent"), "utf8").trim().split("\n")
 		expect(JSON.parse(sent.at(-1)!).arguments.prompt).toContain("worker:passing-worker done")
+		writeFileSync(join(w.state, "codex-watch", `${thread}.pending.json`), JSON.stringify({ role: "pm-cc-platform", event: "activity:21 fixture commented" }))
+		const legacy = w.run([process.execPath, join(w.bin, "codex-watch-lane"), "pm-cc-platform", "21", "--mcp-server", server])
+		expect(legacy.stdout).toContain("notified=activity:21 fixture commented")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}

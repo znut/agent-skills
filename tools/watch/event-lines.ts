@@ -17,7 +17,7 @@ const NO_START_MS = 15 * 60_000
 const STALL_MS = 60 * 60_000
 const ABANDONED_MS = 3 * 24 * 60 * 60_000
 const WAIT_POLL_MS = 60_000
-const CODEX = /codex/i
+const CODEX = /^chatgpt-codex-connector(\[bot\])?$/
 const FAILED = new Set(["failure", "timed_out", "startup_failure"])
 
 type TimelineEvent = { type?: string; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; sha?: string | null }
@@ -66,12 +66,14 @@ function capSources(lines: string[]): string[] {
 export function logReason(log: string): string {
 	const lines = log
 		.split(/\r?\n/)
-		.map((line) => line.replace(/^\d{4}-\d\d-\d\dT\S+Z ?/, "").replace(/\x1b\[[0-9;]*m/g, "").replace(/^##\[[a-z]+\]/, "").replace(/\s+/g, " ").trim())
+		.map((line) => line.replace(/^\d{4}-\d\d-\d\dT\S+Z ?/, "").replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ").trim())
 		.filter(Boolean)
-	const pick = lines.find((line) => line.includes("Failed:"))
-		?? lines.find((line) => /\berror\b/i.test(line) || /\bFAIL\b/.test(line))
-		?? lines.find((line) => /exit code \d+/.test(line))
-	return pick ? cap(redact(pick), REASON_CHARS) : ""
+		.map((line) => ({ line, text: line.replace(/^##\[[a-z]+\]/, "") }))
+	const exit = (text: string) => /exit code \d+/.test(text)
+	const pick = lines.find(({ text }) => text.includes("Failed:"))
+		?? lines.find(({ line, text }) => !exit(text) && (/\berror\b/i.test(line) || /\bFAIL\b/.test(text)))
+		?? lines.find(({ text }) => exit(text))
+	return pick ? cap(redact(pick.text), REASON_CHARS) : ""
 }
 
 function failedJobs(runs: Run[], withRunner: boolean): string {
@@ -267,7 +269,7 @@ export function parseResult(message: string): WorkerResult {
 export function awaitedRun(awaiting: string): { run: string; repo: string } | null {
 	const url = /github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)/.exec(awaiting)
 	if (url) return { run: url[2], repo: url[1] }
-	const id = /(?:external_id|run)[^0-9\n]{0,12}(\d{6,})/.exec(awaiting)
+	const id = /\b(\d{9,})\b/.exec(awaiting)
 	return id ? { run: id[1], repo: "{owner}/{repo}" } : null
 }
 
@@ -323,10 +325,14 @@ export function workerLines(lane: string, cursorDir: string, records: string, cc
 	for (const task of readdirSync(records).sort()) {
 		if (!/^[a-z0-9-]+$/.test(task)) continue
 		const record = join(records, task)
-		if (read(join(record, "lane")).trim() !== lane) continue
-		const agent = read(join(record, "agent")).trim()
-		if (!agent || agent === "reviewer") continue
 		const native = existsSync(join(record, "native"))
+		let launch: { lane?: string; agent?: string } = {}
+		try {
+			if (native) launch = JSON.parse(read(join(record, "native")))
+		} catch {}
+		if ((read(join(record, "lane")).trim() || launch.lane) !== lane) continue
+		const agent = read(join(record, "agent")).trim() || launch.agent
+		if (!agent || agent === "reviewer") continue
 		const waitFile = join(cursorDir, `worker-wait-${task}`)
 		const doneMarker = join(record, "done")
 		const done = mtime(doneMarker)

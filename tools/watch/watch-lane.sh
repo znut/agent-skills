@@ -242,14 +242,14 @@ pr_status() {
 		"$gh_dir/status/pr-$1.json" 2>/dev/null || true
 }
 
-codex_last_poll=0
+codex_poll_stamp="$cursor_dir/codex-poll"
 codex_poll_interval=60
 
 poll_codex_approvals() {
 	local now n head head_at out
 	now=$(date +%s)
-	[ "$((now - codex_last_poll))" -ge "$codex_poll_interval" ] || return 0
-	codex_last_poll="$now"
+	[ "$((now - $(cat "$codex_poll_stamp" 2>/dev/null || echo 0)))" -ge "$codex_poll_interval" ] || return 0
+	printf '%s\n' "$now" > "$codex_poll_stamp"
 	for n in "${watch_prs[@]+"${watch_prs[@]}"}"; do
 		[ ! -f "$events/pr-$n.merged" ] || continue
 		read -r head head_at < <(pr_status "$n") || continue
@@ -345,14 +345,15 @@ while true; do
 		ensure_cursor ci
 		total=$(wc -l < "$log" | tr -d ' ')
 		prev=$(cat "$cursor_dir/ci" 2>/dev/null || echo 0)
+		rotated=""
 		if [ "$total" -lt "$prev" ]; then
+			rotated=$(tail -n +"$((prev + 1))" "$log.1" 2>/dev/null || true)
 			prev=0
-			echo 0 > "$cursor_dir/ci"
 		fi
-		if [ "$total" -gt "$prev" ]; then
+		if [ "$total" -gt "$prev" ] || [ -n "$rotated" ]; then
 			last=$total
 			[ $((total - prev)) -gt "$ci_fire_cap" ] && last=$((prev + ci_fire_cap))
-			if out=$(sed -n "$((prev + 1)),${last}p" "$log" | event_lines ci-log "$lane"); then
+			if out=$({ [ -z "$rotated" ] || printf '%s\n' "$rotated"; sed -n "$((prev + 1)),${last}p" "$log"; } | event_lines ci-log "$lane"); then
 				echo "$last" > "$cursor_dir/ci"
 				emit "$out"
 			fi
