@@ -38,11 +38,13 @@ pr_check_options() {
 	base=
 	pr_repo=
 	head=HEAD
+	edit_ref=
 	while [ "$#" -gt 0 ]; do
 		option=$1
 		shift
 		case "$option" in
 			--) break ;;
+			[0-9]*|https://*) [ -n "$edit_ref" ] || edit_ref=$option; continue ;;
 			--*=*) value=${option#*=}; option=${option%%=*} ;;
 			-b|--body|-F|--body-file|-B|--base|-H|--head|-t|--title|-a|--assignee|-l|--label|-m|--milestone|-p|--project|-r|--reviewer|--add-*|--remove-*|-T|--template|-R|--repo)
 				[ "$#" -gt 0 ] || break
@@ -78,7 +80,14 @@ check_pr_body() (
 	if git show-ref --verify --quiet "refs/remotes/origin/$base"; then
 		base=origin/$base
 	fi
-	git diff --name-only --no-renames -z "$base...$head" -- > "$changed"
+	if [ -n "$edit_ref" ]; then
+		# `pr edit <n>` from any checkout: check against that PR's own files, not the local branch
+		# through bgh itself, so the clone's identity applies (the token is resolved further down)
+		bash "$self" pr diff "$edit_ref" --name-only ${pr_repo:+--repo "$pr_repo"} < /dev/null | tr '\n' '\0' > "$changed"
+		[ -s "$changed" ] || { echo "bgh: could not list PR $edit_ref files for the body check" >&2; exit 1; }
+	else
+		git diff --name-only --no-renames -z "$base...$head" -- > "$changed"
+	fi
 	case "$body_kind" in
 		text) printf '%s' "$body" | bash scripts/check-pr-body.sh "$changed" ;;
 		file) bash scripts/check-pr-body.sh "$changed" ;;

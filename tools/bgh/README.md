@@ -49,7 +49,7 @@ One-call override: `BGH_TOKEN_FILE=<path> bgh …`.
 When a clone has `scripts/check-pr-body.sh`, explicit bodies supplied to
 `pr create` and `pr edit` pass through that checker before gh runs. The
 checker receives the body on stdin and the NUL-delimited changed paths from
-the local branch. The comparison uses `--base`, the branch's
+the local branch, or from the PR itself for `pr edit <number|url>`. The comparison uses `--base`, the branch's
 `gh-merge-base` setting, or the local `origin/HEAD` (falling back to
 `origin/main`). Run body edits from the PR's head branch with its base
 configured locally.
