@@ -649,6 +649,8 @@ test("SessionEnd marks only the ending session's started native records done and
 		expect(end("clear").status).toBe(0)
 		expect(end("resume").status).toBe(0)
 		expect(existsSync(join(ending, "done"))).toBe(false)
+		expect(w.run(["env", "AGENT_OWNER_SESSION=ending", ...modelRuns], JSON.stringify({ session_id: "child", reason: "other" })).status).toBe(0)
+		expect(existsSync(join(ending, "done"))).toBe(false)
 		expect(end("prompt_input_exit").status).toBe(0)
 		expect(existsSync(join(ending, "done"))).toBe(true)
 		expect(existsSync(join(unstarted, "done"))).toBe(false)

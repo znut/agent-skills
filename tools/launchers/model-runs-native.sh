@@ -126,7 +126,7 @@ native_hook() {
 
 native_session_end() {
 	local input="$1" session reason record
-	session="${AGENT_OWNER_SESSION:-$(jq -r '.session_id // empty' <<< "$input")}"
+	session="$(jq -r '.session_id // empty' <<< "$input")"
 	reason="$(jq -r '.reason // empty' <<< "$input")"
 	[[ -n "$session" ]] || return 0
 	case "$reason" in prompt_input_exit | other | logout) ;; *) return 0 ;; esac
