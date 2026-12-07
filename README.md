@@ -58,9 +58,8 @@ and [worker delivery rules](tools/launchers/README.md#worker-delivery).
 `tools/` contains optional local programs: a PR status poller that turns
 GitHub into local files, a board snapshot, a per-clone gh identity wrapper, a session boot report,
 a worktree hook, and [user-level hooks](tools/hooks/README.md). The
-[lane watcher](tools/watch/README.md), [Draw and Runs panes](tools/pane/README.md),
-and [daily summary and mailroom](tools/ops/README.md) also run from the shared
-install. See [tools/README.md](tools/README.md) for machine setup.
+[lane watcher](tools/watch/README.md) and [Draw and Runs panes](tools/pane/README.md)
+also run from the shared install. See [tools/README.md](tools/README.md) for machine setup.
 
 ## Plugins
 

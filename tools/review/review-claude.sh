@@ -212,7 +212,7 @@ model=$(jq -s -er --arg session "$session_id" --arg worktree "$worktree" --rawfi
 		if (.message.content | type) == "string" then .message.content
 		elif (.message.content | type) == "array" then [.message.content[]? | select(.type == "text") | .text] | join("\n")
 		else "" end;
-	# A resumed session retains failed attempts; validate only the latest matching request (#3383, #3392).
+	# A resumed session retains failed attempts; validate only the latest matching request.
 	([to_entries[] | select(.value | .type == "user" and .sessionId == $session and .cwd == $worktree and
 		(user_text == ($prompt | rtrimstr("\n")))) | .key] | last) as $prompt_index |
 	[.[($prompt_index + 1):][] | select(.type == "assistant")] as $rows |
@@ -221,7 +221,7 @@ model=$(jq -s -er --arg session "$session_id" --arg worktree "$worktree" --rawfi
 		.sessionId == $session and (.cwd == $worktree or (.cwd | startswith($worktree + "/"))) and
 		.effort == "high" and ((.message.model // "") | test("^claude-sonnet-"))) and
 		($settings | length) > 0 and all($settings[]; .agentSetting == "codex-reviewer") and
-		# The CLI uses StructuredOutput for --json-schema verdicts; it writes no files (#3392).
+		# The CLI uses StructuredOutput for --json-schema verdicts; it writes no files.
 		([$rows[].message.content[]? | select(.type == "tool_use" and (.name != "Read" and .name != "Grep" and .name != "Glob" and .name != "StructuredOutput"))] | length) == 0 and
 		([$rows[].message.content[]? | select(.type == "tool_use") |
 			select((.input.file_path // .input.path // "") | test("(^|/)\\.(claude|pi)(/|$)"))] | length) == 0) |

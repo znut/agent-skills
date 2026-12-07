@@ -26,7 +26,6 @@ test.each([
 	["bash", "codex-child.sh", "--resume", 2],
 	["bash", "agy-child.sh", "--resume", 2],
 	["bash", "../review/review-mark.sh", "BRANCH_BASE", 1],
-	[process.execPath, "../launchd/install-ops.ts", "AGENT_LAUNCH_AGENTS_DIR", 2],
 ])("%s %s prints usage for missing arguments", (program, file, option, status) => {
 	const result = spawnSync(program, [path.join(here, file)], {
 		cwd: here, env: { ...process.env, AGENT_STATE_DIR: here }, encoding: "utf8",

@@ -15,14 +15,16 @@
  *
  *   gem 5h:86%(3pm) wk:47%(sat 3pm) agy-c wk:100%(sat 5am)
  *
- * The cache is $EZOPD_STATE_DIR/providers/agy-quota.json (default state dir
- * ~/src/ez-opd/state). A missing or unreadable cache shows nothing.
+ * The cache is <state dir>/providers/agy-quota.json: $AGENT_STATE_DIR, else
+ * state_dir in agent.env, else ~/.local/state/agent-tools. A missing or
+ * unreadable cache shows nothing.
  */
 
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { agentStateDir } from "../../../tools/lib/config.mjs";
 
 const STATUS_KEY = "plan-quota";
 const OPENAI_USAGES_URL = "https://chatgpt.com/backend-api/wham/usage";
@@ -239,7 +241,7 @@ const AGY_POOLS = [
 
 export function agyQuotaPath(env: NodeJS.ProcessEnv = process.env): string {
 	const stateDir =
-		env.EZOPD_STATE_DIR || path.join(os.homedir(), "src", "ez-opd", "state");
+		agentStateDir(env) || path.join(os.homedir(), ".local", "state", "agent-tools");
 	return path.join(stateDir, "providers", "agy-quota.json");
 }
 

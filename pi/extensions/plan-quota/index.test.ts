@@ -107,9 +107,9 @@ describe("antigravity pools from the cache", () => {
 		expect([84.5, 85.5, 2.5, 0.4].map(roundPct)).toEqual([84, 86, 2, 0]);
 	});
 
-	it("reads the cache under EZOPD_STATE_DIR and is quiet when it is missing or bad", () => {
+	it("reads the cache under AGENT_STATE_DIR and is quiet when it is missing or bad", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-quota-"));
-		const file = agyQuotaPath({ EZOPD_STATE_DIR: dir });
+		const file = agyQuotaPath({ AGENT_STATE_DIR: dir });
 		expect(file).toBe(path.join(dir, "providers", "agy-quota.json"));
 		expect(readAgyQuota(file, now * 1000)).toEqual([]);
 		fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -131,10 +131,10 @@ describe("plan-quota extension footer", () => {
 			setStatus: (key: string, text?: string) => statuses.set(key, text),
 			theme: { fg: (_c: string, t: string) => t },
 		};
-		const prevDir = process.env.EZOPD_STATE_DIR;
+		const prevDir = process.env.AGENT_STATE_DIR;
 		const prevPoll = process.env.QUOTA_POLL_SECONDS;
 		const prevFetch = globalThis.fetch;
-		process.env.EZOPD_STATE_DIR = stateDir;
+		process.env.AGENT_STATE_DIR = stateDir;
 		process.env.QUOTA_POLL_SECONDS = "0";
 		globalThis.fetch = (() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
 		extension({ on: (name: string, h: Handler) => handlers.set(name, h) } as any);
@@ -142,8 +142,8 @@ describe("plan-quota extension footer", () => {
 		const stop = () => {
 			handlers.get("session_shutdown")!({ reason: "quit" }, {});
 			globalThis.fetch = prevFetch;
-			if (prevDir === undefined) delete process.env.EZOPD_STATE_DIR;
-			else process.env.EZOPD_STATE_DIR = prevDir;
+			if (prevDir === undefined) delete process.env.AGENT_STATE_DIR;
+			else process.env.AGENT_STATE_DIR = prevDir;
 			if (prevPoll === undefined) delete process.env.QUOTA_POLL_SECONDS;
 			else process.env.QUOTA_POLL_SECONDS = prevPoll;
 		};

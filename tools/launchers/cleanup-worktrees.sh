@@ -11,11 +11,11 @@ With no arguments, preview cleanup using the current remote-tracking refs.
   --apply  Refresh remote-tracking refs and carry out cleanup.
   --help   Print usage.
 
-  AGENT_WORKTREES_DIR (or EZOPD_WORKTREES_DIR) sets the worktrees directory.
+  AGENT_WORKTREES_DIR sets the worktrees directory.
   Apply mode locks .cleanup-worktrees.lock in that directory.
   AGENT_STATE_DIR sets the state directory. Patches go in abandoned-patches/.
   AGENT_TOOLS_HOME selects the directory holding agent.env for shared settings.
-  AGENT_RUNTIME_DIR (or EZOPD_RUNTIME_DIR) locates run-records/ for live checks.
+  AGENT_RUNTIME_DIR locates run-records/ for live checks.
   REAP_KEEP_PROXY=1 preserves the portless proxy during worktree process checks.
 EOF
 }

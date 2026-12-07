@@ -90,7 +90,7 @@ test("publishes before and after URLs using the repository config", () => {
 });
 
 test("requires the repository config when only the legacy file is present", () => {
-	writeConfig("ezopd-r2-screenshots.env");
+	writeConfig("acme-r2-screenshots.env");
 	const result = run(["42", "after.png"]);
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toContain(join(dir, ".config", "test-repo", "r2-screenshots.env"));

@@ -1,4 +1,4 @@
-// Calendar operations shared by the digest and runs pane.
+// Calendar operations for the runs pane.
 export function shiftDate(date, days) {
 	return Temporal.PlainDate.from(date).add({ days }).toString()
 }
