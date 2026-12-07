@@ -1,4 +1,4 @@
-export type RunStatus = 'running' | 'done' | 'failed' | 'dead'
+export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'dead'
 
 export type Run = {
   dir: string

@@ -44,7 +44,7 @@ type $ = EngineInterface
 type Root = { dir: string; isPanel: boolean }
 type Tail = { lines: string[]; lastMessage: string }
 type Cached = { mtime: string; probe: Probe | null }
-type Probe = { run: Run; pid: string; hasDone: boolean; exitCode: string }
+type Probe = { run: Run; pid: string; queuePid: string; hasDone: boolean; exitCode: string }
 type NativeRun = { id: string; label: string; kind: string; status: Run['status'] }
 type Row = {
   key: string
@@ -70,6 +70,7 @@ const LIVE_WINDOW_MS = 24 * 3_600_000
 const MAX_ROWS = 30
 const TAIL_BYTES = 262_144
 const ACCENT = '#CBA6F7'
+const isLive = ({ status }: Pick<Run, 'status'>) => status === 'running' || status === 'queued'
 
 let prCache: PrCache = { key: '', files: new Map(), open: new Map() }
 type Board = { key: string; done: Set<number>; titles: Map<number, string> }
@@ -156,11 +157,12 @@ const DISCOVER_RUNS = String.raw`
 
 async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, sid: string): Promise<Probe | null> {
   const names = new Map(entries.map(entry => [entry.name, entry]))
-  if (!sid || !names.has('pid') || !names.has('owner-session')) return null
+  if (!sid || (!names.has('pid') && !names.has('queue-pid')) || !names.has('owner-session')) return null
   if (await readText($, `${dir}/owner-session`) !== sid) return null
   const field = (name: string) => (names.has(name) ? readText($, `${dir}/${name}`) : Promise.resolve(''))
-  const [pid, provider, model, start, end, exitCode, cwd, agent] = await Promise.all([
+  const [pid, queuePid, provider, model, start, end, exitCode, cwd, agent] = await Promise.all([
     field('pid'),
+    field('queue-pid'),
     field('provider'),
     field('model'),
     field('start-epoch'),
@@ -172,6 +174,7 @@ async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, si
   const lastMtime = Math.max(0, ...entries.map(entry => entry.mtimeMs))
   return {
     pid,
+    queuePid,
     hasDone: names.has('done'),
     exitCode,
     run: {
@@ -219,20 +222,24 @@ async function scanRuns($: $, options: PluginOptions, now: number, probes: Map<s
   }))
   for (const cached of probes.values()) if (cached.probe) found.push(cached.probe)
   // older runs without `done` read as dead: bounds the ps list and ignores reused pids
-  const recent = (one: Probe) => now - (one.run.startedAt ?? 0) <= LIVE_WINDOW_MS
-  const running: Run[] = []
+  const live: Run[] = []
   const done: Run[] = []
   for (const one of found) {
-    const run = { ...one.run, status: statusOf(one.hasDone, one.exitCode, recent(one) && alive.has(one.pid)) }
-    ;(run.status === 'running' ? running : done).push(run)
+    const { startedAt } = one.run
+    const pid = startedAt === null ? one.queuePid || one.pid : one.pid
+    const recent = startedAt === null || now - startedAt <= LIVE_WINDOW_MS
+    const status = statusOf(one.hasDone, one.exitCode, recent && alive.has(pid), startedAt !== null)
+    const run = { ...one.run, status }
+    ;(isLive(run) ? live : done).push(run)
   }
   const when = (run: Run) => run.endedAt ?? run.startedAt ?? 0
   done.sort((a, b) => when(b) - when(a))
-  running.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))
-  return [...running, ...done]
+  live.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))
+  return [...live, ...done]
 }
 
-function runElapsed(run: Run, now: number): string {
+function runElapsed(run: Run, now: number): string | undefined {
+  if (run.status === 'queued') return undefined
   return run.startedAt === null ? '?' : elapsed(((run.status === 'running' ? now : run.endedAt) ?? now) - run.startedAt)
 }
 
@@ -241,7 +248,7 @@ let diskTail: { key: string; tail: Tail } | null = null
 async function readTail($: $, run: Run): Promise<Tail> {
   const entries = new Map((await listDir($, run.dir)).map(entry => [entry.name, entry]))
   const log = entries.get('result.jsonl') ?? entries.get('stderr.log')
-  const message = run.status === 'running' ? undefined : entries.get('last-message') ?? entries.get('result.json')
+  const message = isLive(run) ? undefined : entries.get('last-message') ?? entries.get('result.json')
   const version = (entry?: FsEntry) => entry && [entry.name, entry.mtimeMs, entry.size]
   const key = JSON.stringify([run.dir, version(log), version(message)])
   if (diskTail?.key === key) return diskTail.tail
@@ -487,15 +494,13 @@ function rowsFor(runs: Run[], agents: AgentInfo[], now: number): Row[] {
   }
   const top = all.filter(row => !nested.has(row))
   // a finished worker with a running reviewer sorts with the running rows, never under a cap
-  const isLive = (row: Row) => isRunning(row) || row.children.some(isRunning)
-  const running = top.filter(isLive)
-  const finishedDisk = top.filter(row => row.diskRun && !isLive(row)).slice(0, RECENT_DONE)
-  const finishedNative = top.filter(row => !row.diskRun && !isLive(row)).slice(-RECENT_DONE).reverse()
+  const hasLiveRun = (row: Row) => isLive(row) || row.children.some(isLive)
+  const live = top.filter(hasLiveRun)
+  const finishedDisk = top.filter(row => row.diskRun && !hasLiveRun(row)).slice(0, RECENT_DONE)
+  const finishedNative = top.filter(row => !row.diskRun && !hasLiveRun(row)).slice(-RECENT_DONE).reverse()
   // MAX_ROWS caps the finished rows only: a running row is never dropped
-  return [...running, ...[...finishedDisk, ...finishedNative].slice(0, Math.max(0, MAX_ROWS - running.length))]
+  return [...live, ...[...finishedDisk, ...finishedNative].slice(0, Math.max(0, MAX_ROWS - live.length))]
 }
-
-const isRunning = (row: Row) => row.status === 'running'
 
 // The main checkout of the session's clone: its git common dir's parent.
 async function repoRoot($: $): Promise<string | null> {
@@ -644,7 +649,7 @@ const hex = (rgb: number) => `#${rgb.toString(16).padStart(6, '0')}`
 // the pane at its place.
 const CARD = { position: 'absolute', display: 'none', flexDirection: 'column', borderStyle: 'round', backgroundColor: '#2c2e3c', paddingX: 1 } as const
 
-const MARK = { running: '◐', done: '✓', failed: '✗', dead: '†' } as const
+const MARK = { queued: '◷', running: '◐', done: '✓', failed: '✗', dead: '†' } as const
 
 // boot-report writes the role marker after the session starts, so the pane waits for it a few ticks.
 const MANAGER_ROLE = /^pm-[a-z0-9]+-[a-z0-9]+$/
@@ -673,7 +678,7 @@ function selectedRow(rows: Row[], key: string | null): Row | null {
 function visibleRows(rows: Row[], open: string[]) {
   return rows.flatMap(row => {
     const capped = open.includes(row.key) ? row.children.slice(0, CHILD_CAP) : []
-    const live = isRunning(row) ? [] : row.children.filter(child => isRunning(child) && !capped.includes(child))
+    const live = row.status === 'running' ? [] : row.children.filter(child => isLive(child) && !capped.includes(child))
     const children = [...live, ...capped]
     return [{ row, isChild: false }, ...children.map(child => ({ row: child, isChild: true }))]
   })

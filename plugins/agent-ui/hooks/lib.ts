@@ -32,9 +32,10 @@ export function labelOf(dir: string, isPanel: boolean): string {
   return baseName(dir)
 }
 
-export function statusOf(hasDone: boolean, exitCode: string, isAlive: boolean): RunStatus {
+export function statusOf(hasDone: boolean, exitCode: string, isAlive: boolean, hasStarted: boolean): RunStatus {
   if (hasDone) return exitCode === '' || exitCode === '0' ? 'done' : 'failed'
-  return isAlive ? 'running' : 'dead'
+  if (!isAlive) return 'dead'
+  return hasStarted ? 'running' : 'queued'
 }
 
 export function epochMs(text: string): number | null {

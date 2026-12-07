@@ -1,9 +1,9 @@
 import { toBase64 } from './lib'
+import type { RunStatus } from '../types'
 
 // Provider avatars: 2 terminal cells wide, one row tall (a square on screen), a square RGBA
 // sprite (its frame's size, 16 or 32 pixels) filling the box. Every frame is encoded once, here.
 export type Avatar = 'claude' | 'gpt' | 'agy'
-export type Status = 'running' | 'done' | 'failed' | 'dead'
 export type Picture = { rgba: string; width: number; height: number }
 type Look = { run: Picture[]; done: Picture; failed: Picture }
 
@@ -261,9 +261,10 @@ const PICTURES = Object.fromEntries(
   }),
 ) as Record<Avatar, Look>
 
-export function avatarPicture(avatar: Avatar, status: Status, tick: number): Picture {
+export function avatarPicture(avatar: Avatar, status: RunStatus, tick: number): Picture {
   const look = PICTURES[avatar]
   if (status === 'running') return look.run[tick % look.run.length] as Picture
+  if (status === 'queued') return look.run[0] as Picture
   return status === 'done' ? look.done : look.failed
 }
 
