@@ -1,0 +1,67 @@
+import { afterAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "bgh-auto-merge-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const repo = join(dir, "repo");
+const bin = join(dir, "bin");
+const calls = join(dir, "calls");
+mkdirSync(bin);
+expect(spawnSync("git", ["init", "-q", "-b", "feat/x", repo]).status).toBe(0);
+writeFileSync(join(bin, "gh"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$CALLS"
+case "$1 $2" in
+	"pr create") printf '%s\\n' https://github.com/o/r/pull/7; exit "\${CREATE_RC:-0}" ;;
+	"pr view"|"pr list") [ -n "$DRAFT" ] || printf '%s\\n' https://github.com/o/r/pull/7 ;;
+	"pr merge") exit "\${MERGE_RC:-0}" ;;
+esac
+`);
+chmodSync(join(bin, "gh"), 0o755);
+
+const run = (args: string[], env: Record<string, string> = {}) => {
+	rmSync(calls, { force: true });
+	const r = spawnSync(join(import.meta.dir, "bgh"), args, {
+		cwd: repo,
+		env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "fixture", GIT_CONFIG_GLOBAL: "/dev/null", CALLS: calls, ...env },
+		encoding: "utf8",
+	});
+	let log: string[] = [];
+	try {
+		log = readFileSync(calls, "utf8").trim().split("\n");
+	} catch {}
+	return { ...r, log };
+};
+const merge = "pr merge --auto --merge https://github.com/o/r/pull/7";
+
+test("a ready PR from pr create or pr ready gets auto-merge", () => {
+	const created = run(["pr", "create", "--title", "t", "--body", "b"]);
+	expect(created.status).toBe(0);
+	expect(created.stdout).toBe("https://github.com/o/r/pull/7\n");
+	expect(created.log.slice(1)).toEqual(["pr list --head feat/x --state open --json url,isDraft -q [.[] | select(.isDraft | not) | .url][0] // empty", merge]);
+	expect(run(["pr", "create", "-H", "7", "--title", "Document the --draft flag"]).log[1]).toStartWith("pr list --head 7 ");
+
+	const ready = run(["pr", "ready", "-R", "o/r", "7"]);
+	expect(ready.status).toBe(0);
+	expect(ready.log.slice(1)).toEqual(["pr view 7 --repo o/r --json url,isDraft -q select(.isDraft | not) | .url", merge]);
+});
+
+test("drafts, undo, help and a failed command leave auto-merge off", () => {
+	expect(run(["pr", "create", "--draft", "--title", "t"]).log).toHaveLength(1);
+	expect(run(["pr", "create", "--help"]).log).toHaveLength(1);
+	expect(run(["pr", "ready", "7", "--undo"]).log).toHaveLength(1);
+	expect(run(["pr", "ready", "7"], { DRAFT: "1" }).log).not.toContain(merge);
+	const failed = run(["pr", "create", "--title", "t"], { CREATE_RC: "3" });
+	expect(failed.status).toBe(3);
+	expect(failed.log).toHaveLength(1);
+});
+
+test("a failed auto-merge warns and keeps the command's success", () => {
+	const r = run(["pr", "ready", "7"], { MERGE_RC: "1" });
+	expect(r.status).toBe(0);
+	expect(r.log).toContain(merge);
+	expect(r.stderr).toContain("auto-merge not enabled for https://github.com/o/r/pull/7");
+});

@@ -105,7 +105,7 @@ case "${1:-} ${2:-}" in
 			esac
 		fi
 		if [ "$2" = create ] && [ -n "$top" ]; then
-			runtime=${AGENT_RUNTIME_DIR:-${EZOPD_RUNTIME_DIR:-${TMPDIR:-/tmp}/agent-tools}}
+			runtime=${AGENT_RUNTIME_DIR:-${TMPDIR:-/tmp}/agent-tools}
 			for record in "$runtime"/run-records/*; do
 				lane=
 				matched=
@@ -148,6 +148,7 @@ run_logged() {
 		printf '%s\n' "$out" | grep -oE '"id": ?[0-9]+' | head -1 | grep -oE '[0-9]+'
 		printf '%s\n' "$out" | grep -xE '[0-9]{6,}'
 	} 2>/dev/null | sort -u >> "$BGH_SELF_LOG" || true
+	[ "$rc" -ne 0 ] || [ -z "$auto_merge" ] || enable_auto_merge
 	exit $rc
 }
 
@@ -173,6 +174,63 @@ case " $* " in
 		esac ;;
 esac
 
+ready_selector() {
+	shift 2
+	while [ "$#" -gt 0 ]; do
+		case $1 in
+			-R|--repo) shift ;;
+			-*) ;;
+			*) pr_selector=$1 ;;
+		esac
+		[ "$#" -eq 0 ] || shift
+	done
+}
+
+auto_merge=
+pr_selector=
+case "${1:-} ${2:-}" in
+	'pr create'|'pr ready')
+		auto_merge=$2
+		for a in "$@"; do
+			case $a in --draft|--draft=true|-d|--web|-w|--dry-run|--undo|--help|-h) auto_merge= ;; esac
+		done ;;
+esac
+case $auto_merge in
+	create)
+		pr_selector=$head
+		[ "$head" != HEAD ] || pr_selector=$(git symbolic-ref --quiet --short HEAD || true) ;;
+	ready)
+		pr_check_options "$@"
+		ready_selector "$@" ;;
+esac
+
+ready_pr_url() {
+	if [ "$auto_merge" = ready ]; then
+		"$real_gh" pr view ${pr_selector:+"$pr_selector"} ${pr_repo:+--repo "$pr_repo"} --json url,isDraft -q 'select(.isDraft | not) | .url'
+	elif [ -n "$pr_selector" ]; then
+		"$real_gh" pr list --head "$pr_selector" --state open ${pr_repo:+--repo "$pr_repo"} --json url,isDraft -q '[.[] | select(.isDraft | not) | .url][0] // empty'
+	else
+		return 1
+	fi
+}
+
+enable_auto_merge() {
+	if ! url=$(ready_pr_url < /dev/null 2>/dev/null); then
+		echo "bgh: cannot read the PR; auto-merge not enabled" >&2
+		return 0
+	fi
+	[ -n "$url" ] || return 0
+	"$real_gh" pr merge --auto --merge "$url" < /dev/null >&2 || echo "bgh: auto-merge not enabled for $url" >&2
+}
+
+run_real() {
+	[ -n "$auto_merge" ] || exec "$real_gh" "$@"
+	rc=0
+	"$real_gh" "$@" || rc=$?
+	[ "$rc" -ne 0 ] || enable_auto_merge
+	exit "$rc"
+}
+
 ensure_role_label() {
 	if [ -n "$role_label" ]; then
 		if ! "$real_gh" label create "$role_label" ${pr_repo:+--repo "$pr_repo"} >/dev/null 2>&1; then
@@ -188,12 +246,12 @@ ensure_role_label() {
 run_gh() {
 	ensure_role_label
 	[ -z "${BGH_SELF_LOG:-}" ] || run_logged "$@"
-	exec "$real_gh" "$@"
+	run_real "$@"
 }
 
 if [ -n "${GH_TOKEN:-}" ]; then
 	ensure_role_label
-	exec "$real_gh" "$@"
+	run_real "$@"
 fi
 git rev-parse --git-dir >/dev/null 2>&1 || exec "$real_gh" "$@"
 

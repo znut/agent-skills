@@ -28,11 +28,12 @@ case "$1 $2" in
 esac
 `);
 		chmodSync(gh, 0o755);
-		const run = (state: string, role = "pm-cc-platform") => spawnSync("bash", [link, role], {
+		const run = (state: string, role = "pm-cc-platform", path = dir) => spawnSync("bash", [link, role], {
 			cwd: checkout,
 			env: {
 				...process.env,
-				PATH: `${dir}:${process.env.PATH}`,
+				PATH: `${path}:${dir}:${process.env.PATH}`,
+				BGH_TOKEN_FILE: gh,
 				AGENT_STATE_DIR: state,
 				AGENT_TOOLS_HOME: dir,
 				GH_CONFIG_DIR: dir,
@@ -48,6 +49,13 @@ esac
 		expect(fromFile.status).toBe(0);
 		expect(fromFile.stdout).toContain(join(import.meta.dir, "watch/README.md"));
 		expect(fromFile.stdout).toContain("Configured handoff");
+		expect(fromFile.stdout).toContain("identity: test-bot (via gh)\n");
+		const shim = join(dir, "shim");
+		mkdirSync(shim);
+		symlinkSync(join(import.meta.dir, "bgh/bgh"), join(shim, "gh"));
+		const viaBgh = run("", "pm-cc-platform", shim);
+		expect(viaBgh.stdout).toContain("identity: test-bot (via bgh)\n");
+		expect(viaBgh.stdout).not.toContain("gh-wrapper");
 		mkdirSync(join(overridden, "comment-cursor"), { recursive: true });
 		mkdirSync(join(overridden, "gh-status/events"), { recursive: true });
 		writeFileSync(join(overridden, "comment-cursor/pm-cc-platform.json"), '{"last_seen":"2026-01-01T00:00:00.000Z"}');

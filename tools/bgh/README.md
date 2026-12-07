@@ -57,8 +57,8 @@ configured locally.
 On `pr create`, the run record for the checkout supplies the `lane:<lane>`
 and `role:<role>` labels. The launcher records the dispatcher's role in the
 `role` file. bgh creates the repository's role label when needed. Records live
-in `$AGENT_RUNTIME_DIR/run-records`; the runtime defaults to `$EZOPD_RUNTIME_DIR`
-or `${TMPDIR:-/tmp}/agent-tools`. A checkout without a matching run record gets
+in `$AGENT_RUNTIME_DIR/run-records`; the runtime defaults to
+`${TMPDIR:-/tmp}/agent-tools`. A checkout without a matching run record gets
 no automatic labels.
 
 ## Ready check
@@ -75,6 +75,15 @@ is never gated. The clone decides what ready needs, such as a green local
 gate result for the head and a review verdict naming it; bgh only holds the
 door. No shell parsing is involved, and a refusal is an ordinary command
 failure the agent reads and acts on.
+
+## Auto-merge
+
+After `pr create` without `--draft`, or `pr ready` without `--undo`, succeeds,
+bgh finds the PR and, when it is not a draft, runs
+`gh pr merge --auto --merge <url>` as the same identity. GitHub then merges
+once the branch rules pass, so the merge shows as that identity while the
+approval stays the merge decision. A failure of that step prints a warning and
+never changes the original command's result.
 
 ## Self-event log
 
