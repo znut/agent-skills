@@ -124,6 +124,19 @@ native_hook() {
 	disown
 }
 
+native_session_end() {
+	local input="$1" session reason record
+	session="${AGENT_OWNER_SESSION:-$(jq -r '.session_id // empty' <<< "$input")}"
+	reason="$(jq -r '.reason // empty' <<< "$input")"
+	[[ -n "$session" ]] || return 0
+	case "$reason" in prompt_input_exit | other | logout) ;; *) return 0 ;; esac
+	for record in "$RUN_RECORD_DIR"/*; do
+		[[ -f "$record/started" && ! -f "$record/done" ]] || continue
+		native_record_owned "$record" "$session" && touch "$record/done"
+	done
+	return 0
+}
+
 native_row() {
 	local input="$1" effort cursor seen=0 total prev_started prev_rev start_rev="" end_rev=""
 	cursor="$AGENT_STATE_DIR/model-runs.cursor/$agent_id"

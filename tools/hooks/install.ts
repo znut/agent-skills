@@ -31,6 +31,7 @@ const claude: Hooks = {
 	],
 	SubagentStart: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh", hooks: [modelRuns("subagent-start")] }],
 	SubagentStop: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh|reviewer", hooks: [modelRuns("subagent-stop")] }],
+	SessionEnd: [{ hooks: [modelRuns("session-end")] }],
 }
 const codexWatchGuard = command("bun --config=/dev/null --no-env-file", "hooks/codex-watch-guard.mjs", "watch-guard", 15)
 const codex: Hooks = {

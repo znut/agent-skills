@@ -89,6 +89,7 @@ test("user installer previews and merges harness settings, preserves existing ke
 		expect(merged.pluginConfigs).toEqual(claude.pluginConfigs)
 		expect(merged.hooks.PreToolUse[0]).toEqual(claude.hooks.PreToolUse[0])
 		expect(merged.hooks.Stop).toEqual([{ hooks: [claude.hooks.Stop[0].hooks[2]] }])
+		expect(JSON.stringify(merged.hooks.SessionEnd)).toContain("model-runs.sh' session-end")
 		expect(JSON.parse(readFileSync(codexFile, "utf8"))).toMatchObject({ description: "untouched", hooks: { Stop: expect.any(Array) } })
 		expect(JSON.parse(readFileSync(piFile, "utf8"))).toMatchObject({
 			defaultModel: "current", extensions: ["existing-extension", expect.stringContaining("pr-watch/index.ts")],
@@ -624,6 +625,39 @@ test("native hook matches the exact launcher prompt and writes one linked run wi
 		rmSync(w.root, { recursive: true, force: true })
 	}
 }, 20_000)
+
+test("SessionEnd marks only the ending session's started native records done and frees their slots", () => {
+	const w = fixture()
+	try {
+		const records = join(w.runtime, "run-records")
+		const native = (task: string, owner: string, started: boolean) => {
+			const record = join(records, task)
+			mkdirSync(record, { recursive: true })
+			writeFileSync(join(record, "native"), JSON.stringify({ agent: "worker-medium" }))
+			writeFileSync(join(record, "owner-session"), `${owner}\n`)
+			if (started) writeFileSync(join(record, "started"), "")
+			return record
+		}
+		const ending = native("ending-started", "ending", true)
+		const unstarted = native("ending-unstarted", "ending", false)
+		const live = native("live-other", "other", true)
+		const modelRuns = ["bash", join(tools, "launchers/model-runs.sh"), "session-end"]
+		const end = (reason: string) => w.run(modelRuns, JSON.stringify({ session_id: "ending", reason }))
+		const capacity = () => w.run(["bash", "-c", `source "$1" && source "$2" && count_workers && echo "$claude_live"`, "_",
+			join(tools, "worker-draw/state-dir.sh"), join(tools, "worker-draw/worker-caps.sh")]).stdout.trim()
+		expect(capacity()).toBe("3")
+		expect(end("clear").status).toBe(0)
+		expect(end("resume").status).toBe(0)
+		expect(existsSync(join(ending, "done"))).toBe(false)
+		expect(end("prompt_input_exit").status).toBe(0)
+		expect(existsSync(join(ending, "done"))).toBe(true)
+		expect(existsSync(join(unstarted, "done"))).toBe(false)
+		expect(existsSync(join(live, "done"))).toBe(false)
+		expect(capacity()).toBe("2")
+	} finally {
+		rmSync(w.root, { recursive: true, force: true })
+	}
+})
 
 test("exclude-native leaves native rows before the cut-off out of the draw and the backtest", () => {
 	const w = fixture()

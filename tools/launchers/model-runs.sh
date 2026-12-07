@@ -302,6 +302,10 @@ case "${1:-}" in
 		source "$here/model-runs-native.sh"
 		native_hook "$1" "$(cat)"
 		;;
+	session-end)
+		source "$here/model-runs-native.sh"
+		native_session_end "$(cat)"
+		;;
 	exclude-native)
 		exclude_native "${2:-}"
 		exit $?
@@ -313,6 +317,6 @@ case "${1:-}" in
 		else echo "Usage: model-runs.sh tl-return <branch> --reason bounce|stop|question" >&2; fi
 		;;
 	po_rework) if [[ -n "${2:-}" ]]; then manager_row po_rework "$2"; else echo "Usage: model-runs.sh po_rework <branch>" >&2; fi ;;
-	*) echo "Usage: model-runs.sh <child|review|tl-return|po_rework|native-prompt|subagent-start|subagent-stop|exclude-native> [arguments]" ;;
+	*) echo "Usage: model-runs.sh <child|review|tl-return|po_rework|native-prompt|subagent-start|subagent-stop|session-end|exclude-native> [arguments]" ;;
 esac
 exit 0
