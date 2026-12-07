@@ -37,6 +37,9 @@
  * {at, type, run, branch, workflow, sha?, minutes?, detail?}: main-red, main-green
  * (a red workflow's newest main run passed), ci-queued, ci-slow, host-strain. Fired run ids persist in state.json (ciFired); first
  * sight seeds them without emitting. ci.log rotates to ci.log.1 past CI_LOG_MAX_BYTES.
+ * A config's `releaseModule` (absolute path) names a module whose
+ * `pollRelease(config, prevState, headers)` returns `{events, state}` each cycle: the events
+ * (release-run, release-promoted, release-red, deploy-live) go to ci.log, the state into state.json.
  *
  * The comments payload fetch only runs on a detected change, and a
  * follow-up call's failure is caught locally so it never
@@ -111,6 +114,7 @@ type RepoConfig = {
 	tokenItem?: string
 	defaultBranch?: string
 	board?: { owner: string; projectNumber: number }
+	releaseModule?: string
 }
 
 type CheckCount = { state: string; count: number }
@@ -146,7 +150,7 @@ type PollState = {
 	ciFired?: Partial<Record<CiType, number[]>>
 	redWorkflows?: string[]
 	hostStrainAt?: string | null
-}
+} & Record<string, unknown>
 
 export type CiType = "main-red" | "main-green" | "ci-queued" | "ci-slow" | "host-strain"
 export type CiRun = { id: number; head_branch: string; head_sha?: string; name: string | null; status: string; conclusion: string | null; created_at: string; run_started_at?: string | null }
@@ -242,7 +246,7 @@ function sampleHost(): HostSample {
 }
 
 /** Rotate BEFORE appending: a full ci.log moves to ci.log.1, this cycle's events land in the fresh file. */
-export function appendCiEvents(eventsDir: string, events: CiEvent[]): void {
+export function appendCiEvents(eventsDir: string, events: Array<CiEvent | { at: string; type: string }>): void {
 	if (!events.length) return
 	const log = `${eventsDir}/ci.log`
 	if (existsSync(log) && statSync(log).size > CI_LOG_MAX_BYTES) renameSync(log, `${log}.1`)
@@ -713,6 +717,17 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 		console.error(`${new Date().toISOString()} [${config.name}] ci poll failed: ${e instanceof Error ? e.message : e}`)
 	}
 
+	let release: Record<string, unknown> = {}
+	if (config.releaseModule) {
+		try {
+			const result = await (await import(config.releaseModule)).pollRelease(config, prevState ?? {}, ghHeaders(token))
+			appendCiEvents(eventsDir, result.events)
+			release = result.state
+		} catch (e) {
+			console.error(`${new Date().toISOString()} [${config.name}] release poll failed: ${e instanceof Error ? e.message : e}`)
+		}
+	}
+
 	let prunedAt = prevState?.prunedAt ?? null
 	if (!prunedAt || Date.parse(prunedAt) < Date.now() - PRUNE_EVERY_MS) {
 		try {
@@ -723,7 +738,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 		}
 	}
 
-	const state: PollState = { fetchedAt, prs: prs.map((p) => p.number), commentCursors: nextCursors, boardUpdatedAt, issueCommentCursor, prunedAt, ...ci }
+	const state: PollState = { fetchedAt, prs: prs.map((p) => p.number), commentCursors: nextCursors, boardUpdatedAt, issueCommentCursor, prunedAt, ...ci, ...release }
 	await writeAtomic(stateFile, `${JSON.stringify(state, null, "\t")}\n`)
 }
 

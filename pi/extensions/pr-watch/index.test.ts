@@ -37,11 +37,11 @@ describe("pr-watch findings", () => {
 
 	it("carries the actor and the first line of a review body", () => {
 		const text = line("2026-12-02T06:10:00.000Z", "changes-requested", {
-			actor: "znut",
+			actor: "reviewer",
 			body: "Body is 17 lines; cap 15\nmore detail",
 		});
 
-		expect(findings("pr-99.log", text, { types, since: 0 })[0]?.detail).toBe("znut: Body is 17 lines; cap 15");
+		expect(findings("pr-99.log", text, { types, since: 0 })[0]?.detail).toBe("reviewer: Body is 17 lines; cap 15");
 	});
 
 	it("keeps only the PRs asked for, and skips files that are not PR logs", () => {

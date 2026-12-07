@@ -94,12 +94,6 @@ function failedJobs(runs: Run[], withRunner: boolean): string {
 	return ` [${parts.join(", ")}]`
 }
 
-function checksFailedDetail(sha: string): string {
-	const listed = ghJson<{ workflow_runs: Run[] }>(`repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=50`)
-	const runs = (listed?.workflow_runs ?? []).filter((run) => run.status !== "completed" || (run.conclusion && FAILED.has(run.conclusion)))
-	return failedJobs(runs, true)
-}
-
 function codexFinding(event: TimelineEvent): string {
 	const body = event.body ?? ""
 	const badge = /!\[(P\d) Badge\]/.exec(body)?.[1] ?? "finding"
@@ -115,6 +109,8 @@ function codexFinding(event: TimelineEvent): string {
 	const text = rest.length ? `${title}${/[.!?]$/.test(title) ? "" : "."} ${rest.join(" ")}` : title
 	return `codex ${badge} [${event.path ?? ""}:L${event.line ?? "?"}:${quote(cap(redact(text), FINDING_CHARS))}]`
 }
+
+const NOT_FOR_PM = new Set(["checks-success", "checks-failure", "checks-cancelled", "ready-stale"])
 
 export function timelineLines(source: string, number: string, input: string, bot: string, codexCursor = ""): string[] {
 	const id = `${source}:${number}`
@@ -132,7 +128,7 @@ export function timelineLines(source: string, number: string, input: string, bot
 		} catch {
 			continue
 		}
-		if (!event?.type) continue
+		if (!event?.type || NOT_FOR_PM.has(event.type)) continue
 		const actor = event.actor ?? "unknown"
 		if (event.type === "commented" && event.kind === "review-thread" && actor !== bot && !CODEX.test(actor)) {
 			const item = `${event.path ?? ""}:L${event.line ?? "?"}:${quote(cap(clean(event.body), COMMENT_CHARS))}`
@@ -172,19 +168,34 @@ export function timelineLines(source: string, number: string, input: string, bot
 		} else if (event.type === "approved") {
 			if (body) comment()
 		} else if (event.type === "changes-requested") out.push(`${id} ${actor} requests-changes${text}`)
-		else if (event.type === "checks-success") out.push(`${id} checks success ${sha9(event.sha)}`.trimEnd())
-		else if (event.type === "checks-cancelled") out.push(`${id} checks cancelled ${sha9(event.sha)}`.trimEnd())
-		else if (event.type === "checks-failure") out.push(`${id} checks failed ${sha9(event.sha)}`.trimEnd() + (event.sha ? checksFailedDetail(event.sha) : ""))
 		else out.push(`${id} ${event.type}${event.sha ? ` ${sha9(event.sha)}` : ""}`)
 	}
 	flush()
 	return capSources(out)
 }
 
+type CiLogEvent = {
+	type?: string; run?: number; branch?: string; workflow?: string; sha?: string
+	outcome?: string; built?: string[]; skipped?: string[]; reason?: string; channel?: string; target?: string
+}
+
+function releaseLine(event: CiLogEvent): string {
+	const reason = event.reason ? ` [${quote(cap(redact(event.reason), REASON_CHARS))}]` : ""
+	if (event.type === "release-promoted") return `release:${event.channel} promoted ${sha9(event.sha)}`
+	if (event.type === "release-red") return `release:${event.channel} red${reason}`
+	if (event.type === "deploy-live") return `deploy:${event.target} ${sha9(event.sha)} live`
+	if (event.outcome !== "published") return `release:${event.run} ${event.outcome}${reason}`
+	const apps = [event.built?.length && `built: ${event.built.join(",")}`, event.skipped?.length && `skipped: ${event.skipped.join(",")}`]
+		.filter(Boolean).join(" ")
+	return `release:${event.run} published ${sha9(event.sha)}${apps ? ` [${apps}]` : ""}`
+}
+
+const RELEASE_TYPES = new Set(["release-run", "release-promoted", "release-red", "deploy-live"])
+
 export function ciLogLines(lane: string, input: string): string[] {
 	const out: string[] = []
 	for (const raw of input.split("\n")) {
-		let event: { type?: string; run?: number; branch?: string; workflow?: string; sha?: string }
+		let event: CiLogEvent
 		try {
 			event = JSON.parse(raw)
 		} catch {
@@ -195,6 +206,7 @@ export function ciLogLines(lane: string, input: string): string[] {
 			const detail = event.run ? failedJobs([{ id: event.run, status: "completed", conclusion: "failure" }], false) : ""
 			out.push(`main:red${sha}${detail || (event.workflow ? ` [${quote(event.workflow)}]` : "")}`)
 		} else if (event.type === "main-green") out.push(`main:green${sha}`)
+		else if (lane === "platform" && RELEASE_TYPES.has(event.type ?? "")) out.push(releaseLine(event))
 		else if (lane === "platform" && event.type && event.type !== "host-strain") {
 			out.push(`ci:${event.type} ${event.branch ?? "?"} run ${event.run ?? "?"}`)
 		}

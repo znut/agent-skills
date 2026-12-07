@@ -22,7 +22,7 @@ tools/
                               (install on PATH like bgh:
                               ln -s ~/src/agent-skills/tools/boot-report.sh ~/.local/bin/boot-report;
                               skills call `boot-report <role>`)
-  worker-draw/                worker draw + run record shared by ez-opd and the pi subagent extension
+  worker-draw/                worker draw + run record shared by spawn-worker and the pi subagent extension
                               (worker-draw/README.md)
   launchers/                  worker launchers: spawn-worker, codex/agy/claude-child, model-runs,
                               worktree-create, cleanup-worktrees, heavy-slot (launchers/README.md)
@@ -52,8 +52,7 @@ GitHub activity, with `warm-snapshot/`, `gate/`, and `chains/` for sessions.
 Files keyed by [role](watch/README.md#role-names) survive session restarts:
 `session-bus/<role>-inbox/` (with `archive/`), `self-events/<role>.ids`,
 `comment-cursor/<role>.json`, `notes/<role>.md`, and `rules-read/<role>.stamp`.
-Use the paths reported by `boot-report` when resuming a role. Set
-`mailroom-channels.json` here to limit the channels that wake each role.
+Use the paths reported by `boot-report` when resuming a role.
 
 ## Config contract (`$AGENT_TOOLS_HOME/config/<name>.json`)
 
@@ -74,6 +73,7 @@ shows the shape (fill-me-in placeholders); copy it to
 | `defaultBranch` | gh-status | no (default `main`) | Branch for `main-red` in `events/ci.log`: fires when the newest completed run of a workflow on it failed |
 | `board.owner` | board-snapshot, gh-status board probe | yes, if using board-snapshot | GitHub org that owns the ProjectV2 board |
 | `board.projectNumber` | board-snapshot, gh-status board probe | yes, if using board-snapshot | ProjectV2 number (the `N` in `github.com/orgs/<org>/projects/N`) |
+| `releaseModule` | gh-status | no | Absolute path to a module exporting `pollRelease(config, prevState, headers)`, called each cycle; it returns `{events, state}`: the events (`release-run`, `release-promoted`, `release-red`, `deploy-live`, shapes in [EVENTS.md](watch/EVENTS.md)) append to `events/ci.log`, the state persists in `state.json`. The module reads any other fields it needs from the same config |
 
 `gh-status` reads **every** `$AGENT_TOOLS_HOME/config/*.json` each poll cycle
 and polls all of them in one process (one 40s loop, one GraphQL request per
@@ -93,7 +93,8 @@ when that stamp moves — agents read the board file with zero API calls).
   checks-success, checks-failure, checks-cancelled, approved, changes-requested, commented,
   ready-stale, conflict. One watcher per PR sees every event.
 - `events/ci.log` — repo CI health, JSONL `{at, type, run, branch, workflow,
-  minutes?, detail?}`: main-red, ci-queued, ci-slow, host-strain. Past 256 KiB it rotates to
+  minutes?, detail?}`: main-red, ci-queued, ci-slow, host-strain; with `releaseModule`
+  set, also the module's release-run, release-promoted, release-red and deploy-live. Past 256 KiB it rotates to
   `ci.log.1` (replacing any older one) and a fresh `ci.log` starts. A line-cursor consumer sees the
   shrunk file as a reset; events appended since its last read can be in `ci.log.1`.
 - `events/pr-<n>.merged` — marker, for watchers that key on a path
@@ -158,5 +159,5 @@ with a valid `tokenItem` or `tokenFile` — they make live GitHub calls.
 
 The [launcher installer](launchers/README.md) links the
 [lane watcher](watch/README.md), [pane commands](pane/README.md),
-[guards](hooks/README.md), and [daily summary and mailroom](ops/README.md).
+and [guards](hooks/README.md).
 The [hook installer](hooks/README.md) merges their wiring into user settings.

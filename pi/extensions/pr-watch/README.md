@@ -4,7 +4,7 @@ Reports events for PRs owned by this session role, without polling:
 
 ```
 pr-watch: #8318 checks-failure
-pr-watch: #8320 changes-requested — znut: Body is 17 lines; cap 15
+pr-watch: #8320 changes-requested — reviewer: Body is 17 lines; cap 15
 ```
 
 A merge, a CI failure, a review asking for changes, or a ready PR gone stale

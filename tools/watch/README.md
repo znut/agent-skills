@@ -30,20 +30,6 @@ pending events and cursors in `$AGENT_STATE_DIR/codex-watch` and locks under
 Name PM sessions `pm-<harness>-<lane>`. Use the short harness name
 (`cc`, `pi`, `cd`, `op`, or `ag`) and the assigned lane.
 
-One-time state rename, before the sessions restart on the new names (merge the
-files when both exist):
-
-| Old | New |
-| --- | --- |
-| `session-bus/pm-inbox` | `session-bus/pm-cc-product-inbox` |
-| `session-bus/tl-product-inbox` | `session-bus/pm-cc-product-inbox` |
-| `session-bus/tl-platform-inbox` | `session-bus/pm-cc-platform-inbox` |
-| `notes/pm.md`, `notes/tl-product.md` | `notes/pm-cc-product.md` |
-| `notes/tl-platform.md` | `notes/pm-cc-platform.md` |
-| `rules-read/` and `comment-cursor/` files, same pattern | same pattern |
-| `mailroom-cursors/pm.cursor`, `tl-product.cursor`, `tl-platform.cursor` | `mailroom-cursors/pm-cc-product.cursor`, `pm-cc-platform.cursor` |
-| `mailroom-channels.json` keys `pm`, `tl-product`, `tl-platform` | `pm-cc-product`, `pm-cc-platform` |
-
 | Optional variable | Purpose |
 | --- | --- |
 | `AGENT_WATCH_LANE_MAX_WAIT` | Shorten the wait in seconds for smoke tests. |
