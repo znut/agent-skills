@@ -44,7 +44,7 @@ acquire_draw_lock() {
 				continue
 			fi
 		fi
-		[[ "$waited" -lt 10 ]] || { echo "worker-caps: draw lock stuck (holder pid ${holder:-?})" >&2; return 1; }
+		[[ "$waited" -lt "${DRAW_LOCK_WAIT:-120}" ]] || { echo "worker-caps: draw lock stuck (holder pid ${holder:-?})" >&2; return 1; }
 		sleep 1
 		waited=$((waited + 1))
 	done
@@ -253,6 +253,7 @@ queued_child_main() {
 			return
 		fi
 		release_draw_lock
-		sleep 5
+		# 15 s keeps several queued pollers from holding the lock for a new spawn most of the time
+		sleep 15
 	done
 }
