@@ -250,7 +250,7 @@ export function parseDrawOutput(out: string): { spec: ModelSpec; why: string } {
 	return { spec: parseModelSpec(`${CELL_PROVIDER[m[1]]}/${m[2]}:${m[3]}`), why: why.trim() };
 }
 
-/** The `--provider` of `record.sh` (as ez-opd's codex child names it), or null for a provider it does not know. */
+/** The `--provider` of `record.sh` (as the codex child names it), or null for a provider it does not know. */
 export function recordProvider(spec: ModelSpec, role: "worker" | "reviewer"): string | null {
 	if (spec.provider === "anthropic") return "claude";
 	if (spec.provider === "openai-codex") return role === "reviewer" ? "codex" : "openai";
@@ -301,7 +301,7 @@ export function buildProcessRow(i: ProcessRowInput): Record<string, unknown> | n
 	};
 }
 
-/** `git diff --shortstat` text to the `diff` object of a review row (ez-opd's `review_row`); null when empty. */
+/** `git diff --shortstat` text to the `diff` object of a review row (`model-runs review`); null when empty. */
 export function parseShortstat(text: string): { files: number; insertions: number; deletions: number } | null {
 	if (!text.trim()) return null;
 	const n = (re: RegExp) => Number.parseInt(text.match(re)?.[1] ?? "0", 10);
@@ -310,7 +310,7 @@ export function parseShortstat(text: string): { files: number; insertions: numbe
 
 export interface ReviewRowInput {
 	ts?: Date;
-	/** worktree directory name, as ez-opd's `basename $(git rev-parse --show-toplevel)` */
+	/** worktree directory name, as `basename $(git rev-parse --show-toplevel)` */
 	task: string;
 	branch: string;
 	sha: string;
@@ -323,7 +323,7 @@ export interface ReviewRowInput {
 	diff: { files: number; insertions: number; deletions: number } | null;
 }
 
-/** A `kind: "review"` model-runs row in the format of ez-opd's `review_row` (scripts/lib/model-runs.sh). */
+/** A `kind: "review"` model-runs row in the format of `model-runs review`. */
 export function buildReviewRow(i: ReviewRowInput): Record<string, unknown> {
 	return {
 		ts: (i.ts ?? new Date()).toISOString().replace(/\.\d+Z$/, "Z"),

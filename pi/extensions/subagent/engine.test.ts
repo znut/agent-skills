@@ -210,23 +210,23 @@ describe("skills", () => {
 });
 
 describe("run rows", () => {
-	test("a pi first-review PASS scores like the same rows from ez-opd", () => {
+	test("a pi first-review PASS scores like the same rows from model-runs review", () => {
 		const bandit = path.resolve(import.meta.dir, "../../../tools/worker-draw/bandit.mjs");
 		const ts = new Date().toISOString().replace(/\.\d+Z$/, "Z");
 		const scores = (rows: unknown[]) => {
 			const state = fs.mkdtempSync(path.join(os.tmpdir(), "pi-review-row-"));
 			fs.writeFileSync(path.join(state, "model-runs.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 			return execFileSync("bun", [bandit, "scores", "--class", "backend", "ant:claude-haiku-5-5@high"], {
-				env: { ...process.env, AGENT_STATE_DIR: state, EZOPD_STATE_DIR: "", AGENT_DRAW_SEED: "s" },
+				env: { ...process.env, AGENT_STATE_DIR: state, AGENT_DRAW_SEED: "s" },
 				encoding: "utf-8",
 			});
 		};
 		const run = { ts, kind: "run", task: "t", branch: "feat/x", task_class: "backend", task_size: "s", role: "worker", agent: "worker", provider: "ant", model: "claude-haiku-5-5", effort: "high", wall_s: 10, exit: 0, status: "finished" };
-		// what ez-opd's review_row writes for one reviewed commit with a PASS
-		const ezopd = { ts, kind: "review", task: "x", branch: "feat/x", task_class: "backend", task_size: "s", ticket: null, sha: "abc", rounds: 1, blocks: 0, diff: { files: 2, insertions: 5, deletions: 1 } };
+		// what `model-runs review` writes for one reviewed commit with a PASS
+		const reviewRow = { ts, kind: "review", task: "x", branch: "feat/x", task_class: "backend", task_size: "s", ticket: null, sha: "abc", rounds: 1, blocks: 0, diff: { files: 2, insertions: 5, deletions: 1 } };
 		const pi = buildReviewRow({ ts: new Date(ts), task: "x", branch: "feat/x", sha: "abc", taskClass: "backend", size: "S", ticket: null, rounds: 1, blocks: 0, diff: parseShortstat(" 2 files changed, 5 insertions(+), 1 deletion(-)") });
-		expect(pi).toEqual(ezopd);
-		expect(scores([run, pi])).toBe(scores([run, ezopd]));
+		expect(pi).toEqual(reviewRow);
+		expect(scores([run, pi])).toBe(scores([run, reviewRow]));
 		const noReview = scores([run]);
 		expect(scores([run, pi])).not.toBe(noReview);
 	});

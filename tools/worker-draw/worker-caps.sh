@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 readonly NATIVE_STALE_DAYS=3
 readonly NATIVE_LAUNCH_DAYS=0.0104
-readonly DRAW_LOCK="${AGENT_RUNTIME_DIR:-${EZOPD_RUNTIME_DIR:-}}/spawn-worker-draw.lock"
+readonly DRAW_LOCK="${AGENT_RUNTIME_DIR:-}/spawn-worker-draw.lock"
 
 load_heavy_slots() {
 	local file="${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/worker-caps.json"
@@ -76,7 +76,7 @@ reap_run_tree() {
 }
 
 worker_owner_session() {
-	printf '%s\n' "${AGENT_OWNER_SESSION:-${EZOPD_OWNER_SESSION:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-${PI_SESSION_ID:-}}}}}"
+	printf '%s\n' "${AGENT_OWNER_SESSION:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-${PI_SESSION_ID:-}}}}"
 }
 
 register_worker_out() {

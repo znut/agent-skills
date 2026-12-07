@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `append` below is copied from ez-opd's scripts/lib/model-runs.sh.
+# `append` below is copied from a product repo's scripts/lib/model-runs.sh.
 
 set -uo pipefail
 

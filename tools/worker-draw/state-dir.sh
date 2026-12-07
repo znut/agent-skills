@@ -22,23 +22,17 @@ export AGENT_STATE_DIR="$_state_dir_cfg"
 export AGENT_GH_STATUS_DIR="$AGENT_STATE_DIR/gh-status"
 export AGENT_SESSION_BUS_DIR="$AGENT_STATE_DIR/session-bus"
 export AGENT_SELF_EVENTS_DIR="$AGENT_STATE_DIR/self-events"
-export EZOPD_STATE_DIR="$AGENT_STATE_DIR"
-export EZOPD_GH_STATUS_DIR="$AGENT_GH_STATUS_DIR"
-export EZOPD_SESSION_BUS_DIR="$AGENT_SESSION_BUS_DIR"
-export EZOPD_SELF_EVENTS_DIR="$AGENT_SELF_EVENTS_DIR"
-AGENT_WORKTREES_DIR="${AGENT_WORKTREES_DIR:-${EZOPD_WORKTREES_DIR:-}}"
+AGENT_WORKTREES_DIR="${AGENT_WORKTREES_DIR:-}"
 if [ -z "$AGENT_WORKTREES_DIR" ] && _state_dir_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
 	_state_dir_primary=$(dirname "$_state_dir_common")
 	AGENT_WORKTREES_DIR="$_state_dir_primary-worktrees"
 fi
 export AGENT_WORKTREES_DIR
-export EZOPD_WORKTREES_DIR="$AGENT_WORKTREES_DIR"
 unset _state_dir_common _state_dir_primary
 unset _state_dir_file _state_dir_cfg _state_dir_line
 
 _state_dir_tmp="${TMPDIR:-/tmp}"
-export AGENT_RUNTIME_DIR="${AGENT_RUNTIME_DIR:-${EZOPD_RUNTIME_DIR:-${_state_dir_tmp%/}/agent-tools}}"
-export EZOPD_RUNTIME_DIR="$AGENT_RUNTIME_DIR"
+export AGENT_RUNTIME_DIR="${AGENT_RUNTIME_DIR:-${_state_dir_tmp%/}/agent-tools}"
 unset _state_dir_tmp
 export RUN_RECORD_DIR="$AGENT_RUNTIME_DIR/run-records"
 run_record_for() { printf '%s/%s\n' "$RUN_RECORD_DIR" "$1"; }

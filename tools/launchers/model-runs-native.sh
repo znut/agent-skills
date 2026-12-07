@@ -1,3 +1,19 @@
+# shellcheck disable=SC2016 # jq program, not shell
+readonly NATIVE_FINAL='
+	[.[] | select(.type == "assistant") | {id: .message.id, content: (.message.content | if type == "string" then [{type: "text", text: .}] else . end)}] as $lines
+	| [$lines[].content[]? | select(.type == "tool_use" and .name == "SubagentHandback") | .input.message | strings | select(. != "")] as $handbacks
+	| [$lines[] | {id, text: ([.content[]? | select(.type == "text") | .text | strings] | join("\n"))} | select(.text != "")]
+	| reduce .[] as $m ([]; if length > 0 and $m.id != null and .[-1].id == $m.id then .[-1].text += "\n" + $m.text else . + [$m] end)
+	| {final: (($handbacks | last) // last.text // ""), handback: ($handbacks | length > 0)}'
+
+native_paused() {
+	[[ "$2" != true ]] && ! grep -q '^status:' <<< "$1"
+}
+
+native_status() {
+	native_paused "$2" "$3" || return_status "$1" "$2"
+}
+
 reap_native_tree() {
 	local reaper="$here/reap-worktree.sh"
 	[[ -f "$reaper" ]] || return 0
@@ -77,7 +93,7 @@ native_hook() {
 	prompt="$(jq -r . <<< "$prompt_json")"
 	if [[ "$agent_type" == worker-* && -n "$session" ]]; then
 		for candidate in "$RUN_RECORD_DIR"/*; do
-			[[ "$event" == subagent-start || ! -f "$candidate/done" ]] || continue
+			[[ "$event" == subagent-start || ! -f "$candidate/done" || "$(read_file "$candidate/agent-id")" == "$agent_id" ]] || continue
 			native_record_owned "$candidate" "$session" || continue
 			jq -ej . <<< "$prompt_json" | native_record_matches "$candidate" "$agent_type" || continue
 			candidate_started="$(read_file "$candidate/start-ms")"
@@ -85,6 +101,7 @@ native_hook() {
 				| ((.second + "Z" | fromdateiso8601) * 1000) + (((.ms // "") + "000")[:3] | tonumber)) // 0' <<< "$first")"
 			[[ ! "$candidate_started" =~ ^[0-9]+$ ]] || (( timestamp >= candidate_started )) || continue
 			record="$candidate"
+			printf '%s\n' "$agent_id" > "$record/agent-id"
 			started="$candidate_started"
 			task="${record##*/}"
 			meta="$(read_file "$record/native")"
@@ -133,10 +150,12 @@ native_row() {
 	if [[ -z "$record" ]] && sha="$(grep -oE '\b[0-9a-f]{40}\b' <<< "$prompt" | head -n1)" && [[ -n "$sha" ]]; then
 		branch="$(branch_at "${hook_cwd:-.}" "$sha")"
 	fi
-	local final status
-	final="$(tail -n "+$((seen + 1))" "$transcript" | head -n "$((total - seen))" | jq -rn '[inputs | select(.type == "assistant") | .message.content
-		| if type == "string" then . else map(.text? // empty) | join("\n") end | select(. != "")] | last // ""' 2>/dev/null)"
-	status="$(return_status "$agent_type" "$final")"
+	local result final handback status
+	result="$(tail -n "+$((seen + 1))" "$transcript" | head -n "$((total - seen))" | jq -sc "$NATIVE_FINAL" 2>/dev/null)"
+	final="$(jq -r '.final // ""' <<< "$result")"
+	handback="$(jq -r '.handback // false' <<< "$result")"
+	status="$(native_status "$agent_type" "$final" "$handback")"
+	native_paused "$final" "$handback" || ended=true
 	local question="" row
 	[[ "$status" != blocked ]] || ! open_question "$final" || question=true
 	row="$(tail -n "+$((seen + 1))" "$transcript" | head -n "$((total - seen))" \
@@ -171,7 +190,7 @@ native_row() {
 }
 
 native_locked() {
-	local lock waited=0 holder start
+	local lock waited=0 holder start ended=""
 	lock="$AGENT_STATE_DIR/model-runs.cursor/$agent_id.lock"
 	mkdir -p "$(dirname "$lock")"
 	until mkdir "$lock" 2>/dev/null; do
@@ -189,7 +208,7 @@ native_locked() {
 	done
 	sh -c 'echo "$PPID"; ps -o lstart= -p "$PPID"' > "$lock/pid"
 	native_row "$1"
-	if [[ -n "$record" && ! -f "$record/done" && "$(read_file "$record/start-ms")" == "$started" ]] && touch "$record/done"; then
+	if [[ -n "$ended" && -n "$record" && ! -f "$record/done" && "$(read_file "$record/start-ms")" == "$started" ]] && touch "$record/done"; then
 		[[ -z "$worktree" ]] || reap_native_tree "$worktree"
 	fi
 	rm -rf "$lock"

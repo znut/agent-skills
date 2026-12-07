@@ -127,9 +127,11 @@ const fromAgyUsage = (envelope) => {
 		const window = (name) => {
 			const bucket = group?.buckets?.find((b) => b.window === name)
 			if (typeof bucket?.remaining_fraction !== "number") return null
+			const parsed = bucket.reset_time ? Date.parse(bucket.reset_time) : 0
+			if (Number.isNaN(parsed)) return null
 			const result = {
 				used: 100 * (1 - bucket.remaining_fraction),
-				reset: bucket.reset_time ? Math.floor(Date.parse(bucket.reset_time) / 1000) : null,
+				reset: Math.floor(parsed / 1000) || null,
 			}
 			return validAgyWindow(result) ? result : null
 		}
@@ -153,8 +155,8 @@ const afterQuotaStops = (snapshot, at, state) => {
 }
 
 const fromAgy = (env) => {
-	const state = env.AGENT_STATE_DIR || env.EZOPD_STATE_DIR || agentStateDir(env)
-	const file = env.EZOPD_QUOTA_AGY_FILE ?? (state && join(state, "providers/agy-quota.json"))
+	const state = env.AGENT_STATE_DIR || agentStateDir(env)
+	const file = env.AGENT_QUOTA_AGY_FILE ?? (state && join(state, "providers/agy-quota.json"))
 	const at = Math.floor(Date.now() / 1000)
 	try {
 		const cached = JSON.parse(readFileSync(file ?? "", "utf8"))
@@ -189,10 +191,10 @@ const fromAgy = (env) => {
 
 export const quotaSnapshot = (provider, env = process.env) => {
 	if (provider === "native") {
-		const file = env.EZOPD_QUOTA_CLAUDE_FILE ?? join(env.AGENT_STATE_DIR || env.EZOPD_STATE_DIR || "", "providers/claude-quota.json")
+		const file = env.AGENT_QUOTA_CLAUDE_FILE ?? join(env.AGENT_STATE_DIR || agentStateDir(env) || "", "providers/claude-quota.json")
 		return fromClaude(file)
 	}
-	if (provider === "gpt") return fromOpenAI(env.EZOPD_QUOTA_CODEX_DIR ?? join(env.HOME ?? "", ".codex/sessions"))
+	if (provider === "gpt") return fromOpenAI(env.AGENT_QUOTA_CODEX_DIR ?? join(env.HOME ?? "", ".codex/sessions"))
 	if (provider === "agy") return fromAgy(env)
 	return null
 }

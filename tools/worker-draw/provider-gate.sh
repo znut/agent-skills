@@ -53,7 +53,7 @@ provider_available() {
 }
 
 # oai and gem are runnable iff the caller listed them in --providers (DRAW_PROVIDERS,
-# comma list). Unset: no check (ez-opd will pass its own checks' results).
+# comma list). Unset: no check (the caller passes its own checks' results).
 provider_listed() {
 	[[ -z "${DRAW_PROVIDERS+x}" ]] && return 0
 	case ",$DRAW_PROVIDERS," in *",$1,"*) return 0 ;; *) return 1 ;; esac

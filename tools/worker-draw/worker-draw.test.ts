@@ -8,7 +8,7 @@ const here = import.meta.dir;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "worker-draw-"));
 
 function env(state: string, runtime: string, extra: Record<string, string> = {}) {
-	return { ...process.env, AGENT_STATE_DIR: state, EZOPD_STATE_DIR: "", AGENT_RUNTIME_DIR: runtime, EZOPD_RUNTIME_DIR: "", AGENT_TOOLS_HOME: runtime, ...extra };
+	return { ...process.env, AGENT_STATE_DIR: state, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: runtime, ...extra };
 }
 
 const bash = (script: string, e: NodeJS.ProcessEnv, args: string[] = []) =>
@@ -153,6 +153,60 @@ describe("quota recovery", () => {
 	});
 });
 
+describe("provider-quota.mjs", () => {
+	test("stores an unused agy pool with an epoch-0 reset as 0% and no reset", () => {
+		const state = tmp();
+		const bin = tmp();
+		const bucket = (window: string, remaining: number, reset: string) => ({ window, remaining_fraction: remaining, reset_time: reset });
+		const usage = {
+			command: {
+				data: {
+					groups: [
+						{ name: "Gemini Models", buckets: [bucket("5h", 0.5, "2099-01-01T00:00:00Z"), bucket("weekly", 0.8, "2099-01-02T00:00:00Z")] },
+						{ name: "Claude and GPT models", buckets: [bucket("5h", 1, "1970-01-01T00:00:00Z"), bucket("weekly", 1, "1970-01-01T00:00:00Z")] },
+					],
+				},
+			},
+		};
+		fs.writeFileSync(path.join(bin, "agy"), `#!/bin/sh\ncat <<'J'\n${JSON.stringify(usage)}\nJ\n`, { mode: 0o755 });
+		const r = spawnSync("bun", [path.join(here, "provider-quota.mjs"), "agy"], {
+			env: env(state, tmp(), { PATH: `${bin}:${process.env.PATH}` }),
+			cwd: os.tmpdir(),
+			encoding: "utf-8",
+		});
+		expect(r.status).toBe(0);
+		const cached = JSON.parse(fs.readFileSync(path.join(state, "providers/agy-quota.json"), "utf-8"));
+		expect(cached.groups.claude).toEqual({ five: { used: 0, reset: null }, week: { used: 0, reset: null } });
+		expect(cached.groups.gemini.five.used).toBe(50);
+	});
+
+	test("drops an agy pool whose reset_time cannot be read", () => {
+		const state = tmp();
+		const bin = tmp();
+		const bucket = (window: string, reset: string) => ({ window, remaining_fraction: 0.5, reset_time: reset });
+		const usage = {
+			command: {
+				data: {
+					groups: [
+						{ name: "Gemini Models", buckets: [bucket("5h", "2099-01-01T00:00:00Z"), bucket("weekly", "2099-01-02T00:00:00Z")] },
+						{ name: "Claude and GPT models", buckets: [bucket("5h", "invalid"), bucket("weekly", "invalid")] },
+					],
+				},
+			},
+		};
+		fs.writeFileSync(path.join(bin, "agy"), `#!/bin/sh\ncat <<'J'\n${JSON.stringify(usage)}\nJ\n`, { mode: 0o755 });
+		const r = spawnSync("bun", [path.join(here, "provider-quota.mjs"), "agy"], {
+			env: env(state, tmp(), { PATH: `${bin}:${process.env.PATH}` }),
+			cwd: os.tmpdir(),
+			encoding: "utf-8",
+		});
+		expect(r.status).toBe(0);
+		const cached = JSON.parse(fs.readFileSync(path.join(state, "providers/agy-quota.json"), "utf-8"));
+		expect(cached.groups.claude).toBeUndefined();
+		expect(cached.groups.gemini.five.used).toBe(50);
+	});
+});
+
 describe("record.sh", () => {
 	test("append writes one JSON row to model-runs.jsonl", () => {
 		const state = tmp();
@@ -181,35 +235,33 @@ describe("record.sh", () => {
 	const live = (e: NodeJS.ProcessEnv) =>
 		spawnSync("bash", ["-c", `source "${here}/state-dir.sh"; source "${here}/worker-caps.sh"; count_workers; echo "$claude_live"`], { env: e, cwd: os.tmpdir(), encoding: "utf-8" }).stdout.trim();
 
-	test("record.sh uses the generic runtime default and accepts both runtime overrides", () => {
+	test("record.sh uses the generic runtime default and accepts a runtime override", () => {
 		const state = tmp();
 		const runtime = tmp();
 		const e = env(state, "", { TMPDIR: runtime + "/" });
 		const run = (overrides: Record<string, string>) => bash("record.sh", { ...e, ...overrides }, ["path", "worker"]).stdout.trim();
 		expect(run({})).toBe(path.join(runtime, "agent-tools/run-records/worker"));
-		expect(run({ EZOPD_RUNTIME_DIR: runtime })).toBe(path.join(runtime, "run-records/worker"));
-		expect(run({ AGENT_RUNTIME_DIR: runtime, EZOPD_RUNTIME_DIR: state })).toBe(path.join(runtime, "run-records/worker"));
+		expect(run({ AGENT_RUNTIME_DIR: runtime })).toBe(path.join(runtime, "run-records/worker"));
 	});
 
-	test("state-dir exports matching generic and legacy paths", () => {
+	test("state-dir exports the derived paths", () => {
 		const state = tmp();
 		const runtime = tmp();
 		const result = spawnSync("bash", ["-euc", `
 			source "$1"
 			for suffix in STATE_DIR WORKTREES_DIR GH_STATUS_DIR RUNTIME_DIR SESSION_BUS_DIR SELF_EVENTS_DIR; do
 				generic=AGENT_$suffix
-				legacy=EZOPD_$suffix
-				[ -n "\${!generic}" ] && [ "\${!generic}" = "\${!legacy}" ] || exit 1
+				[ -n "\${!generic}" ] || exit 1
 			done
 			printf '%s\n' "$AGENT_WORKTREES_DIR"
-		`, "bash", path.join(here, "state-dir.sh")], { env: env(state, runtime, { AGENT_WORKTREES_DIR: state, EZOPD_WORKTREES_DIR: runtime }), encoding: "utf8" });
+		`, "bash", path.join(here, "state-dir.sh")], { env: env(state, runtime, { AGENT_WORKTREES_DIR: state }), encoding: "utf8" });
 		expect(result.status).toBe(0);
 		expect(result.stdout.trim()).toBe(state);
 	});
 
-	test("start writes a record worker-caps counts under a legacy runtime; finish appends the row once and marks done", () => {
+	test("start writes a record worker-caps counts under a set runtime; finish appends the row once and marks done", () => {
 		const state = tmp();
-		const e = env(state, "", { EZOPD_RUNTIME_DIR: tmp() });
+		const e = env(state, tmp());
 		const child = spawn("sleep", ["30"]);
 		try {
 			const dir = bash("record.sh", e, ["path", "t1"]).stdout.trim();

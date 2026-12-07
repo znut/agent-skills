@@ -1024,7 +1024,7 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 	let reviews = 0;
 	let blocks = 0;
 	let firstReview: FirstReview = null;
-	const reviewedShas = new Map<string, boolean>(); // reviewed commit -> any BLOCK on it, as ez-opd counts rounds/blocks per commit
+	const reviewedShas = new Map<string, boolean>(); // reviewed commit -> any BLOCK on it, as model-runs review counts rounds/blocks per commit
 	let tip = wt.base;
 	let prUrl: string | null = null;
 	const reviewLog: { round: number; verdict: string | null; findings: string }[] = [];
@@ -1083,7 +1083,7 @@ function startManaged(pi: ExtensionAPI, ctx: any, params: ManagedParams): Manage
 			firstReview ??= v.verdict;
 			reviewedShas.set(tip, (reviewedShas.get(tip) ?? false) || v.verdict === "block");
 			try {
-				// the row ez-opd's review_row writes: rounds = reviewed commits, blocks = BLOCK verdicts among them
+				// the row model-runs review writes: rounds = reviewed commits, blocks = BLOCK verdicts among them
 				recordRow(
 					root,
 					buildReviewRow({

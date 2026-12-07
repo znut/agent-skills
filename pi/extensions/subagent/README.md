@@ -99,7 +99,7 @@ the task id. Each phase shows as a child row in the widget.
 ### Draw and run log
 
 Both are [`tools/worker-draw`](../../../tools/worker-draw/README.md), shared with
-ez-opd's `spawn-worker.sh`: `draw.sh --class C --size S` prints the drawn cell and
+`spawn-worker`: `draw.sh --class C --size S` prints the drawn cell and
 the why; the engine maps `ant:` to `anthropic/` and `oai:` to `openai-codex/`.
 The task class (`class`: `docs|tooling|ui|backend|schema`, default `tooling`) is a
 `spawn_agent` parameter. When a worker or reviewer process starts the engine
@@ -109,7 +109,7 @@ and on exit `record.sh finish` appends one row for that process to
 The old `draw` config key, `PI_SUBAGENT_RUNS` and
 `~/.pi/agent/subagents/runs.jsonl` are gone. An explicit `model` skips the draw
 is still recorded when its provider is `anthropic` or `openai-codex`, and not otherwise.
-After each reviewer verdict it also appends a `kind:review` row (rounds, blocks, diff) in the format of ez-opd's `review_row`, so a first-review PASS scores as a pass.
+After each reviewer verdict it also appends a `kind:review` row (rounds, blocks, diff) in the format of `model-runs review`, so a first-review PASS scores as a pass.
 
 ## Tests
 

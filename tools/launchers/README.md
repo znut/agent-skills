@@ -60,7 +60,7 @@ run record's `role` file. It reads the marker from `boot-report` using
 [worker-caps.sh](../worker-draw/worker-caps.sh) counts against
 `$AGENT_TOOLS_HOME/worker-caps.json` machine-wide, whichever repo started the
 run. A repo whose records already sit elsewhere exports `AGENT_RUNTIME_DIR`
-(or `EZOPD_RUNTIME_DIR`) to keep them visible.
+to keep them visible.
 
 ## Repo setup hook
 
@@ -87,11 +87,17 @@ worktree when that file exists.
 See [hook installation](../hooks/README.md) for the user-level settings.
 `model-runs native-prompt`, `subagent-start`, and `subagent-stop` take Claude
 hook JSON on stdin. They link a native worker's transcript to the launch
-record by matching the prompt text byte for byte. `model-runs review` records
-review rounds and blocks as before.
+record by matching the prompt text, ignoring trailing newlines. A stop scores
+the worker's `SubagentHandback` message, or its last text when it made no
+handback. A stop with neither a handback nor a `status:` line is a pause, not
+the end of the run: it logs no status and keeps the run record open.
+`model-runs exclude-native <before>` marks every native worker row older than
+`<before>` in both run logs unscored, once per row, so the draw and the backtest
+ignore it. It left out the rows logged before this scoring landed: a missing row
+costs only exploration, while a wrongly re-scored one mis-ranks a cell for the
+whole window. `model-runs review` records review rounds and blocks as before.
 
 The launcher installer also links the [watcher](../watch/README.md), the
-[Draw and Runs panes](../pane/README.md), the [guard CLIs](../hooks/README.md),
-and the [daily summary and mailroom](../ops/README.md). `with-heavy-slot
+[Draw and Runs panes](../pane/README.md), and the [guard CLIs](../hooks/README.md). `with-heavy-slot
 <command…>` uses `heavy-slot` when available and otherwise runs the command
 directly.

@@ -19,6 +19,7 @@ const SCORED_RETURNS = new Set(["bounce", "stop"])
 const isWorkerRun = (r) => r.kind === "run" && r.role === "worker"
 const isWorkerFault = (r) => r.kind === "provider_fault" && r.role === "worker"
 const runKey = (r) => JSON.stringify([r.run_id ?? r.task, r.ts])
+const REVISED_FIELDS = ["start_rev", "end_rev", "question", "status", "task", "branch", "unscored"]
 
 export const readLines = (path) => {
 	try {
@@ -35,9 +36,9 @@ export const readLines = (path) => {
 		return rows
 			.filter((r) => r?.kind !== "run_revision")
 			.map((r) => {
-				const revision = r && isWorkerRun(r) && revisions.get(runKey(r))
+				const revision = r && (isWorkerRun(r) || isWorkerFault(r)) && revisions.get(runKey(r))
 				return revision
-					? { ...r, start_rev: revision.start_rev, end_rev: revision.end_rev, question: revision.question }
+					? { ...r, ...Object.fromEntries(REVISED_FIELDS.filter((f) => f in revision).map((f) => [f, revision[f]])) }
 					: r
 			})
 	} catch {
@@ -154,7 +155,7 @@ const tokenSum = (rows, field) => rows.reduce((total, r) => total + (r[field] ??
 
 const handoffMapOf = (rows, handoffs) => {
 	const handoffOf = new Map()
-	const continuations = [...handoffs, ...rows.filter((r) => r.kind === "run" && r.continues)]
+	const continuations = [...handoffs, ...rows.filter((r) => r.kind === "run" && r.continues)].filter((r) => !r.unscored)
 	for (const h of continuations.toSorted((x, y) => Date.parse(x.ts) - Date.parse(y.ts)))
 		if (!handoffOf.has(h.branch)) handoffOf.set(h.branch, h.reason)
 	return handoffOf
@@ -173,7 +174,9 @@ const neutralRunsOf = (rows, handoffs) => {
 	const neutral = new Set()
 	const lastWorker = new Map()
 	const quotaDispatches = new Set()
-	const events = [...rows, ...handoffs].filter((r) => isWorkerRun(r) || isWorkerFault(r) || r.kind === "tl_return")
+	const events = [...rows, ...handoffs].filter(
+		(r) => !r.unscored && (isWorkerRun(r) || isWorkerFault(r) || r.kind === "tl_return"),
+	)
 	for (const r of events.toSorted((a, b) => Date.parse(a.ts) - Date.parse(b.ts))) {
 		if (r.kind === "tl_return" && r.reason === "question") {
 			neutral.add(lastWorker.get(r.branch))
@@ -194,10 +197,11 @@ const outcomeOf = (rows, handoffOf, now) => {
 	const [first] = workers
 	if (!first?.branch || handoffOf.get(first.branch) === "quota") return null
 	const tlReturns = rows.slice(rows.indexOf(first) + 1).filter((r) => r.kind === "tl_return")
-	if (first.question || tlReturns.some((r) => r.reason === "question")) return null
-	const review = rows.findLast((r) => r.kind === "review")
 	const sameCell = (r) => r.provider === first.provider && r.model === first.model && r.effort === first.effort
-	const status = workers.findLast((r) => sameCell(r) && r.status)?.status
+	const latest = workers.findLast((r) => sameCell(r) && r.status)
+	if (first.question || latest?.question || tlReturns.some((r) => r.reason === "question")) return null
+	const review = rows.findLast((r) => r.kind === "review")
+	const status = latest?.status
 	if (!review && !status && now - Date.parse(rows.at(-1).ts) <= STALE_MS) return null
 	const returns = tlReturns.filter((r) => SCORED_RETURNS.has(r.reason))
 	const bounced = returns.some((r) => r.reason === "bounce")
@@ -237,7 +241,8 @@ export const cellStats = (
 	)
 	const usage = { inBucket: [], inClass: [], pooled: [] }
 	const handoffOf = handoffMapOf(rows, handoffs)
-	for (const [branch, list] of Map.groupBy([...rows, ...handoffs.filter(isQuit)], groupKey)) {
+	const scored = [...rows, ...handoffs.filter(isQuit)].filter((r) => !r.unscored)
+	for (const [branch, list] of Map.groupBy(scored, groupKey)) {
 		if (now - Date.parse(list.at(-1).ts) > windowDays * DAY_MS) continue
 		const quit = isQuit(list[0])
 		const outcome = quit
@@ -389,17 +394,19 @@ const WINDOWS = [
 
 const backtest = (cells, providerWeights, registry, base, rand, draws) => {
 	const cutoff = base.now - TEST_DAYS * DAY_MS
+	const log = base.log.filter((r) => !r.unscored)
+	const handoffs = base.handoffs.filter((r) => !r.unscored)
 	const train = []
 	const test = []
-	const groups = [...Map.groupBy(base.log, groupKey).values()]
+	const groups = [...Map.groupBy(log, groupKey).values()]
 	for (const rows of groups) (Date.parse(rows.at(-1).ts) <= cutoff ? train : test).push(...rows)
 	const sized = new Set(
-		[...groups, ...base.handoffs.filter(isQuit).map((r) => [r])].map((r) => `${branchClassOf(r)}|${branchSizeOf(r)}`),
+		[...groups, ...handoffs.filter(isQuit).map((r) => [r])].map((r) => `${branchClassOf(r)}|${branchSizeOf(r)}`),
 	)
-	const handoffSplit = Map.groupBy(base.handoffs, (h) => Date.parse(h.ts) <= cutoff)
+	const handoffSplit = Map.groupBy(handoffs, (h) => Date.parse(h.ts) <= cutoff)
 	const trainHandoffs = handoffSplit.get(true) ?? []
 	const testHandoffs = handoffSplit.get(false) ?? []
-	const eventSplit = Map.groupBy(base.log, (r) => Date.parse(r.ts) <= cutoff)
+	const eventSplit = Map.groupBy(log, (r) => Date.parse(r.ts) <= cutoff)
 	const trainNeutral = neutralRunsOf(eventSplit.get(true) ?? [], trainHandoffs)
 	const testNeutral = neutralRunsOf(eventSplit.get(false) ?? [], testHandoffs)
 	const totals = WINDOWS.map(() => ({ weight: 0, pass: 0, cost: 0, under: 0 }))
@@ -484,17 +491,17 @@ if (import.meta.main) {
 		return existsSync(real) ? real : join(here, `${name}.example.json`)
 	}
 	const registry = JSON.parse(readFileSync(configPath("models", process.env.MODELS_JSON), "utf8"))
-	const seed = process.env.AGENT_DRAW_SEED ?? process.env.EZOPD_DRAW_SEED
+	const seed = process.env.AGENT_DRAW_SEED
 	let providerWeights = {}
 	try {
-		providerWeights = JSON.parse(process.env.AGENT_PROVIDER_WEIGHTS ?? process.env.EZOPD_PROVIDER_WEIGHTS ?? "{}")
+		providerWeights = JSON.parse(process.env.AGENT_PROVIDER_WEIGHTS ?? "{}")
 	} catch {
-		console.error("AGENT_PROVIDER_WEIGHTS (or EZOPD_PROVIDER_WEIGHTS) must be a JSON object")
+		console.error("AGENT_PROVIDER_WEIGHTS must be a JSON object")
 		process.exit(2)
 	}
 	let stateDir
 	try {
-		stateDir = process.env.AGENT_STATE_DIR || process.env.EZOPD_STATE_DIR || stateDirFor()
+		stateDir = process.env.AGENT_STATE_DIR || stateDirFor()
 	} catch (e) {
 		console.error(e.message)
 		process.exit(1)

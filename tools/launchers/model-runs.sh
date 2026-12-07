@@ -272,6 +272,26 @@ review_row() {
 			sha: $sha, rounds: $rounds, blocks: $blocks, diff: $diff}')"
 }
 
+exclude_native() {
+	local log revisions
+	jq -en --arg before "${1:-}" '$before | fromdateiso8601' > /dev/null 2>&1 \
+		|| { echo "Usage: model-runs.sh exclude-native <before, e.g. 2026-12-05T06:36:27Z>" >&2; return 2; }
+	for log in model-runs model-runs-handoffs; do
+		[[ -f "$AGENT_STATE_DIR/$log.jsonl" ]] || continue
+		revisions="$(jq -nc --arg before "$1" '
+			[inputs] as $all
+			| [$all[] | select(.kind == "run_revision" and .unscored == true) | [.run_id, .ts]] as $done
+			| $all[]
+			| select((.kind == "run" or .kind == "provider_fault") and .provider == "ant" and .tokens_out_exact == false and (.agent | strings | startswith("worker-"))
+				and (.ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) < ($before | fromdateiso8601)
+				and ([.run_id, .ts] | IN($done[]) | not))
+			| {kind: "run_revision", repo, task, ts, run_id, unscored: true}' "$AGENT_STATE_DIR/$log.jsonl")" || return 1
+		printf '%s: %s rows left out\n' "$log" "$(grep -c . <<< "$revisions")"
+		[[ -n "$revisions" ]] || continue
+		if [[ "$log" == model-runs ]]; then append "$revisions"; else append_handoff "$revisions"; fi
+	done
+}
+
 case "${1:-}" in
 	native-prompt)
 		source "$here/model-runs-native.sh"
@@ -282,6 +302,10 @@ case "${1:-}" in
 		source "$here/model-runs-native.sh"
 		native_hook "$1" "$(cat)"
 		;;
+	exclude-native)
+		exclude_native "${2:-}"
+		exit $?
+		;;
 	child) [[ -d "${2:-}" ]] && child_row "$2" ;;
 	review) [[ -n "${2:-}" && -n "${4:-}" ]] && review_row "$2" "$3" "$4" ;;
 	tl-return)
@@ -289,6 +313,6 @@ case "${1:-}" in
 		else echo "Usage: model-runs.sh tl-return <branch> --reason bounce|stop|question" >&2; fi
 		;;
 	po_rework) if [[ -n "${2:-}" ]]; then manager_row po_rework "$2"; else echo "Usage: model-runs.sh po_rework <branch>" >&2; fi ;;
-	*) echo "Usage: model-runs.sh <child|review|tl-return|po_rework|native-prompt|subagent-start|subagent-stop> [arguments]" ;;
+	*) echo "Usage: model-runs.sh <child|review|tl-return|po_rework|native-prompt|subagent-start|subagent-stop|exclude-native> [arguments]" ;;
 esac
 exit 0
