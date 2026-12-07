@@ -31,7 +31,9 @@ exactly as `watch-lane` printed them, with no wrapper text. After that turn
 ends, the plugin starts the next watcher. A 55-minute watcher timeout passes
 silently. An empty watcher exit retries after 60 seconds. After 57 idle
 minutes the plugin submits `keep-warm N/8: just end turn`, up to eight per
-idle stretch. A real turn resets the count.
+idle stretch. A real turn resets the count. An edit or checkout in the clone
+reloads the plugin; the reloaded copy starts the lane's watcher again without
+another `/pm-v2`.
 
 Native Claude subagents report their completion through Claude Code's own
 notice; the watcher reports every other child, and a native draw that never

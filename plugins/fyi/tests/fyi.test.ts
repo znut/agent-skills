@@ -7,6 +7,8 @@ const REPORT = '# boot-report — role: pm-cc-platform\nRules and state for the 
 const CWD = '/fixture/checkout'
 const SID = 'fixture-session'
 const ORIGIN = { kind: 'composer' } as const
+const LANE = { plugin: 'fyi', key: 'lane' } as const
+const KEPT = { role: 'pm-cc-platform', cwd: CWD }
 
 function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 0 } = {}) {
   const clock = mock.clock(on)
@@ -30,6 +32,8 @@ function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 
     return { value: { code: 0, signal: null } }
   })
   on('ui.log', () => ({ value: undefined }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', ($, e) => ({ text: e.answer }))
   on('prompt.submit', ($, e) => {
@@ -85,8 +89,8 @@ test('a partial boot report still starts the lane', async ($, on) => {
 })
 
 test('the watcher re-arms only after the specific wake turn completes', async ($, on) => {
-  const lines = 'worker:task needs-help ["Which tenant?"]\nworker:other waiting-done run 47461244063 success\n'
-  const w = world(on, [lines, 'pr:21 znut comments ["Ship it"]'], { watchDelay: MINUTE })
+  const lines = 'worker:task needs-help ["Which account?"]\nworker:other waiting-done run 47461244063 success\n'
+  const w = world(on, [lines, 'pr:21 reviewer comments ["Ship it"]'], { watchDelay: MINUTE })
   await boot($)
   await w.clock.advance(1)
   expect(w.prompts).toEqual([])
@@ -103,7 +107,44 @@ test('the watcher re-arms only after the specific wake turn completes', async ($
   await done($, 'wake')
   await w.clock.advance(MINUTE)
   expect(w.watches).toHaveLength(2)
-  expect(w.prompts[1]).toBe('pr:21 znut comments ["Ship it"]')
+  expect(w.prompts[1]).toBe('pr:21 reviewer comments ["Ship it"]')
+})
+
+test('boot keeps the lane for a reload, and the session end clears it', async ($, on) => {
+  const w = world(on)
+  const kept: unknown[] = []
+  on('state.set', ($, e, next) => {
+    kept.push(e.value)
+    return next(e)
+  })
+  await boot($)
+  await w.clock.advance(1)
+  expect(kept).toEqual([KEPT])
+
+  await $.session.end({ reason: 'other', sessionId: SID, resume: { id: SID } })
+  expect(kept).toEqual([KEPT, null])
+})
+
+test('a reloaded copy restarts the kept lane and delivers batches across a typed turn', async ($, on) => {
+  const first = 'pr:8681 merged 0a1b2c3'
+  const second = 'pr:8697 merged 4d5e6f7'
+  const w = world(on, [first, second], { watchDelay: MINUTE })
+  on('state.get', ($, e, next) => (e.key === LANE.key ? { value: { value: KEPT, version: 1 } } : next(e)))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  await w.clock.advance(1)
+  expect(w.watches).toEqual([{
+    argv: ['watch-lane', 'pm-cc-platform'], cwd: CWD,
+    env: { CLAUDE_CODE_SESSION_ID: SID, AGENT_WATCH_LANE_CC_PLUGIN: '1' },
+  }])
+
+  await turn($, 'typed', 'Check the board.')
+  await w.clock.advance(MINUTE)
+  expect(w.prompts).toEqual([first])
+  await turn($, 'wake-1', first)
+  await turn($, 'typed-meanwhile', 'Is the import done?')
+  await w.clock.advance(MINUTE)
+  expect(w.watches).toHaveLength(2)
+  expect(w.prompts).toEqual([first, second])
 })
 
 test('a timeout starts another watcher silently', async ($, on) => {

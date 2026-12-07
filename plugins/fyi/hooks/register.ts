@@ -3,6 +3,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 const IDLE_MS = 57 * 60_000
 const KEEP_MAX = 8
 const RETRY_MS = 60_000
+const LANE = { plugin: 'fyi', key: 'lane' } as const
 
 type Wake = { text: string; turnId?: string; complete: () => void }
 type Lane = {
@@ -27,12 +28,15 @@ async function deliver($: EngineInterface, active: Lane, text: string) {
       const result = await $.prompt.submit({ text })
       if (result.drop !== undefined) throw new Error(result.drop)
       await swept
+      if (active.stopped) break
+      $.ui.log(`fyi: ${active.role} batch turn ended`, { to: 'debug' })
       return
     } catch (error) {
       $.ui.log(`fyi: could not submit event: ${String(error)}`)
       await $.clock.sleep(RETRY_MS)
     }
   }
+  $.ui.log(`fyi: ${active.role} stopped before the batch turn ended`)
 }
 
 async function watch($: EngineInterface, active: Lane) {
@@ -45,7 +49,7 @@ async function watch($: EngineInterface, active: Lane) {
       for await (const piece of active.watcher) {
         if (piece.stream === 'stdout') stdout += piece.text
       }
-      if (active.stopped) return
+      if (active.stopped) break
       const lines = stdout.trim()
       if (lines.startsWith('timeout:')) continue
       if (lines) {
@@ -54,13 +58,23 @@ async function watch($: EngineInterface, active: Lane) {
       }
       $.ui.log(`fyi: watch-lane ${role} exited without an event, retrying in 60s`)
     } catch (error) {
-      if (active.stopped) return
+      if (active.stopped) break
       $.ui.log(`fyi: watcher failed: ${String(error)}`)
     } finally {
       active.watcher = undefined
     }
     await $.clock.sleep(RETRY_MS)
   }
+  $.ui.log(`fyi: watch-lane ${role} stopped`)
+}
+
+function start($: EngineInterface, active: Lane) {
+  $.clock.after(1, () => {
+    void watch($, active).catch(error => {
+      active.stopped = true
+      $.ui.log(`fyi: watch-lane ${active.role} stopped: ${String(error)}`)
+    })
+  })
 }
 
 function armKeepWarm($: EngineInterface, active: Lane, delay = IDLE_MS) {
@@ -120,11 +134,23 @@ export const register: Register = on => {
     if (submitted.drop !== undefined) {
       if (lane === active) lane = undefined
     } else if (lane === active) {
-      $.clock.after(1, () => {
-        void watch($, active).catch(() => { active.stopped = true })
-      })
+      start($, active)
+      await $.state.set(LANE, { role, cwd: active.cwd })
     }
     return submitted
+  })
+
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    const { value: kept } = await $.state.get(LANE)
+    const sessionId = await $.session.id()
+    if (kept && !lane) {
+      const active: Lane = { role: kept.role, cwd: kept.cwd, env: { CLAUDE_CODE_SESSION_ID: sessionId }, pings: 0 }
+      lane = active
+      $.ui.log(`fyi: lane ${kept.role} resumed after the plugin reloaded`)
+      start($, active)
+    }
+    return started
   })
 
   on('turn.start', ($, e, next) => {
@@ -155,13 +181,14 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('session.end', ($, e, next) => {
+  on('session.end', async ($, e, next) => {
     if (lane) {
       lane.stopped = true
       lane.idleTimer?.cancel()
       lane.wake?.complete()
       void lane.watcher?.return({ code: null, signal: null }).catch(() => {})
       lane = undefined
+      await $.state.set(LANE, null)
     }
     return next(e)
   })
