@@ -15,7 +15,7 @@ checkout, so run the installer from the permanent clone after the change lands.
 
 | Harness | User settings | Installed entries |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | WorktreeCreate, Bash and Monitor guards, native worker prompt and run hooks |
+| Claude Code | `~/.claude/settings.json` | WorktreeCreate, Bash and Monitor guards, native worker prompt, run and SessionEnd hooks |
 | Codex | `${CODEX_HOME:-~/.codex}/hooks.json` | Bash guards and the Stop watch guard |
 | Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json` | The PR timeline extension, unless already loaded by its standard extension symlink |
 
@@ -39,10 +39,13 @@ or the hook's working directory.
 - `worktree-create` and `model-runs` use the shared
   [launcher configuration](../launchers/README.md). The native hooks read the
   launch record and matching prompt under `$AGENT_RUNTIME_DIR/run-records`
-  and append rows to `$AGENT_STATE_DIR/model-runs.jsonl`. The prompt guard
-  runs in checkouts that declare `- native_prompt_guard: on` or already
-  document a `Dispatch with` line for `spawn-worker` in `.agent/orchestrate.md`. Set
-  `- native_prompt_guard: off` there to turn it off.
+  and append rows to `$AGENT_STATE_DIR/model-runs.jsonl`. At SessionEnd, the run
+  hook marks the ending session's started native records done, except on
+  `clear` and `resume`, where the process keeps running; `count_workers` then
+  stops counting them. The prompt guard runs in checkouts that declare
+  `- native_prompt_guard: on` or already document a `Dispatch with` line for
+  `spawn-worker` in `.agent/orchestrate.md`. Set `- native_prompt_guard: off`
+  there to turn it off.
 
 ## Codex Stop guard
 
