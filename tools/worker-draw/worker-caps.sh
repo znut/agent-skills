@@ -233,7 +233,8 @@ publish_child() {
 
 queued_child_main() {
 	while :; do
-		acquire_draw_lock || { echo 1 > "$CHILD_OUT/exit-code"; touch "$CHILD_OUT/done"; return 1; }
+		# a busy lock is retried: a queued child waits for capacity, so a slow holder is no reason to give up
+		acquire_draw_lock 2>> "$CHILD_OUT/admission" || { sleep 5; continue; }
 		if [[ -f "$CHILD_OUT/done" || ! -f "$CHILD_OUT/queue-pid" || "$(cat "$CHILD_OUT/queue-pid")" != "$$" ]]; then
 			release_draw_lock
 			return
