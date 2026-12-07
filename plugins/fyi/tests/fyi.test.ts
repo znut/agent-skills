@@ -10,7 +10,7 @@ const ORIGIN = { kind: 'composer' } as const
 const LANE = { plugin: 'fyi', key: 'lane' } as const
 const KEPT = { role: 'pm-cc-platform', cwd: CWD }
 
-function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 0 } = {}) {
+function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 0, roleFile = 'pm-cc-platform' } = {}) {
   const clock = mock.clock(on)
   const boots: { argv: readonly string[]; init?: ProcessRunInit }[] = []
   const watches: ProcessSpawnRequest[] = []
@@ -32,15 +32,19 @@ function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 
     return { value: { code: 0, signal: null } }
   })
   on('ui.log', () => ({ value: undefined }))
+  on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('fs.read', ($, e) => (e.path === `/tmp/cc-session-roles/${SID}` && roleFile ? { value: roleFile } : { value: '' }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', ($, e) => ({ text: e.answer }))
+  const gate = { refuse: false }
   on('prompt.submit', ($, e) => {
+    if (e.origin.kind === 'plugin' && gate.refuse) return { drop: 'busy' }
     if (e.origin.kind === 'plugin') prompts.push(e.text)
     return { text: e.text, context: e.context }
   })
-  return { boots, watches, prompts, clock }
+  return { boots, watches, prompts, clock, gate }
 }
 
 function boot($: Engine, lane = 'platform') {
@@ -189,4 +193,62 @@ test('keep-warm starts at 57 idle minutes, caps at eight, and resets after a rea
   await w.clock.advance(57 * MINUTE)
   expect(w.prompts).toHaveLength(9)
   expect(w.prompts[8]).toBe('keep-warm 1/8: just end turn')
+})
+
+test('/fyi off stops the watcher and keep-warm, /fyi on and a bare /fyi bring them back', { timeoutMs: 25_000 }, async ($, on) => {
+  const w = world(on)
+  const fyi = async (args: string) => (await $.command.run({ command: 'fyi', args })).text
+  await boot($)
+  await w.clock.advance(1)
+  expect(w.watches).toHaveLength(1)
+  await turn($, 'boot', '/pm-v2 platform')
+
+  expect(await fyi('off')).toContain('fyi off')
+  await w.clock.advance(60 * MINUTE)
+  expect(w.prompts).toEqual([])
+  expect(w.watches).toHaveLength(1)
+
+  expect(await fyi('on')).toContain('fyi on')
+  await w.clock.advance(1)
+  expect(w.watches).toHaveLength(2)
+  expect(await fyi('')).toContain('fyi off')
+  expect(await fyi('')).toContain('fyi on')
+  await w.clock.advance(1)
+  expect(w.watches).toHaveLength(3)
+  expect(await fyi('maybe')).toContain('Usage')
+  expect((await boot($, 'product')).drop).toContain('already has lane')
+  await fyi('off')
+  expect((await boot($, 'product')).drop).toContain('already has lane')
+  await fyi('on')
+  await w.clock.advance(57 * MINUTE)
+  expect(w.prompts).toEqual(['keep-warm 1/8: just end turn'])
+})
+
+test('/fyi on without a lane role answers with usage', async ($, on) => {
+  const w = world(on, [], { roleFile: '' })
+  const result = await $.command.run({ command: 'fyi', args: 'on' })
+  expect(result.text).toContain('Usage')
+  await w.clock.advance(1)
+  expect(w.watches).toEqual([])
+})
+
+test('a reload while fyi is off keeps the lane booted and the watcher stopped', async ($, on) => {
+  const w = world(on)
+  on('state.get', ($, e, next) => (e.key === LANE.key ? { value: { value: { ...KEPT, off: true }, version: 1 } } : next(e)))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  await w.clock.advance(1)
+  expect(w.watches).toEqual([])
+  expect((await boot($, 'product')).drop).toContain('already has lane pm-cc-platform')
+})
+
+test('a batch whose submit was refused survives /fyi off and on', async ($, on) => {
+  const w = world(on, ['pr:9 merged 1a2b3c4'])
+  w.gate.refuse = true
+  await boot($)
+  await w.clock.advance(1)
+  await $.command.run({ command: 'fyi', args: 'off' })
+  w.gate.refuse = false
+  await $.command.run({ command: 'fyi', args: 'on' })
+  await w.clock.advance(1)
+  expect(w.prompts).toEqual(['pr:9 merged 1a2b3c4'])
 })

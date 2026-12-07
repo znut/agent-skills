@@ -35,6 +35,13 @@ idle stretch. A real turn resets the count. An edit or checkout in the clone
 reloads the plugin; the reloaded copy starts the lane's watcher again without
 another `/pm-v2`.
 
+`/fyi` toggles the lane's watcher and keep-warm, for a session you wrap at
+night and `--continue` in the morning. `/fyi off` stops both; `/fyi on`
+starts them again for the lane `/pm-v2` set (read from
+`/tmp/cc-session-roles/<session-id>`), so `/pm-v2` is not needed again. With
+no lane role, it answers with usage. A reload keeps the lane only while fyi
+is on.
+
 Native Claude subagents report their completion through Claude Code's own
 notice; the watcher reports every other child, and a native draw that never
 starts.
