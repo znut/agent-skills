@@ -348,6 +348,17 @@ test("watch-lane binds a Codex thumbs-up to the live head pushed before it, once
 			type: "commented", actor: "reviewer", kind: "review-thread", path: "apps/a\nb.ts", line: 1, body: "x",
 		}))
 		expect(split.stdout).toBe('pr:21 reviewer comments [apps/a b.ts:L1:"x"]\n')
+		w.env.AGENT_WATCH_LANE_CC_PLUGIN = "1"
+		const targeted = w.run([process.execPath, join(tools, "watch/event-lines.ts"), "timeline", "pr", "21"], [
+			{ type: "commented", id: 901, actor: "reviewer", kind: "review-thread", path: "a.ts", line: 3, body: "why?" },
+			{ type: "commented", id: 902, actor: "owner", kind: "issue", body: "Ship it\nnow" },
+			{ type: "merged", sha: "0a1b2c3d4".padEnd(40, "0") },
+		].map(event => JSON.stringify(event)).join("\n"))
+		expect(targeted.stdout).toBe([
+			'pr:21 reviewer comments [a.ts:L3:"why?"]\t[{"thread":901}]',
+			'pr:21 owner comments ["Ship it\\nnow"]\t[{"quote":"Ship it"}]',
+			"pr:21 merged 0a1b2c3d4\n",
+		].join("\n"))
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}

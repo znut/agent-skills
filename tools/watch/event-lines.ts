@@ -20,7 +20,8 @@ const WAIT_POLL_MS = 60_000
 const CODEX = /^chatgpt-codex-connector(\[bot\])?$/
 const FAILED = new Set(["failure", "timed_out", "startup_failure"])
 
-type TimelineEvent = { type?: string; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; sha?: string | null }
+type TimelineEvent = { type?: string; id?: number; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; inReplyToId?: number; sha?: string | null }
+type ReplyTarget = { thread: number } | { quote: string }
 type Run = { id: number; status: string; conclusion: string | null }
 type Job = { id: number; name: string; conclusion: string | null; runner_name?: string | null; run_attempt?: number }
 
@@ -112,13 +113,19 @@ function codexFinding(event: TimelineEvent): string {
 
 const NOT_FOR_PM = new Set(["checks-success", "checks-failure", "checks-cancelled", "ready-stale"])
 
-export function timelineLines(source: string, number: string, input: string, bot: string, codexCursor = ""): string[] {
+const quoteTarget = (body: string): ReplyTarget => ({ quote: cap(body.split("\n")[0].trim(), REASON_CHARS) })
+const threadTarget = (event: TimelineEvent): ReplyTarget =>
+	typeof event.id === "number" ? { thread: event.inReplyToId ?? event.id } : quoteTarget(clean(event.body))
+
+export function timelineLines(source: string, number: string, input: string, bot: string, codexCursor = "", withTargets = false): string[] {
 	const id = `${source}:${number}`
 	const out: string[] = []
+	const push = (line: string, targets: ReplyTarget[] = []) =>
+		out.push(withTargets && targets.length ? `${line}\t${JSON.stringify(targets)}` : line)
 	const said = new Set<string>()
-	let threads: { actor: string; items: string[] } | null = null
+	let threads: { actor: string; items: string[]; targets: ReplyTarget[] } | null = null
 	const flush = () => {
-		if (threads) out.push(`${id} ${threads.actor} comments [${threads.items.join(", ")}]`)
+		if (threads) push(`${id} ${threads.actor} comments [${threads.items.join(", ")}]`, threads.targets)
 		threads = null
 	}
 	for (const raw of input.split("\n")) {
@@ -132,10 +139,12 @@ export function timelineLines(source: string, number: string, input: string, bot
 		const actor = event.actor ?? "unknown"
 		if (event.type === "commented" && event.kind === "review-thread" && actor !== bot && !CODEX.test(actor)) {
 			const item = `${event.path ?? ""}:L${event.line ?? "?"}:${quote(cap(clean(event.body), COMMENT_CHARS))}`
-			if (threads?.actor === actor) threads.items.push(item)
-			else {
+			if (threads?.actor === actor) {
+				threads.items.push(item)
+				threads.targets.push(threadTarget(event))
+			} else {
 				flush()
-				threads = { actor, items: [item] }
+				threads = { actor, items: [item], targets: [threadTarget(event)] }
 			}
 			continue
 		}
@@ -145,7 +154,7 @@ export function timelineLines(source: string, number: string, input: string, bot
 		const comment = () => {
 			if (said.has(`${actor}\n${body}`)) return
 			said.add(`${actor}\n${body}`)
-			out.push(`${id} ${actor} comments${text}`)
+			push(`${id} ${actor} comments${text}`, [quoteTarget(body)])
 		}
 		if (event.type === "commented") {
 			if (actor === bot) continue
@@ -160,14 +169,14 @@ export function timelineLines(source: string, number: string, input: string, bot
 					continue
 				}
 				if (event.kind === "review-thread") {
-					out.push(`${id} ${codexFinding(event)}`)
+					push(`${id} ${codexFinding(event)}`, [threadTarget(event)])
 					continue
 				}
 			}
 			if (body) comment()
 		} else if (event.type === "approved") {
 			if (body) comment()
-		} else if (event.type === "changes-requested") out.push(`${id} ${actor} requests-changes${text}`)
+		} else if (event.type === "changes-requested") push(`${id} ${actor} requests-changes${text}`, body ? [quoteTarget(body)] : [])
 		else out.push(`${id} ${event.type}${event.sha ? ` ${sha9(event.sha)}` : ""}`)
 	}
 	flush()
@@ -455,7 +464,7 @@ if (import.meta.main) {
 	const stdin = () => readFileSync(0, "utf8")
 	let lines: string[]
 	if (command === "timeline" && (args[0] === "pr" || args[0] === "issue") && /^\d+$/.test(args[1] ?? "")) {
-		lines = timelineLines(args[0], args[1], stdin(), process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? "", args[2] ?? "")
+		lines = timelineLines(args[0], args[1], stdin(), process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? "", args[2] ?? "", process.env.AGENT_WATCH_LANE_CC_PLUGIN === "1")
 	} else if (command === "ci-log" && args[0]) lines = ciLogLines(args[0], stdin())
 	else if (command === "codex" && /^\d+$/.test(args[0] ?? "") && args[1]) lines = codexApproval(args[0], args[1])
 	else if (command === "workers" && args[0] && args[1]) {

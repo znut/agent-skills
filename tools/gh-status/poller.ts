@@ -303,6 +303,7 @@ type CommentPayload = {
 	kind: "issue" | "review" | "review-thread"
 	path?: string
 	line?: number | null
+	inReplyToId?: number
 	body: string
 }
 
@@ -348,6 +349,7 @@ async function fetchNewComments(owner: string, repo: string, prNumber: number, s
 		path: string
 		line: number | null
 		original_line: number | null
+		in_reply_to_id?: number
 	}>
 	const reviews = (await reviewRes.json()) as Array<{
 		id: number
@@ -371,6 +373,7 @@ async function fetchNewComments(owner: string, repo: string, prNumber: number, s
 			kind: "review-thread",
 			path: c.path,
 			line: c.line ?? c.original_line ?? null,
+			inReplyToId: c.in_reply_to_id,
 			body: capBody(c.body),
 		})
 	}
@@ -411,6 +414,7 @@ type TimelineEvent = {
 	kind?: string
 	path?: string
 	line?: number | null
+	inReplyToId?: number
 	sha?: string | null
 }
 
@@ -684,7 +688,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 				const newComments = await fetchNewComments(config.org, config.repo, pr.number, sinceAt, token)
 				await writeAtomic(`${eventsDir}/pr-${pr.number}.comments.json`, `${JSON.stringify(newComments, null, "\t")}\n`)
 				for (const c of newComments) {
-					await appendEvent(eventsDir, pr.number, { at: c.createdAt, type: "commented", id: c.id, actor: c.author, kind: c.kind, path: c.path, line: c.line, body: c.body })
+					await appendEvent(eventsDir, pr.number, { at: c.createdAt, type: "commented", id: c.id, actor: c.author, kind: c.kind, path: c.path, line: c.line, inReplyToId: c.inReplyToId, body: c.body })
 				}
 			} catch (e) {
 				console.error(`${new Date().toISOString()} pr-${pr.number} comments payload fetch failed: ${e instanceof Error ? e.message : e}`)

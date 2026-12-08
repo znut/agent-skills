@@ -1,4 +1,5 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
+import type { Replies, ReplyTarget } from '../types/index.d.ts'
 
 const IDLE_MS = 57 * 60_000
 const KEEP_MAX = 8
@@ -8,6 +9,44 @@ const ROLE_DIR = '/tmp/cc-session-roles'
 const LANE_ROLE = /^pm-cc-[a-z0-9]+$/
 type Booted = { role: string; cwd: string }
 const USAGE = 'Usage: /fyi [on|off]. Run /pm-v2 <lane> first so the session has a lane.'
+const REPLIES = { plugin: 'fyi', key: 'replies' } as const
+const REPLY_TOOL = 'mcp__fyi__fyi_reply'
+const REPLY_SPEC = {
+  name: 'fyi_reply',
+  title: 'fyi reply',
+  description: 'Reply where an fyi event line came from: in its GitHub review thread, or as a new comment quoting the line on its PR or issue. ref is the rN from the line\'s [reply rN]; text is the reply in Markdown. Returns the posted URL.',
+  inputSchema: {
+    type: 'object',
+    properties: { ref: { type: 'string', pattern: '^r[0-9]+$' }, text: { type: 'string', minLength: 1 } },
+    required: ['ref', 'text'],
+    additionalProperties: false,
+  },
+  isDeferred: false,
+} as const
+
+function mark(lines: string, replies: Replies, cwd: string) {
+  return lines.split('\n').map(line => {
+    const tab = line.indexOf('\t')
+    if (tab < 0) return line
+    const head = line.slice(0, tab)
+    const number = /^(?:pr|issue):(\d+) /.exec(head)?.[1]
+    let targets: unknown
+    try {
+      targets = JSON.parse(line.slice(tab + 1))
+    } catch {}
+    if (!number || !Array.isArray(targets) || !targets.length) return head
+    const refs = targets.map((target: ReplyTarget) => {
+      const ref = `r${++replies.next}`
+      replies.targets[ref] = { number, cwd, thread: target.thread, quote: target.quote }
+      return ref
+    })
+    return `${head} [reply ${refs.join(' ')}]`
+  }).join('\n')
+}
+
+async function offerReply($: EngineInterface) {
+  await $.tool.register(REPLY_SPEC).catch(error => $.ui.log(`fyi: could not register fyi_reply: ${String(error)}`))
+}
 
 type Wake = { text: string; turnId?: string; complete: () => void }
 type Lane = {
@@ -48,7 +87,7 @@ async function deliver($: EngineInterface, active: Lane, text: string) {
   $.ui.log(`fyi: ${active.role} stopped before the batch turn ended`)
 }
 
-async function watch($: EngineInterface, active: Lane) {
+async function watch($: EngineInterface, active: Lane, replies: Replies) {
   const { role, cwd } = active
   const env = { ...active.env, AGENT_WATCH_LANE_CC_PLUGIN: '1' }
   if (held && !active.stopped) {
@@ -67,7 +106,9 @@ async function watch($: EngineInterface, active: Lane) {
       const lines = stdout.trim()
       if (lines.startsWith('timeout:')) continue
       if (lines) {
-        await deliver($, active, lines)
+        const marked = mark(lines, replies, cwd)
+        await $.state.set(REPLIES, replies)
+        await deliver($, active, marked)
         continue
       }
       $.ui.log(`fyi: watch-lane ${role} exited without an event, retrying in 60s`)
@@ -82,9 +123,9 @@ async function watch($: EngineInterface, active: Lane) {
   $.ui.log(`fyi: watch-lane ${role} stopped`)
 }
 
-function start($: EngineInterface, active: Lane) {
+function start($: EngineInterface, active: Lane, replies: Replies) {
   $.clock.after(1, () => {
-    void watch($, active).catch(error => {
+    void watch($, active, replies).catch(error => {
       active.stopped = true
       $.ui.log(`fyi: watch-lane ${active.role} stopped: ${String(error)}`)
     })
@@ -124,13 +165,14 @@ async function lookupRole($: EngineInterface, sid: string) {
   return typeof text === 'string' ? text.trim() : ''
 }
 
-async function enable($: EngineInterface, booted?: Booted): Promise<Lane | undefined> {
+async function enable($: EngineInterface, replies: Replies, booted?: Booted): Promise<Lane | undefined> {
   const sid = await $.session.id()
   const role = booted?.role ?? await lookupRole($, sid)
   if (!LANE_ROLE.test(role)) return undefined
   const cwd = booted?.cwd ?? await $.session.cwd()
   const active: Lane = { role, cwd, env: { CLAUDE_CODE_SESSION_ID: sid }, pings: 0 }
-  start($, active)
+  await offerReply($)
+  start($, active, replies)
   await $.state.set(LANE, { role, cwd })
   return active
 }
@@ -152,10 +194,34 @@ export const register: Register = on => {
       return { text: `fyi off: watcher and keep-warm for ${role} stopped.` }
     }
     if (lane) return { text: `fyi is already on for ${lane.role}.` }
-    lane = await enable($, booted)
+    lane = await enable($, replies, booted)
     booted = lane ? { role: lane.role, cwd: lane.cwd } : booted
     if (lane && lane.mainTurn === undefined) armKeepWarm($, lane)
     return { text: lane ? `fyi on: watching ${lane.role}.` : USAGE }
+  })
+
+  let replies: Replies = { next: 0, targets: {} }
+
+  on('tool.run', { tool: REPLY_TOOL }, async ($, e) => {
+    const ref = String(e.ref ?? '')
+    const target = replies.targets[ref]
+    if (!target) return { deny: `fyi_reply unknown-ref: ${ref} is not a reply ref of this session` }
+    const text = String(e.text ?? '')
+    const [path, body] = target.thread === undefined
+      ? [`repos/{owner}/{repo}/issues/${target.number}/comments`, `> ${target.quote ?? ''}\n\n${text}`]
+      : [`repos/{owner}/{repo}/pulls/${target.number}/comments/${target.thread}/replies`, text]
+    try {
+      const posted = await $.process.run(
+        ['bgh', 'api', '--method', 'POST', path, '-f', `body=${body}`, '--jq', '.html_url'],
+        { cwd: target.cwd, env: { CLAUDE_CODE_SESSION_ID: await $.session.id() }, timeoutMs: 60_000 },
+      )
+      const url = posted.stdout.trim()
+      if (posted.exitCode === 0 && url.startsWith('https://')) return { result: url }
+      const why = posted.stderr.trim().split('\n')[0] || url || 'no URL returned'
+      return { deny: `fyi_reply post-failed: exit ${posted.exitCode}: ${why}` }
+    } catch (error) {
+      return { deny: `fyi_reply post-failed: ${String(error)}` }
+    }
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -186,6 +252,7 @@ export const register: Register = on => {
     }
     if (lane !== active) return { drop: 'The PM session ended during boot.' }
 
+    await offerReply($)
     const context = [...(e.context ?? []), report.stdout]
     if (report.exitCode !== 0) context.push(`boot-report exited with status ${report.exitCode}. The report may be incomplete.`)
     const submitted = await next({ ...e, context })
@@ -193,7 +260,7 @@ export const register: Register = on => {
       if (lane === active) lane = undefined
     } else if (lane === active) {
       booted = { role, cwd: active.cwd }
-      start($, active)
+      start($, active, replies)
       await $.state.set(LANE, { role, cwd: active.cwd })
     }
     return submitted
@@ -203,6 +270,8 @@ export const register: Register = on => {
     await $.command.register({ name: 'fyi', description: 'Toggle the lane watcher and keep-warm: /fyi, /fyi on, /fyi off' })
     const started = await next(e)
     const { value: kept } = await $.state.get(LANE)
+    const { value: keptReplies } = await $.state.get(REPLIES)
+    if (keptReplies) replies = keptReplies
     const sessionId = await $.session.id()
     if (kept && !lane && !booted) {
       booted = { role: kept.role, cwd: kept.cwd }
@@ -210,7 +279,8 @@ export const register: Register = on => {
         const active: Lane = { role: kept.role, cwd: kept.cwd, env: { CLAUDE_CODE_SESSION_ID: sessionId }, pings: 0 }
         lane = active
         $.ui.log(`fyi: lane ${kept.role} resumed after the plugin reloaded`)
-        start($, active)
+        await offerReply($)
+        start($, active, replies)
         armKeepWarm($, active)
       }
     }
@@ -251,6 +321,8 @@ export const register: Register = on => {
       lane = undefined
       booted = undefined
       await $.state.set(LANE, null)
+      replies = { next: 0, targets: {} }
+      await $.state.set(REPLIES, null)
     }
     return next(e)
   })

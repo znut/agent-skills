@@ -42,6 +42,9 @@ starts them again for the lane `/pm-v2` set (read from
 no lane role, it answers with usage. A reload keeps the lane only while fyi
 is on.
 
+A comment line ends with `[reply r7]`, one ref per comment. Answer it with the
+`fyi_reply` tool.
+
 Native Claude subagents report their completion through Claude Code's own
 notice; the watcher reports every other child, and a native draw that never
 starts.

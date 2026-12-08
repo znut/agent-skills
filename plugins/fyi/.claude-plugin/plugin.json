@@ -1,6 +1,6 @@
 {
   "name": "fyi",
-  "version": "0.2.0",
-  "description": "Starts Claude Code PM lanes, delivers watcher event lines as turns, and keeps idle PM sessions warm.",
+  "version": "0.3.0",
+  "description": "Starts Claude Code PM lanes, delivers watcher event lines as turns with reply refs for fyi_reply, and keeps idle PM sessions warm.",
   "types": "./types/index.d.ts"
 }

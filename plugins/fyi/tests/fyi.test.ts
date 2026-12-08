@@ -10,14 +10,27 @@ const ORIGIN = { kind: 'composer' } as const
 const LANE = { plugin: 'fyi', key: 'lane' } as const
 const KEPT = { role: 'pm-cc-platform', cwd: CWD }
 
-function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 0, roleFile = 'pm-cc-platform' } = {}) {
+const URL = 'https://github.com/acme/app/pull/21#discussion_r902'
+
+function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 0, roleFile = 'pm-cc-platform', postExitCode = 0 } = {}) {
   const clock = mock.clock(on)
   const boots: { argv: readonly string[]; init?: ProcessRunInit }[] = []
+  const posts: { argv: readonly string[]; init?: ProcessRunInit }[] = []
+  const tools: string[] = []
   const watches: ProcessSpawnRequest[] = []
   const prompts: string[] = []
   on('session.cwd', () => ({ value: CWD }))
   on('session.id', () => ({ value: SID }))
+  on('tool.register', ($, e) => {
+    tools.push(e.name)
+    return { value: { tool: `mcp__fyi__${e.name}` } }
+  })
   on('process.run', ($, e) => {
+    if (e.argv[0] === 'bgh') {
+      posts.push({ argv: e.argv, init: e.init })
+      const failed = postExitCode !== 0
+      return { value: { exitCode: postExitCode, stdout: failed ? '' : `${URL}\n`, stderr: failed ? 'HTTP 404: Not Found' : '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     boots.push({ argv: e.argv, init: e.init })
     return { value: { exitCode: bootExitCode, stdout: REPORT, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -44,7 +57,7 @@ function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 
     if (e.origin.kind === 'plugin') prompts.push(e.text)
     return { text: e.text, context: e.context }
   })
-  return { boots, watches, prompts, clock, gate }
+  return { boots, watches, prompts, clock, gate, posts, tools }
 }
 
 function boot($: Engine, lane = 'platform') {
@@ -118,7 +131,7 @@ test('boot keeps the lane for a reload, and the session end clears it', async ($
   const w = world(on)
   const kept: unknown[] = []
   on('state.set', ($, e, next) => {
-    kept.push(e.value)
+    if (e.key === LANE.key) kept.push(e.value)
     return next(e)
   })
   await boot($)
@@ -251,4 +264,41 @@ test('a batch whose submit was refused survives /fyi off and on', async ($, on) 
   await $.command.run({ command: 'fyi', args: 'on' })
   await w.clock.advance(1)
   expect(w.prompts).toEqual(['pr:9 merged 1a2b3c4'])
+})
+
+test('a line with reply targets gets refs, and fyi_reply posts to each target and returns the URL', async ($, on) => {
+  const lines = [
+    'pr:21 reviewer comments [a.ts:L3:"why?", b.ts:L9:"and this"]\t[{"thread":901},{"thread":902}]',
+    'issue:40 owner comments ["Ship it\\nnow"]\t[{"quote":"Ship it"}]',
+    'pr:21 merged 0a1b2c3d4',
+  ].join('\n')
+  const w = world(on, [lines])
+  on('tool.check', () => ({ decision: 'allow' }))
+  await boot($)
+  await w.clock.advance(1)
+  expect(w.tools).toEqual(['fyi_reply'])
+  expect(w.prompts[0]).toBe([
+    'pr:21 reviewer comments [a.ts:L3:"why?", b.ts:L9:"and this"] [reply r1 r2]',
+    'issue:40 owner comments ["Ship it\\nnow"] [reply r3]',
+    'pr:21 merged 0a1b2c3d4',
+  ].join('\n'))
+
+  const reply = (ref: string) => $.tool.call({ tool: 'mcp__fyi__fyi_reply', ref, text: 'Done.' })
+  expect((await reply('r2')).result).toBe(URL)
+  await reply('r3')
+  const init = { cwd: CWD, env: { CLAUDE_CODE_SESSION_ID: SID }, timeoutMs: 60_000 }
+  expect(w.posts).toEqual([
+    { argv: ['bgh', 'api', '--method', 'POST', 'repos/{owner}/{repo}/pulls/21/comments/902/replies', '-f', 'body=Done.', '--jq', '.html_url'], init },
+    { argv: ['bgh', 'api', '--method', 'POST', 'repos/{owner}/{repo}/issues/40/comments', '-f', 'body=> Ship it\n\nDone.', '--jq', '.html_url'], init },
+  ])
+  expect((await reply('r9')).text).toContain('fyi_reply unknown-ref')
+})
+
+test('a failed post returns the coded error', async ($, on) => {
+  const w = world(on, ['pr:21 reviewer comments ["x"]\t[{"quote":"x"}]'], { postExitCode: 1 })
+  on('tool.check', () => ({ decision: 'allow' }))
+  await boot($)
+  await w.clock.advance(1)
+  const failed = await $.tool.call({ tool: 'mcp__fyi__fyi_reply', ref: 'r1', text: 'Done.' })
+  expect(failed.text).toBe('fyi_reply post-failed: exit 1: HTTP 404: Not Found')
 })
