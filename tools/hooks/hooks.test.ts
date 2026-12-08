@@ -311,6 +311,38 @@ test("watch-lane drops checks and ready-stale lines, prints whole comments, revi
 	}
 })
 
+test("watch-lane tells the PM of red CI only on a ready PR's live head that no live worker owns", () => {
+	const w = laneFixture()
+	try {
+		const head = "abcdef0123".padEnd(40, "0")
+		const log = join(w.events, "pr-21.log")
+		const fail = (sha: string) => writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "checks-failure", sha }) + "\n")
+		writeFileSync(log, "")
+		w.reply(`repos/{owner}/{repo}/actions/runs?head_sha=${head}&per_page=20`, { workflow_runs: [{ id: 7, status: "completed", conclusion: "failure" }] })
+		w.reply("repos/{owner}/{repo}/actions/runs/7/jobs?filter=latest&per_page=100", { jobs: [{ id: 71, name: "Checks", conclusion: "failure", runner_name: "ZM1", run_attempt: 1 }] })
+		w.reply("repos/{owner}/{repo}/actions/jobs/71/logs", "2026-12-05T01:00:00.1Z ##[error]Process completed with exit code 124.\n")
+
+		w.reply("repos/{owner}/{repo}/pulls/21", { state: "open", draft: true, head: { sha: head, ref: "chore/21-x" } })
+		fail(head)
+		expect(w.watch().stdout).toStartWith("timeout:")
+
+		w.reply("repos/{owner}/{repo}/pulls/21", { state: "open", draft: false, head: { sha: head, ref: "chore/21-x" } })
+		const record = join(w.runtime, "run-records", "21-x")
+		mkdirSync(record, { recursive: true })
+		writeFileSync(join(record, "pid"), `${process.pid}\n`)
+		fail(head)
+		expect(w.watch().stdout).toStartWith("timeout:")
+
+		writeFileSync(join(record, "done"), "")
+		fail("0".repeat(40))
+		expect(w.watch().stdout).toStartWith("timeout:")
+		fail(head)
+		expect(w.watch().stdout).toBe('pr:21 checks failed abcdef012 [Checks@ZM1 #1 "Process completed with exit code 124."]\n')
+	} finally {
+		rmSync(w.root, { recursive: true, force: true })
+	}
+})
+
 test("watch-lane binds a Codex thumbs-up to the live head pushed before it, once, and a reply marks only its head", () => {
 	const w = laneFixture()
 	try {

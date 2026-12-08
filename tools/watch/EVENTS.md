@@ -21,7 +21,7 @@ One event per line: `<source>:<id> <event> [details]`.
 | `pr:8656 conflict` | Head no longer merges cleanly |
 | `pr:8656 ready-stale` | Ready PR gone stale; not delivered to PM lanes |
 | `pr:8656 checks success 81730d42c` | All checks green on the head; not delivered to PM lanes |
-| `pr:8621 checks failed 81730d42c [build@runner-1 #1 "Failed: @acme/web#check (137)" timeout 90s]` | Failure: job, runner, attempt, first matching log line (turbo `Failed:`, then `error`/`FAIL`, then exit code; 200 chars). At most 2 jobs, then `+N more`. Not delivered to PM lanes |
+| `pr:8621 checks failed 81730d42c [build@runner-1 #1 "Failed: @acme/web#check (137)" timeout 90s]` | Failure: job, runner, attempt, first matching log line (turbo `Failed:`, then `error`/`FAIL`, then exit code; 200 chars). At most 2 jobs, then `+N more`. Reaches PM lanes only for a ready PR's live head that no live worker owns |
 | `pr:8656 reviewer comments ["<whole body>"]` | Comment; body whole, capped at 500 chars |
 | `pr:8656 reviewer comments [test.ts:L1234:"fix this", …]` | Review threads |
 | `pr:8656 reviewer requests-changes ["…"]` | Review verdict. A bare approval stays silent (the merge follows it); an approval with a body is a comment line |

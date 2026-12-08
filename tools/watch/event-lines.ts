@@ -135,6 +135,11 @@ export function timelineLines(source: string, number: string, input: string, bot
 		} catch {
 			continue
 		}
+		if (event?.type === "checks-failure" && source === "pr") {
+			const line = handedOverFailure(id, number, event.sha)
+			if (line) out.push(line)
+			continue
+		}
 		if (!event?.type || NOT_FOR_PM.has(event.type)) continue
 		const actor = event.actor ?? "unknown"
 		if (event.type === "commented" && event.kind === "review-thread" && actor !== bot && !CODEX.test(actor)) {
@@ -393,6 +398,34 @@ function lastActivity(record: string, cwd: string): number {
 		if (index) latest = Math.max(latest, mtime(index))
 	}
 	return latest
+}
+
+// A worker fixes its own red CI; the PM hears only of a ready PR on its live head that no live worker owns.
+function handedOverFailure(id: string, pr: string, sha?: string | null): string {
+	const live = ghJson<{ state: string; draft: boolean; head: { sha: string; ref: string } }>(`repos/{owner}/{repo}/pulls/${pr}`)
+	if (!sha || !live || live.state !== "open" || live.draft || live.head?.sha !== sha) return ""
+	if (workerOwns(live.head.ref)) return ""
+	const runs = ghJson<{ workflow_runs: Run[] }>(`repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=20`)
+	const failed = (runs?.workflow_runs ?? []).filter((run) => run.conclusion && FAILED.has(run.conclusion))
+	return `${id} checks failed ${sha9(sha)}${failedJobs(failed, true)}`
+}
+
+function workerOwns(ref: string): boolean {
+	const records = process.env.RUN_RECORD_DIR ?? ""
+	if (!records || !existsSync(records)) return false
+	for (const task of readdirSync(records)) {
+		const record = join(records, task)
+		if (existsSync(join(record, "done"))) continue
+		const native = existsSync(join(record, "native"))
+		const started = mtime(join(record, "started")) || mtime(join(record, "native"))
+		const running = alive(read(join(record, "pid")).trim()) || alive(read(join(record, "queue-pid")).trim())
+			|| (native && Date.now() - started < 24 * 60 * 60_000)
+		if (!running) continue
+		if (ref === task || ref.endsWith(`/${task}`)) return true
+		const cwd = read(join(record, "cwd")).trim()
+		if (cwd && existsSync(cwd) && spawnSync("git", ["-C", cwd, "branch", "--show-current"], { encoding: "utf8" }).stdout?.trim() === ref) return true
+	}
+	return false
 }
 
 export function workerLines(lane: string, cursorDir: string, records: string, ccPlugin: boolean, now = Date.now()): string[] {
