@@ -1,11 +1,17 @@
 #!/usr/bin/env bun
 import { join } from "node:path"
 import { shiftDate, tzParts } from "../lib/datetime.mjs"
+import { paneCache } from "./cache.mjs"
 import { bandit, registry } from "./worker-draw.mjs"
 
 const { branchClassOf, CLASSES, readLines, rowCost, stateDirFor } = bandit
 
 const stateDir = stateDirFor()
+const cache = paneCache(stateDir, "runs", [join(stateDir, "model-runs.jsonl")])
+if (cache.hit) {
+	console.log(cache.hit)
+	process.exit(0)
+}
 const now = Date.now()
 const cutoff = now - 14 * 24 * 60 * 60 * 1000
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -194,8 +200,7 @@ function runsTab(role, cls) {
 	}
 }
 
-console.log(
-	JSON.stringify({
+const output = JSON.stringify({
 		summary: `${runCount("worker")} worker runs · ${runCount("reviewer")} reviews · 14d`,
 		tab: "worker/all",
 		filters: [
@@ -203,5 +208,6 @@ console.log(
 			{ id: "class", options: classes.map((id) => ({ id, label: id })), default: "all" },
 		],
 		tabs,
-	}),
-)
+	})
+cache.save(output)
+console.log(output)

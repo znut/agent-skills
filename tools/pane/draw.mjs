@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { join } from "node:path"
+import { paneCache } from "./cache.mjs"
 import { bandit, registry } from "./worker-draw.mjs"
 
 const {
@@ -21,6 +22,11 @@ const {
 } = bandit
 
 const stateDir = stateDirFor()
+const cache = paneCache(stateDir, "draw", [join(stateDir, "model-runs.jsonl"), join(stateDir, "model-runs-handoffs.jsonl")])
+if (cache.hit) {
+	console.log(cache.hit)
+	process.exit(0)
+}
 const log = readLines(join(stateDir, "model-runs.jsonl"))
 const handoffs = readLines(join(stateDir, "model-runs-handoffs.jsonl"))
 const recentRun = log.findLast((row) => row.kind === "run" && row.role === "worker")
@@ -230,8 +236,7 @@ const tabFor = (taskClass, size) => {
 const tabs = classes.flatMap((taskClass) => sizes.map((size) => tabFor(taskClass, size)))
 const summaryTop = [...sharesFor("all", "all")].sort((a, b) => b[1] - a[1]).slice(0, 2)
 const summary = `all  ${short(summaryTop[0]?.[0] ?? "—")} ${Math.round((summaryTop[0]?.[1] ?? 0) * 100)}% · ${short(summaryTop[1]?.[0] ?? "—")} ${Math.round((summaryTop[1]?.[1] ?? 0) * 100)}%`
-console.log(
-	JSON.stringify({
+const output = JSON.stringify({
 		summary,
 		tab: "all/all",
 		filters: [
@@ -239,5 +244,6 @@ console.log(
 			{ id: "size", options: sizes.map((id) => ({ id, label: id })), default: "all" },
 		],
 		tabs,
-	}),
-)
+	})
+cache.save(output)
+console.log(output)
