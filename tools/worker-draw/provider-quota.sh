@@ -25,7 +25,7 @@ provider_quota_recovers_stamp() {
 	provider_quota_snapshot "$1" || return 1
 	jq -e --arg group "$2" --argjson written "$3" '
 		def headroom:
-			(.five.used | type == "number" and . < 90) and
+			(.five == null or (.five.used | type == "number" and . < 90)) and
 			(.week.used | type == "number" and . < 100);
 		(.at | type == "number" and floor > $written) and
 		(if .groups then
