@@ -153,8 +153,8 @@ type PollState = {
 } & Record<string, unknown>
 
 export type CiType = "main-red" | "main-green" | "ci-queued" | "ci-slow" | "host-strain"
-export type CiRun = { id: number; head_branch: string; head_sha?: string; name: string | null; status: string; conclusion: string | null; created_at: string; run_started_at?: string | null }
-export type CiEvent = { at: string; type: CiType; run: number; branch: string; workflow: string; sha?: string; minutes?: number; detail?: string }
+export type CiRun = { id: number; head_branch: string; head_sha?: string; name: string | null; event?: string; status: string; conclusion: string | null; created_at: string; run_started_at?: string | null }
+export type CiEvent = { at: string; type: CiType; run: number; branch: string; workflow: string; event?: string; sha?: string; minutes?: number; detail?: string }
 export type HostSample = { load: number; freeGb: number }
 
 /**
@@ -183,7 +183,7 @@ export function ciTransitions(
 	const fire = (t: CiType, r: CiRun, extra: Partial<CiEvent> = {}) => {
 		if (next[t]?.includes(r.id)) return
 		next[t]?.push(r.id)
-		events.push({ at, type: t, run: r.id, branch: r.head_branch, workflow: r.name ?? "", ...(r.head_sha ? { sha: r.head_sha } : {}), ...extra })
+		events.push({ at, type: t, run: r.id, branch: r.head_branch, workflow: r.name ?? "", ...(r.event ? { event: r.event } : {}), ...(r.head_sha ? { sha: r.head_sha } : {}), ...extra })
 	}
 	// main-red: the newest completed default-branch run of a workflow failed (a later green run clears it)
 	const newest = new Map<string, CiRun>()

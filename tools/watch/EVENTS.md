@@ -28,7 +28,7 @@ One event per line: `<source>:<id> <event> [details]`.
 | `pr:8656 codex P1 [file.ts:L42:"<title>. <body>"]` | Codex finding; badge, footer and HTML comments stripped; 1500 chars per finding |
 | `pr:8656 codex approved 81730d42c` | Codex 👍 on the PR, given after the live head was pushed; the SHA is that live head (polled: `GET /issues/N/reactions`, ready lane PRs only, between head push and Codex reply). A Codex reply marks only the head it answered |
 | `issue:8613 reviewer comments ["…"]` | Comment on a lane issue (same shapes as PRs) |
-| `main:red 87f1abfe0 [build "reason"]` / `main:green 9a8b7c6d5` | Main red; green only after a red |
+| `main:red 87f1abfe0 [build "reason"]` / `main:green 9a8b7c6d5` | Main red; green only after a red. Other lanes than platform get push runs only |
 | `release:47477810385 published 7044e9ad9 [built: api,web skipped: docs]` | Release run finished and published, with the built and skipped apps the [release module](../README.md#config-contract-agent_tools_homeconfignamejson) reports. Platform lane only |
 | `release:47303279593 regression failed ["DIFF orders list: [200]"]` | Release run failed: the failed job and the module's reason. A run that ends otherwise says its conclusion (`cancelled`). Platform lane only |
 | `release:alpha promoted 6c217d2d1` | A SHA newly deployed on targets pinned to that channel; or a promotion on the gate channel. One line per SHA. Platform lane only |

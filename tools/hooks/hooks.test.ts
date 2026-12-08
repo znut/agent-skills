@@ -407,6 +407,9 @@ test("main red and green reach every lane; other CI events reach only the platfo
 		renameSync(log, `${log}.1`)
 		writeFileSync(log, JSON.stringify({ type: "main-green", run: 13, branch: "main", workflow: "CI", sha: "d".repeat(40) }) + "\n")
 		expect(w.watch("pm-cc-product").stdout).toBe('main:red ccccccccc ["CI"]\nmain:green ddddddddd\n')
+		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-red", run: 14, branch: "main", workflow: "Release", event: "workflow_dispatch", sha: "e".repeat(40) }) + "\n")
+		expect(w.watch("pm-cc-product").stdout).toStartWith("timeout:")
+		expect(w.watch().stdout).toContain('main:red eeeeeeeee ["Release"]')
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}

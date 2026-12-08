@@ -184,7 +184,7 @@ export function timelineLines(source: string, number: string, input: string, bot
 }
 
 type CiLogEvent = {
-	type?: string; run?: number; branch?: string; workflow?: string; sha?: string
+	type?: string; run?: number; branch?: string; workflow?: string; event?: string; sha?: string
 	outcome?: string; built?: string[]; skipped?: string[]; reason?: string; channel?: string; target?: string
 }
 
@@ -211,6 +211,8 @@ export function ciLogLines(lane: string, input: string): string[] {
 			continue
 		}
 		const sha = event.sha ? ` ${sha9(event.sha)}` : ` run ${event.run ?? "?"}`
+		// Release and nightly runs are platform's to fix; other lanes see reds from push runs only.
+		if (lane !== "platform" && event.event && event.event !== "push" && event.type?.startsWith("main-")) continue
 		if (event.type === "main-red") {
 			const detail = event.run ? failedJobs([{ id: event.run, status: "completed", conclusion: "failure" }], false) : ""
 			out.push(`main:red${sha}${detail || (event.workflow ? ` [${quote(event.workflow)}]` : "")}`)
