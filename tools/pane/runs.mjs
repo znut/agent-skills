@@ -4,10 +4,11 @@ import { shiftDate, tzParts } from "../lib/datetime.mjs"
 import { paneCache } from "./cache.mjs"
 import { bandit, registry } from "./worker-draw.mjs"
 
-const { branchClassOf, CLASSES, readLines, rowCost, stateDirFor } = bandit
+const { branchOutcomes, CLASSES, readRows, rowCost, stateDirFor } = bandit
 
 const stateDir = stateDirFor()
-const cache = paneCache(stateDir, "runs", [join(stateDir, "model-runs.jsonl")])
+const db = join(stateDir, "worker-draw.db")
+const cache = paneCache(stateDir, "runs", [db, `${db}-wal`])
 if (cache.hit) {
 	console.log(cache.hit)
 	process.exit(0)
@@ -18,30 +19,24 @@ const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const today = tzParts(now, timezone).localDate
 const trendDays = Array.from({ length: 14 }, (_, index) => shiftDate(today, index - 13))
 const windowDays = Array.from({ length: 20 }, (_, index) => shiftDate(today, index - 19))
-const log = readLines(join(stateDir, "model-runs.jsonl"))
-const branches = Map.groupBy(log, (row) => row.branch)
-const classOf = new Map([...branches].map(([branch, rows]) => [branch, branchClassOf(rows)]))
+const rows = readRows(stateDir)
+const branchList = branchOutcomes(rows, registry, now)
+const classOf = new Map(branchList.map((b) => [b.branch, b.taskClass]))
 const outcomes = new Map()
 const trendChars = "▁▂▃▄▅▆▇█"
 
-for (const [branchName, rows] of branches) {
-	if (!branchName) continue
-	const firstWorker = rows.find((row) => row.kind === "run" && row.role === "worker")
-	const review = rows.findLast((row) => row.kind === "review")
-	if (!firstWorker || !review) continue
-	const cls = classOf.get(branchName)
-	const cell = `${firstWorker.provider}:${firstWorker.model}@${firstWorker.effort}`
-	const passed = review.blocks === 0
-	const reviewDay = tzParts(review.ts, timezone).localDate
-	for (const key of ["all", cls]) {
-		for (const bucket of [cell, "*"]) {
+for (const branch of branchList) {
+	if (branch.y == null || !branch.cell) continue
+	const day = tzParts(branch.endMs, timezone).localDate
+	for (const key of ["all", branch.taskClass]) {
+		for (const bucket of [branch.cell, "*"]) {
 			const tally = outcomes.get(`${key}:${bucket}`) ?? { reviewed: 0, passed: 0, byDay: new Map() }
 			tally.reviewed++
-			if (passed) tally.passed++
-			const dayTally = tally.byDay.get(reviewDay) ?? { reviewed: 0, passed: 0 }
+			tally.passed += branch.y
+			const dayTally = tally.byDay.get(day) ?? { reviewed: 0, passed: 0 }
 			dayTally.reviewed++
-			if (passed) dayTally.passed++
-			tally.byDay.set(reviewDay, dayTally)
+			dayTally.passed += branch.y
+			tally.byDay.set(day, dayTally)
 			outcomes.set(`${key}:${bucket}`, tally)
 		}
 	}
@@ -62,8 +57,8 @@ const trendFor = (tally) => {
 		})
 		.join("")
 }
-const runs = log
-	.filter((row) => row.kind === "run" && Date.parse(row.ts) >= cutoff && Date.parse(row.ts) <= now)
+const runs = rows.runs
+	.filter((row) => row.status !== "provider_fault" && row.ts_ms >= cutoff && row.ts_ms <= now)
 	.map((row) => ({
 		...row,
 		cls: row.role === "worker" ? (row.task_class ?? classOf.get(row.branch)) : classOf.get(row.branch),
@@ -125,21 +120,17 @@ function runsTab(role, cls) {
 		const price = (registry[records[0].provider] ?? []).find((entry) => entry.id === records[0].model)?.usd_per_mtok
 		const costValues = records.map((row) => rowCost(row, price))
 		const latest = records
-			.toSorted((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
+			.toSorted((a, b) => b.ts_ms - a.ts_ms)
 			.slice(0, 3)
 			.map((row) => (row.ticket != null ? `#${row.ticket}` : row.branch || row.task || "—"))
 			.join(" · ")
 		const uncached = records.map((row) =>
 			row.tokens_in == null
 				? null
-				: row.tokens_in - (row.tokens_cached ?? 0) - (row.tokens_cache_write ?? 0) - (row.tokens_cache_write_1h ?? 0),
+				: row.tokens_in - (row.tokens_cached ?? 0) - (row.tokens_cache_w ?? 0),
 		)
 		const cacheRead = records.map((row) => row.tokens_cached)
-		const cacheWrite = records.map((row) =>
-			row.tokens_cache_write == null && row.tokens_cache_write_1h == null
-				? null
-				: (row.tokens_cache_write ?? 0) + (row.tokens_cache_write_1h ?? 0),
-		)
+		const cacheWrite = records.map((row) => row.tokens_cache_w)
 		const p90in = percentile90(ins)
 		const p90out = percentile90(outs)
 		const formattedCost = median(costValues)

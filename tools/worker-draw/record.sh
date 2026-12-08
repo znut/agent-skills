@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# `append` below is copied from a product repo's scripts/lib/model-runs.sh.
 
 set -uo pipefail
 
@@ -9,7 +8,8 @@ usage: record.sh path <name>                     Print the run-record directory.
        record.sh <dir> --pid P --provider <claude|openai|codex|antigravity> --agent <worker|reviewer> [--model M] [--effort E] [--cwd D]
        record.sh finish <dir> <row-json>         Append a run once and mark it done.
        record.sh repo                            Print the GitHub repo from origin.
-       record.sh append <row-json>               Append a row to model-runs.jsonl.
+       record.sh append [--handoffs] <row-json>  Append a row to model-runs.jsonl (--handoffs:
+                                                 model-runs-handoffs.jsonl) and worker-draw.db.
 Both finish and append add the repo when the row has none and origin is on GitHub.
 EOF
 	exit 0
@@ -40,22 +40,12 @@ with_repo() {
 
 append() {
 	[[ -n "$1" ]] || return 0
-	local lock="$AGENT_STATE_DIR/model-runs.lock" waited=0 holder start
+	local log=model-runs.jsonl
+	[[ "${2:-}" != --handoffs ]] || log=model-runs-handoffs.jsonl
 	mkdir -p "$AGENT_STATE_DIR" || return 0
-	until mkdir "$lock" 2>/dev/null; do
-		holder="$(sed -n '1p' "$lock/pid" 2>/dev/null || true)"
-		start="$(sed -n '2p' "$lock/pid" 2>/dev/null || true)"
-		if [[ -n "$holder" ]] && { ! ps -p "$holder" >/dev/null 2>&1 || [[ -n "$start" && "$start" != "$(ps -o lstart= -p "$holder" 2>/dev/null)" ]]; }; then rm -rf "$lock"; continue; fi
-		if [[ "$waited" -ge 30 ]]; then
-			echo "model-runs: append lock timed out; appending without lock" >&2
-			printf '%s\n' "$1" >> "$AGENT_STATE_DIR/${2:-model-runs.jsonl}"
-			return 0
-		fi
-		sleep 1; waited=$((waited + 1))
-	done
-	sh -c 'printf "%s\n%s\n" "$PPID" "$(ps -o lstart= -p "$PPID")"' > "$lock/pid"
-	printf '%s\n' "$1" >> "$AGENT_STATE_DIR/${2:-model-runs.jsonl}"
-	rm -rf "$lock"
+	printf '%s\n' "$1" | bun "$SCRIPT_DIR/run-db.mjs" append ${2:+"$2"} && return 0
+	echo "model-runs: run-db.mjs failed; appending to $log only" >&2
+	printf '%s\n' "$1" >> "$AGENT_STATE_DIR/$log"
 }
 
 finish() {
@@ -109,7 +99,14 @@ case "${1:-}" in
 	repo) repo_name ;;
 	path) [[ -n "${2:-}" ]] || die "usage: record.sh path <name>"; printf '%s/%s\n' "$RUN_RECORD_DIR" "$2" ;;
 	finish) [[ $# -eq 3 ]] || die "usage: record.sh finish <run-record-dir> <row-json>"; finish "$2" "$3" ;;
-	append) [[ $# -eq 2 ]] || die "usage: record.sh append <row-json>"; jq -e 'type == "object"' <<< "$2" > /dev/null 2>&1 || die "row must be a JSON object"; append "$(with_repo "$2")" ;;
+	append)
+		shift
+		log_flag=""
+		[[ "${1:-}" != --handoffs ]] || { log_flag=--handoffs; shift; }
+		[[ $# -eq 1 ]] || die "usage: record.sh append [--handoffs] <row-json>"
+		jq -e 'type == "object"' <<< "$1" > /dev/null 2>&1 || die "row must be a JSON object"
+		append "$(with_repo "$1")" "$log_flag"
+		;;
 	"" | -*) die "usage: record.sh <run-record-dir> --pid P --provider X --agent worker|reviewer | finish <dir> <row-json> | path <name>" ;;
 	*) start "$@" ;;
 esac

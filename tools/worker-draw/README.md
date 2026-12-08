@@ -9,12 +9,13 @@ so they draw from, and log to, the same state. Needs `bun`, `jq`, `bash`.
 Copied from a product repo's `scripts/lib/`:
 `bandit.mjs`, `models.example.json`, `models.sh`, `provider-draw.example.json`,
 `provider-quota.mjs`, `provider-quota.sh`, `provider-gate.sh`, `worker-caps.sh`,
-`state-dir.sh`; and from `model-runs.sh` the locked `append` (inside `record.sh`).
-Logic is as it was, except the env names below and where `state-dir.sh` and
-`stateDirFor` in `bandit.mjs` find the state dir (§Env).
+`state-dir.sh`.
+Logic is as it was, except the env names below, where `state-dir.sh` and
+`stateDirFor` find the state dir (§Env), and the draw in `bandit.mjs` (§Draw).
 
-New: `draw.sh`, `record.sh`, `worker-draw.test.ts`. The caller chooses which
-providers it can run.
+New: `draw.sh`, `record.sh`, `run-db.mjs`, `score.mjs`, `worker-draw.test.ts`.
+`bandit-v1.mjs` is `bandit.mjs` as it was before the draw below, kept as is. The caller
+chooses which providers it can run.
 
 ## Config
 
@@ -36,7 +37,57 @@ See [state-dir.sh](state-dir.sh) for derived paths.
 
 ## Commands
 
-Run `draw.sh --help` or `record.sh --help` for usage. Use the draw when a
+Run `draw.sh --help`, `record.sh --help` or `run-db.mjs --help` for usage. Use the draw when a
 caller needs a model and effort from the shared registry and quota policy.
 Use the recorder to make work count toward machine-wide caps until it ends
 and include its outcome in future draws.
+
+## Run log
+
+Every run row goes to `worker-draw.db` (SQLite, in the state directory) and to
+`model-runs.jsonl` or `model-runs-handoffs.jsonl`. The draw and the panes read
+the database. The JSON logs are still written because `model-runs.sh` reads
+them: `exclude-native` selects rows by `agent` and `tokens_out_exact`, which the
+database does not keep, and a finished run's first-cell and ticket lookups.
+Writes go through `record.sh append`, which hands the row to `run-db.mjs`: the
+log append happens inside the database's write transaction, so the database
+lock keeps appends from interleaving. If the database cannot be written, the
+row still reaches the log and `run-db.mjs import` rebuilds the database from
+the logs.
+
+`runs.run_id` is not unique: a run_id names an agent session, and a resumed
+session logs one more row, sometimes at another effort or on another branch.
+A `run_revision` row updates the matching run (same run_id, or task when there
+is none, and same ts) in the database; it stays in the log, where
+`exclude-native` reads it to skip the rows it already left out.
+
+## Draw
+
+`draw.sh` uses the draw below only with `WORKER_DRAW_V2=1`; without it, it
+uses `bandit-v1.mjs` on the JSON logs. The new draw stays opt-in until review
+events reach the database from every reviewer path: without them a reviewed
+branch scores 0 as never shipped. The panes always show the new score.
+
+`score.mjs` gives each branch one score in [0, 1], or none while it is pending
+or its result says nothing about the cell (a quota hand-off, a provider fault,
+a question). The draw, the Draw pane and the Runs pane all read this one score.
+A branch belongs to the cell of its first worker run.
+
+`bandit.mjs` draws by Thompson sampling: each cell's Beta posterior shrinks
+from all its branches, to the task class, to the size tier (`s`/`m` small,
+`l`/`xl` large), and every branch counts with a 14-day half-life. A cell with
+no branches samples from Beta(1.5, 1.5). The sample is then divided by the
+cell's median worker cost relative to its provider's median and by its median
+wall time relative to 10 minutes, and multiplied by the provider weight. There is no separate explore step.
+
+### Known limits
+
+- A database the earlier writer created before any import lacks the older
+  log history until `run-db.mjs import`.
+- `--exclude-branch` and the Runs pane's class of a reviewer run match a branch
+  by name across repos.
+- The backtest drops a branch from training when another repo has a newer
+  branch of the same name, and drops a branch that was pending at the cut-off
+  and failed by timing out later.
+- A row without `cost_usd` prices all cache writes at the 5-minute rate: the
+  database keeps one cache-write count.

@@ -62,5 +62,7 @@ provider_quota_groups() {
 }
 
 model_draw() {
-	bun "$(dirname "${BASH_SOURCE[0]}")/bandit.mjs" draw "$@" < /dev/null
+	local bandit=bandit-v1.mjs
+	[[ "${WORKER_DRAW_V2:-}" != 1 ]] || bandit=bandit.mjs
+	bun "$(dirname "${BASH_SOURCE[0]}")/$bandit" draw "$@" < /dev/null
 }

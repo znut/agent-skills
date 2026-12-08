@@ -364,11 +364,18 @@ LAUNCH
 			*) echo "$verdict_paths" >&2; exit 1 ;;
 		esac
 	fi
+	passed=1
 	while IFS= read -r path; do
 		focus="${path##*/"$key"-}"
 		printf '== %s == %s\n' "${focus%.md}" "$path"
 		cat "$path"
+		[[ "$(head -n1 "$path")" == PASS ]] || passed=0
 	done <<< "$verdict_paths"
+	if [[ "$passed" == 1 ]]; then
+		branch="$(git -C "$cwd" branch --show-current 2>/dev/null || true)"
+		[[ -n "$branch" ]] || branch="$(git -C "$cwd" for-each-ref --points-at "$sha" --format='%(refname:short)' refs/heads 2>/dev/null | head -n1)"
+		[[ -z "$branch" ]] || (cd "$cwd" && bash "$SCRIPT_DIR/../launchers/model-runs.sh" review "$branch" "" "$base" > /dev/null) || true
+	fi
 	exit 0
 fi
 unset REVIEW_STARTUP REVIEW_SHA REVIEW_BASE REVIEW_PREVIOUS REVIEW_TICKET REVIEW_FOCUSES

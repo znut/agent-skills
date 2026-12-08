@@ -24,6 +24,8 @@ tools/
                               skills call `boot-report <role>`)
   worker-draw/                worker draw + run record shared by spawn-worker and the pi subagent extension
                               (worker-draw/README.md)
+  plan/                       repo work plan on local SQLite or a D1 Worker; CLI, web UI, GitHub issue import
+                              (plan/README.md)
   launchers/                  worker launchers: spawn-worker, codex/agy/claude-child, model-runs,
                               worktree-create, cleanup-worktrees, heavy-slot (launchers/README.md)
   worktree-hook/              WorktreeCreate hook: agent worktrees outside the repo

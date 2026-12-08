@@ -8,7 +8,7 @@ The other commands print usage when given invalid arguments.
 
 | Command | When to use it |
 |---|---|
-| `spawn-reviewer` | Request fresh review of a clean, committed tip. Retry exit 75 with the same head and base. |
+| `spawn-reviewer` | Request fresh review of a clean, committed tip. Retry exit 75 with the same head and base. With `--sync`, a result where every verdict passes records the branch's review for the model draw, once per head and base. |
 | `review-focuses` | Inspect the review scopes a repository requires. |
 | `wait-verdicts` | Wait for the required verdicts before marking a branch. |
 | `write-verdict` | Publish a verdict file with `PASS` or `BLOCK` on line one and a `Consumers:` section. |

@@ -50,22 +50,7 @@ read_registry() {
 
 append_handoff() {
 	[[ -n "$1" ]] || return 0
-	local lock="$AGENT_STATE_DIR/model-runs.lock" waited=0 holder start
-	mkdir -p "$AGENT_STATE_DIR" || return 0
-	until mkdir "$lock" 2>/dev/null; do
-		holder="$(sed -n '1p' "$lock/pid" 2>/dev/null || true)"
-		start="$(sed -n '2p' "$lock/pid" 2>/dev/null || true)"
-		if [[ -n "$holder" ]] && { ! ps -p "$holder" >/dev/null 2>&1 || [[ -n "$start" && "$start" != "$(ps -o lstart= -p "$holder" 2>/dev/null)" ]]; }; then rm -rf "$lock"; continue; fi
-		if [[ "$waited" -ge 30 ]]; then
-			echo "model-runs: append lock timed out; appending without lock" >&2
-			printf '%s\n' "$1" >> "$AGENT_STATE_DIR/model-runs-handoffs.jsonl"
-			return 0
-		fi
-		sleep 1; waited=$((waited + 1))
-	done
-	sh -c 'printf "%s\n%s\n" "$PPID" "$(ps -o lstart= -p "$PPID")"' > "$lock/pid"
-	printf '%s\n' "$1" >> "$AGENT_STATE_DIR/model-runs-handoffs.jsonl"
-	rm -rf "$lock"
+	bash "$draw_dir/record.sh" append --handoffs "$1"
 }
 
 start_revision() {
@@ -233,12 +218,15 @@ manager_row() {
 }
 
 review_row() {
-	local branch="$1" carried_from="$2" base="$3" sha common verdicts history c f rounds=0 blocks=0 hit blocked task task_class="" diff
+	local branch="$1" carried_from="$2" base="$3" sha common verdicts history logged c f rounds=0 blocks=0 hit blocked task task_class="" diff
 	local reviewed=()
 	sha="$(git rev-parse --verify "refs/heads/$branch" 2>/dev/null)" || return 0
 	common="$(git rev-parse --path-format=absolute --git-common-dir)" || return 0
 	verdicts="$common/.review-verdicts"
 	history="$common/.review-gate/${branch//\//__}.reviewed"
+	logged="$common/.review-gate/${branch//\//__}.logged"
+	[[ "$(read_file "$logged")" != "$sha $base" ]] || return 0
+	mkdir -p "${logged%/*}"
 	while IFS= read -r c; do
 		hit=0 blocked=0
 		for f in "$verdicts/$c"-*.md; do
@@ -270,6 +258,7 @@ review_row() {
 			task_class: ($class | select(. != "") // null), task_size: ($size | select(. != "") // null),
 			ticket: ($ticket | tonumber? // null),
 			sha: $sha, rounds: $rounds, blocks: $blocks, diff: $diff}')"
+	printf '%s %s\n' "$sha" "$base" > "$logged"
 }
 
 exclude_native() {

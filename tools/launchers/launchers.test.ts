@@ -582,8 +582,10 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(fs.readFileSync(brief, "utf-8")).toContain("+changed");
 		expect(fs.readFileSync(brief, "utf-8")).not.toContain("review-checklist.md");
 		expect(fs.readFileSync(verdict, "utf-8")).toMatch(/^PASS\nclaude\/[^\n]+ via claude-child\nConsumers:/);
+		expect(rows(w.state).filter((row) => row.kind === "review")).toMatchObject([{ branch: "feat/review", sha: head, rounds: 1, blocks: 0 }]);
 		expect(run().status).toBe(0);
 		expect(rows(w.state).filter((row) => row.role === "reviewer")).toHaveLength(1);
+		expect(rows(w.state).filter((row) => row.kind === "review")).toHaveLength(1);
 	});
 
 	test("filters a named focus by its pathspecs and marks only after its PASS", () => {

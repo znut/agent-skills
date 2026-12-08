@@ -49,6 +49,8 @@ describe("draw.sh", () => {
 		expect(lines[0]).toMatch(/^(ant|oai|gem):[^@\s]+@(low|medium|high|xhigh)$/);
 		expect(lines[1]).toMatch(/^why class=backend size=m draw=flat /);
 		expect(bash("draw.sh", e, ["--class", "backend", "--size", "m"]).stdout).toBe(a.stdout);
+		const v2 = bash("draw.sh", { ...e, WORKER_DRAW_V2: "1" }, ["--class", "backend", "--size", "m"]);
+		expect(v2.stdout.split("\n")[1]).toMatch(/^why class=backend size=m tier=small draw=thompson /);
 	});
 
 	test("reads state_dir from agent.env when AGENT_STATE_DIR is unset, and stops naming the file without it", () => {
@@ -298,5 +300,96 @@ describe("record.sh", () => {
 		const r = bash("record.sh", e, [path.join(tmp(), "x"), "--pid", "1", "--provider", "nope", "--agent", "worker"]);
 		expect(r.status).not.toBe(0);
 		expect(r.stderr).toMatch(/--provider must be/);
+	});
+});
+
+describe("bandit.mjs scores", () => {
+	test("scores each branch once from the database and shrinks an unseen cell to Beta(1.5, 1.5)", () => {
+		const state = tmp();
+		const e = env(state, tmp());
+		const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+		const cell = { provider: "ant", model: "m", effort: "high" };
+		const run = (branch: string, extra: object = {}) => ({ kind: "run", ts: ago(30), role: "worker", ...cell, branch, task_class: "tooling", task_size: "s", status: "finished", wall_s: 600, cost_usd: 1, ...extra });
+		const event = (kind: string, branch: string, extra: object = {}) => ({ kind, ts: ago(20), branch, ...extra });
+		const rows = [
+			run("pass"), event("review", "pass", { blocks: 0 }),
+			run("one-block"), event("review", "one-block", { blocks: 1 }), event("codex_finding", "one-block", { severity: "P2" }),
+			run("bounced"), event("review", "bounced", { blocks: 0 }), event("tl_return", "bounced", { reason: "bounce" }),
+			run("merged"), event("pr_merged", "merged"), event("po_rework", "merged"),
+			run("pending"),
+			run("quota"), run("quota", { continues: "quota", reason: "quota", ts: ago(25) }), event("review", "quota", { blocks: 0 }),
+			run("asked", { question: true }), event("review", "asked", { blocks: 0 }),
+		];
+		const append = spawnSync("bun", [path.join(here, "run-db.mjs"), "append"], { env: e, input: rows.map((r) => JSON.stringify(r)).join("\n") });
+		expect(append.status).toBe(0);
+		const r = spawnSync("bun", [path.join(here, "bandit.mjs"), "scores", "--class", "tooling", "--size", "m", "ant:m@high", "oai:new@low"], { env: e, encoding: "utf-8" });
+		expect(r.status).toBe(0);
+		const byCell = Object.fromEntries(r.stdout.trim().split("\n").map((line) => line.split("\t")).map(([c, level, count, a, b, relCost, relWall]) => [c, { level, count: Number(count), a: Number(a), b: Number(b), relCost, relWall }]));
+		expect(byCell["ant:m@high"]).toMatchObject({ level: "bucket", count: 4, relCost: "1.00", relWall: "1.00" });
+		expect(byCell["ant:m@high"].a).toBeCloseTo(3.5, 1);
+		expect(byCell["ant:m@high"].b).toBeCloseTo(3.5, 1);
+		expect(byCell["oai:new@low"]).toEqual({ level: "bucket", count: 0, a: 1.5, b: 1.5, relCost: "1.00", relWall: "1.00" });
+	});
+});
+
+describe("run-db.mjs", () => {
+	const { Database } = require("bun:sqlite");
+	const query = (state: string, sql: string) => {
+		const db = new Database(path.join(state, "worker-draw.db"), { readonly: true });
+		try {
+			return db.query(sql).all();
+		} finally {
+			db.close();
+		}
+	};
+	const run = { kind: "run", ts: "2026-12-01T10:00:00.000Z", role: "worker", agent: "worker-high", provider: "ant", model: "m", effort: "high", run_id: "s1", branch: "feat/1-x", task: "1-x", task_class: "backend", task_size: "s", status: "finished", question: false, tokens_cache_write: 5, tokens_cache_write_1h: 2, draw_weights: { a: 1 } };
+
+	test("record.sh append writes the row to the log and the database; a run_revision updates the run in both readers' terms", () => {
+		const state = tmp();
+		const e = env(state, tmp());
+		const line = JSON.stringify(run);
+		expect(bash("record.sh", e, ["append", line]).status).toBe(0);
+		expect(bash("record.sh", e, ["append", "--handoffs", JSON.stringify({ ...run, run_id: "s2", continues: "feat/1-x", reason: "block" })]).status).toBe(0);
+		expect(bash("record.sh", e, ["append", JSON.stringify({ kind: "review", ts: "2026-12-01T11:00:00Z", branch: "feat/1-x", sha: "abc", blocks: 1, rounds: 2, diff: { files: 1, insertions: 3, deletions: 4 } })]).status).toBe(0);
+		const revision = JSON.stringify({ kind: "run_revision", task: "1-x", ts: run.ts, run_id: "s1", unscored: true });
+		expect(bash("record.sh", e, ["append", revision]).status).toBe(0);
+		expect(fs.readFileSync(path.join(state, "model-runs.jsonl"), "utf-8").split("\n").filter(Boolean)).toHaveLength(3);
+		expect(query(state, "SELECT run_id, ts_ms, repo, branch, role, status, unscored, continues, handoff_reason, tokens_cache_w, draw_weights FROM runs ORDER BY id")).toEqual([
+			{ run_id: "s1", ts_ms: Date.parse(run.ts), repo: "", branch: "feat/1-x", role: "worker", status: "finished", unscored: 1, continues: null, handoff_reason: null, tokens_cache_w: 7, draw_weights: '{"a":1}' },
+			{ run_id: "s2", ts_ms: Date.parse(run.ts), repo: "", branch: "feat/1-x", role: "worker", status: "finished", unscored: 0, continues: "feat/1-x", handoff_reason: "block", tokens_cache_w: 7, draw_weights: '{"a":1}' },
+		]);
+		expect(query(state, "SELECT kind, sha, blocks, rounds, diff_ins, diff_del FROM branch_events")).toEqual([{ kind: "review", sha: "abc", blocks: 1, rounds: 2, diff_ins: 3, diff_del: 4 }]);
+	});
+
+	test("import rebuilds from both logs, gives the same rows when run again, and says what it left out", () => {
+		const state = tmp();
+		writeStateFile(state, "model-runs.jsonl", [
+			JSON.stringify(run),
+			JSON.stringify({ ...run, ts: "2026-12-01T10:05:00Z", task_class: "unknown" }),
+			"{not json",
+			JSON.stringify({ kind: "mystery", ts: run.ts }),
+			JSON.stringify({ kind: "tl_return", ts: "2026-12-01T12:00:00Z", branch: "feat/1-x", reason: "bounce" }),
+			JSON.stringify({ kind: "run_revision", task: "1-x", ts: run.ts, run_id: "s1", unscored: true }),
+		].join("\n") + "\n");
+		writeStateFile(state, "model-runs-handoffs.jsonl", JSON.stringify({ ...run, run_id: "s2" }) + "\n");
+		const e = env(state, tmp());
+		const imp = () => spawnSync("bun", [path.join(here, "run-db.mjs"), "import"], { env: e, encoding: "utf-8" });
+		const first = imp();
+		expect(first.status).toBe(0);
+		const report = JSON.parse(first.stdout);
+		expect(report).toMatchObject({ runs: 3, events: 1, revisions: 1, unmatched: 0, runRows: 3, eventRows: 1, skipped: { "bad JSON": 1, "kind mystery": 1 }, coerced: { "task_class unknown -> null": 1 } });
+		expect(report.files["model-runs.jsonl"].lines).toBe(6);
+		expect(JSON.parse(imp().stdout)).toEqual(report);
+		expect(query(state, "SELECT run_id, task_class, unscored FROM runs ORDER BY id")).toEqual([
+			{ run_id: "s1", task_class: "backend", unscored: 1 },
+			{ run_id: "s1", task_class: null, unscored: 0 },
+			{ run_id: "s2", task_class: "backend", unscored: 0 },
+		]);
+		expect(spawnSync("bun", [path.join(here, "run-db.mjs"), "append"], { env: e, input: JSON.stringify({ ...run, ts: "2027-01-01T00:00:00Z" }) }).status).toBe(0);
+		fs.writeFileSync(path.join(state, "model-runs.jsonl"), "");
+		const refused = imp();
+		expect(refused.status).toBe(1);
+		expect(refused.stderr).toMatch(/has rows newer than the logs/);
+		expect(query(state, "SELECT COUNT(*) AS n FROM runs")).toEqual([{ n: 4 }]);
 	});
 });

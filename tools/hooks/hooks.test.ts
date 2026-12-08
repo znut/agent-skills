@@ -735,7 +735,7 @@ test("exclude-native leaves native rows before the cut-off out of the draw and t
 		const bandit = (...args: string[]) => w.run([process.execPath, join(tools, "worker-draw/bandit.mjs"), ...args, "ant:claude-haiku-5-5@medium"]).stdout
 		const scored = () => Number(bandit("scores", "--class", "tooling").split("\t")[2])
 		const heldOut = () => Number(bandit("backtest").match(/class tooling size any \(\d+ draws per window, (\d+) held-out/)?.[1])
-		expect(scored()).toBe(6)
+		expect(scored()).toBe(5)
 		const exclude = (before: string) => w.run(["bash", join(tools, "launchers/model-runs.sh"), "exclude-native", before])
 		expect(exclude("yesterday").status).toBe(2)
 		const before = at(12).replace(/\.\d+Z$/, "Z")

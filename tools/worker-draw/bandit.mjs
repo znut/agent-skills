@@ -2,55 +2,20 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { agentEnvPath, agentStateDir } from "../lib/config.mjs"
+import { CLASSES, SIZES, stateDirFor } from "./run-db.mjs"
+import { branchOutcomes, readRows } from "./score.mjs"
+
+export { CLASSES, SIZES, stateDirFor }
+export { branchOutcomes, readRows, rowCost } from "./score.mjs"
 
 const DAY_MS = 24 * 3600 * 1000
-const STALE_MS = 3 * DAY_MS
-const MTOK = 1e6
-const MIN_CLASS_N = 5
-const EXPLORE_MIN_N = 10
-const COST_POWER = 0.5
-const EXPLORE_P = 0.2
-export const WINDOW_DAYS = 30
-const WALL_CAP_S = { s: 30 * 60, m: 60 * 60, l: 120 * 60, xl: 180 * 60 }
-export const CLASSES = ["docs", "tooling", "ui", "backend", "schema"]
-export const SIZES = ["s", "m", "l", "xl"]
-const SCORED_RETURNS = new Set(["bounce", "stop"])
-const isWorkerRun = (r) => r.kind === "run" && r.role === "worker"
-const isWorkerFault = (r) => r.kind === "provider_fault" && r.role === "worker"
-const runKey = (r) => JSON.stringify([r.run_id ?? r.task, r.ts])
-const REVISED_FIELDS = ["start_rev", "end_rev", "question", "status", "task", "branch", "unscored"]
-
-export const readLines = (path) => {
-	try {
-		const rows = readFileSync(path, "utf8")
-			.split("\n")
-			.flatMap((l) => {
-				try {
-					return l.trim() ? [JSON.parse(l)] : []
-				} catch {
-					return []
-				}
-			})
-		const revisions = new Map(rows.filter((r) => r?.kind === "run_revision").map((r) => [runKey(r), r]))
-		return rows
-			.filter((r) => r?.kind !== "run_revision")
-			.map((r) => {
-				const revision = r && (isWorkerRun(r) || isWorkerFault(r)) && revisions.get(runKey(r))
-				return revision
-					? { ...r, ...Object.fromEntries(REVISED_FIELDS.filter((f) => f in revision).map((f) => [f, revision[f]])) }
-					: r
-			})
-	} catch {
-		return []
-	}
-}
-
-export const stateDirFor = () => {
-	const configured = agentStateDir()
-	if (!configured) throw new Error(`state-dir: set state_dir in ${agentEnvPath()} (see tools/worker-draw/README.md §Env)`)
-	return configured
-}
+export const HALF_LIFE_DAYS = 14
+const PRIOR_N = 3
+const THETA_POWER = 1.5
+const COST_POWER = 0.35
+const WALL_POWER = 0.25
+const WALL_REF_S = 600
+export const tierOf = (size) => (size == null ? null : size === "s" || size === "m" ? "small" : "large")
 
 export const seededRandom = (seed) => {
 	let h = 2166136261
@@ -65,6 +30,7 @@ export const seededRandom = (seed) => {
 }
 
 const gamma = (shape, rand) => {
+	if (shape < 1) return gamma(shape + 1, rand) * (1 - rand()) ** (1 / shape)
 	const d = shape - 1 / 3
 	const c = 1 / Math.sqrt(9 * d)
 	for (;;) {
@@ -79,28 +45,11 @@ const beta = (a, b, rand) => {
 	return x / (x + gamma(b, rand))
 }
 
-export const rowCost = (row, price) => {
-	if (typeof row.cost_usd === "number") return row.cost_usd
-	if (!price || row.tokens_in == null || row.tokens_out == null) return null
-	const [cached, w5, w1h] = [row.tokens_cached, row.tokens_cache_write, row.tokens_cache_write_1h].map((n) => n ?? 0)
-	const parts = [
-		[row.tokens_in - cached - w5 - w1h, price.in],
-		[cached, price.cached_in],
-		[w5, price.cache_write],
-		[w1h, price.cache_write_1h],
-		[row.tokens_out, price.out],
-	]
-	if (parts.some(([n, p]) => n > 0 && p == null)) return null
-	return parts.reduce((sum, [n, p]) => sum + n * (p ?? 0), 0) / MTOK
-}
-
 const parseCell = (cell) => {
 	const [arm, effort] = cell.split("@")
 	const [provider, model] = arm.split(":")
 	return { provider, model, effort }
 }
-
-const cellKey = (provider, model, effort) => `${provider}|${model}|${effort}`
 
 const EFFORTS = ["low", "medium", "high", "xhigh"]
 
@@ -145,317 +94,175 @@ export const cellWeights = (registry, weights, cells) => {
 	)
 }
 
-const entryOf = (registry, provider, match) => (registry[provider] ?? []).find(match)
-
-const emptyTally = () => ({ successes: 0, failures: 0, cost: 0, priced: 0 })
-const tallyN = (t) => t.successes + t.failures
-
-const USAGE_FIELDS = ["tokens_in", "tokens_cached", "tokens_cache_write", "tokens_cache_write_1h", "tokens_out"]
-const tokenSum = (rows, field) => rows.reduce((total, r) => total + (r[field] ?? 0), 0)
-
-const handoffMapOf = (rows, handoffs) => {
-	const handoffOf = new Map()
-	const continuations = [...handoffs, ...rows.filter((r) => r.kind === "run" && r.continues)].filter((r) => !r.unscored)
-	for (const h of continuations.toSorted((x, y) => Date.parse(x.ts) - Date.parse(y.ts)))
-		if (!handoffOf.has(h.branch)) handoffOf.set(h.branch, h.reason)
-	return handoffOf
-}
-
-const isQuit = (r) =>
-	isWorkerRun(r) &&
-	(r.status === "blocked" || r.status === "stopped") &&
-	Boolean(r.start_rev) &&
-	r.start_rev === r.end_rev &&
-	!r.question
-
-const groupKey = (r) => (isQuit(r) ? `quit:${runKey(r)}` : r.branch)
-
-const neutralRunsOf = (rows, handoffs) => {
-	const neutral = new Set()
-	const lastWorker = new Map()
-	const quotaDispatches = new Set()
-	const events = [...rows, ...handoffs].filter(
-		(r) => !r.unscored && (isWorkerRun(r) || isWorkerFault(r) || r.kind === "tl_return"),
-	)
-	for (const r of events.toSorted((a, b) => Date.parse(a.ts) - Date.parse(b.ts))) {
-		if (r.kind === "tl_return" && r.reason === "question") {
-			neutral.add(lastWorker.get(r.branch))
-		}
-		if (!r.branch || r.kind === "tl_return") continue
-		if (r.continues && r.reason === "quota") {
-			const dispatch = JSON.stringify([r.continues, r.task, r.run_id])
-			if (!quotaDispatches.has(dispatch)) neutral.add(lastWorker.get(r.continues))
-			quotaDispatches.add(dispatch)
-		}
-		lastWorker.set(r.branch, r)
+const weightedMedian = (pairs) => {
+	if (!pairs.length) return null
+	const sorted = pairs.toSorted((a, b) => a[0] - b[0])
+	const half = sorted.reduce((total, [, w]) => total + w, 0) / 2
+	let seen = 0
+	for (const [value, w] of sorted) {
+		seen += w
+		if (seen >= half) return value
 	}
-	return neutral
+	return sorted.at(-1)[0]
 }
 
-const outcomeOf = (rows, handoffOf, now) => {
-	const workers = rows.filter(isWorkerRun)
-	const [first] = workers
-	if (!first?.branch || handoffOf.get(first.branch) === "quota") return null
-	const tlReturns = rows.slice(rows.indexOf(first) + 1).filter((r) => r.kind === "tl_return")
-	const sameCell = (r) => r.provider === first.provider && r.model === first.model && r.effort === first.effort
-	const latest = workers.findLast((r) => sameCell(r) && r.status)
-	if (first.question || latest?.question || tlReturns.some((r) => r.reason === "question")) return null
-	const review = rows.findLast((r) => r.kind === "review")
-	const status = latest?.status
-	if (!review && !status && now - Date.parse(rows.at(-1).ts) <= STALE_MS) return null
-	const returns = tlReturns.filter((r) => SCORED_RETURNS.has(r.reason))
-	const bounced = returns.some((r) => r.reason === "bounce")
-	const oneCell = !handoffOf.has(first.branch) && workers.every(sameCell)
-	const underWallCap =
-		first.task_size == null || (Number.isFinite(first.wall_s) && first.wall_s <= WALL_CAP_S[first.task_size])
-	const finished = oneCell && !bounced && (status ?? "finished") === "finished" && underWallCap
-	const blocks = (review?.blocks ?? Infinity) + returns.length
-	const ok = finished && blocks <= 1 ? (blocks === 0 ? 1 : 0.5) : 0
-	return { first, workers, ok }
+const emptyTally = () => ({ s: 0, n: 0, count: 0 })
+
+const levelsFor = (taskClass, tier) => ["pool", ...(taskClass === "all" ? [] : ["class"]), ...(tier ? ["bucket"] : [])]
+
+const posterior = (tallies, levels) => {
+	const pool = tallies.pool
+	if (levels.length === 1) return { alpha: PRIOR_N / 2 + pool.s, beta: PRIOR_N / 2 + pool.n - pool.s }
+	let p = (1 + pool.s) / (2 + pool.n)
+	for (const level of levels.slice(1, -1)) p = (PRIOR_N * p + tallies[level].s) / (PRIOR_N + tallies[level].n)
+	const leaf = tallies[levels.at(-1)]
+	return { alpha: PRIOR_N * p + leaf.s, beta: PRIOR_N * (1 - p) + leaf.n - leaf.s }
 }
 
-export const branchClassOf = (rows) =>
-	rows.find((r) => r.kind === "run" && r.role === "worker")?.task_class ?? rows.find((r) => r.task_class)?.task_class
-
-export const branchSizeOf = (rows) => rows.find((r) => r.kind === "run" && r.role === "worker")?.task_size ?? null
-
-export const cellStats = (
-	cells,
-	taskClass,
-	rows,
-	handoffs,
-	registry,
-	now,
-	taskSize = null,
-	windowDays = WINDOW_DAYS,
-	neutralRuns = neutralRunsOf(rows, handoffs),
-) => {
-	const cellOf = new Map(
-		cells.map((cell) => {
-			const { provider, model, effort } = parseCell(cell)
-			return [cellKey(provider, model, effort), cell]
-		}),
-	)
+export const cellStats = (cells, outcomes, taskClass, taskSize, now, halfLifeDays = HALF_LIFE_DAYS) => {
+	const tier = tierOf(taskSize)
+	const levels = levelsFor(taskClass, tier)
+	const weightOf = (o) => (halfLifeDays === Infinity ? 1 : 0.5 ** (Math.max(0, now - o.endMs) / DAY_MS / halfLifeDays))
 	const stats = new Map(
-		cells.map((c) => [c, { inBucket: emptyTally(), inClass: emptyTally(), pooled: emptyTally(), estimate: null }]),
+		cells.map((cell) => [
+			cell,
+			{ tallies: { pool: emptyTally(), class: emptyTally(), bucket: emptyTally() }, costs: [], walls: [] },
+		]),
 	)
-	const usage = { inBucket: [], inClass: [], pooled: [] }
-	const handoffOf = handoffMapOf(rows, handoffs)
-	const scored = [...rows, ...handoffs.filter(isQuit)].filter((r) => !r.unscored)
-	for (const [branch, list] of Map.groupBy(scored, groupKey)) {
-		if (now - Date.parse(list.at(-1).ts) > windowDays * DAY_MS) continue
-		const quit = isQuit(list[0])
-		const outcome = quit
-			? !neutralRuns.has(list[0]) && { first: list[0], workers: list, ok: 0 }
-			: outcomeOf(list, handoffOf, now)
-		if (!branch || !outcome) continue
-		const { first, workers, ok } = outcome
-		const priceOf = (r) => rowCost(r, entryOf(registry, r.provider, (m) => m.id === r.model)?.usd_per_mtok)
-		const reviewers = list.filter((r) => r.kind === "run" && r.role === "reviewer")
-		const costs = workers.map(priceOf)
-		const reviewerCosts = reviewers.map(priceOf)
-		const reviewerCost = reviewerCosts.reduce((sum, c) => sum + c, 0)
-		const cost = costs.reduce((sum, c) => sum + c, 0) + reviewerCost
-		const priced = !quit && [...costs, ...reviewerCosts].every((c) => c != null) && cost > 0
-		const branchClass = branchClassOf(list)
-		const inClass = taskClass === "all" || branchClass === taskClass
-		if (priced && workers.every((r) => r.tokens_in != null && r.tokens_out != null)) {
-			const tokens = { ...Object.fromEntries(USAGE_FIELDS.map((f) => [f, tokenSum(workers, f)])), reviewerCost }
-			usage.pooled.push(tokens)
-			if (inClass) usage.inClass.push(tokens)
-			if (taskSize && inClass && branchSizeOf(list) === taskSize) usage.inBucket.push(tokens)
+	const providerCosts = new Map()
+	for (const o of outcomes) {
+		if (o.y == null || !o.cell || o.endMs > now) continue
+		const w = weightOf(o)
+		const provider = o.first.provider
+		if (o.workerCost > 0) providerCosts.set(provider, [...(providerCosts.get(provider) ?? []), [o.workerCost, w]])
+		const s = stats.get(o.cell)
+		if (!s) continue
+		const inClass = taskClass === "all" || o.taskClass === taskClass
+		const inBucket = inClass && tier != null && tierOf(o.taskSize) === tier
+		for (const [level, hit] of [
+			["pool", true],
+			["class", inClass],
+			["bucket", inBucket],
+		]) {
+			if (!hit) continue
+			const t = s.tallies[level]
+			t.s += w * o.y
+			t.n += w
+			t.count++
 		}
-		const cell = cellOf.get(cellKey(first.provider, first.model, first.effort))
-		if (!cell) continue
-		const s = stats.get(cell)
-		const tallies = inClass ? [s.inClass, s.pooled] : [s.pooled]
-		if (taskSize && inClass && branchSizeOf(list) === taskSize) tallies.push(s.inBucket)
-		for (const t of tallies) {
-			t.successes += ok
-			t.failures += 1 - ok
-			if (priced) {
-				t.cost += cost
-				t.priced++
-			}
-		}
+		if (o.workerCost > 0) s.costs.push([o.workerCost, w])
+		if (o.wall > 0) s.walls.push([o.wall, w])
 	}
-	const reference = [usage.inBucket, usage.inClass].find((u) => u.length >= MIN_CLASS_N) ?? usage.pooled
-	if (reference.length) {
-		const total = (u) => u.tokens_in + u.tokens_out
-		const typical = reference.toSorted((a, b) => total(a) - total(b))[reference.length >> 1]
-		for (const [cell, s] of stats) {
-			const { provider, model } = parseCell(cell)
-			const price = entryOf(registry, provider, (m) => m.id === model)?.usd_per_mtok
-			const workerCost = rowCost(
-				typical,
-				price && {
-					...price,
-					cache_write: price.cache_write ?? price.in,
-					cache_write_1h: price.cache_write_1h ?? price.in,
-				},
-			)
-			s.estimate = workerCost == null ? null : workerCost + typical.reviewerCost
-		}
+	for (const [cell, s] of stats) {
+		const providerCost = weightedMedian(providerCosts.get(parseCell(cell).provider) ?? [])
+		s.cost = weightedMedian(s.costs)
+		s.wall = weightedMedian(s.walls)
+		s.relCost = s.cost && providerCost ? s.cost / providerCost : 1
+		s.relWall = s.wall ? s.wall / WALL_REF_S : 1
+		s.level = levels.at(-1)
+		s.leaf = s.tallies[s.level]
+		Object.assign(s, posterior(s.tallies, levels))
 	}
 	return stats
 }
 
-const workedCells = (branch, rows, handoffs, cells) => {
-	const keys = new Set(
-		[...rows, ...handoffs]
-			.filter((r) => r.kind === "run" && r.role === "worker" && r.branch === branch)
-			.map((r) => cellKey(r.provider, r.model, r.effort)),
-	)
-	return cells.filter((cell) => {
-		const { provider, model, effort } = parseCell(cell)
-		return keys.has(cellKey(provider, model, effort))
-	})
-}
-
-export const rank = (cells, stats, rand, costPower = COST_POWER, providerWeights = {}) => {
-	const used = new Map(
-		cells.map((cell) => {
-			const { inBucket, inClass, pooled, estimate } = stats.get(cell)
-			const [bucketN, inClassN] = [tallyN(inBucket), tallyN(inClass)]
-			const src = bucketN >= MIN_CLASS_N ? "bucket" : inClassN >= MIN_CLASS_N ? "class" : "pooled"
-			const tally = { bucket: inBucket, class: inClass, pooled }[src]
-			return [cell, { ...tally, src, estimate, classN: inClassN, bucketN }]
-		}),
-	)
-	const means = [...used.values()].filter((s) => s.priced > 0).map((s) => s.cost / s.priced)
-	const fallback = means.length ? Math.min(...means) : 1
-	return cells
+export const rank = (cells, stats, rand, providerWeights = {}) =>
+	cells
 		.map((cell) => {
-			const s = used.get(cell)
-			const cost = s.priced > 0 ? s.cost / s.priced : s.estimate || fallback
-			const sample = beta(1 + s.successes, 1 + s.failures, rand)
+			const s = stats.get(cell)
+			const theta = beta(s.alpha, s.beta, rand)
+			const weight = providerWeights[cell] ?? providerWeights[parseCell(cell).provider] ?? 1
 			return {
 				cell,
-				src: s.src,
-				n: s.successes + s.failures,
-				classN: s.classN,
-				bucketN: s.bucketN,
-				alpha: 1 + s.successes,
-				beta: 1 + s.failures,
-				cost,
-				sample,
-				score: (sample / cost ** costPower) * (providerWeights[cell] ?? providerWeights[parseCell(cell).provider] ?? 1),
+				level: s.level,
+				n: s.leaf.n,
+				count: s.leaf.count,
+				mean: s.leaf.n ? s.leaf.s / s.leaf.n : null,
+				alpha: s.alpha,
+				beta: s.beta,
+				relCost: s.relCost,
+				relWall: s.relWall,
+				theta,
+				score: (theta ** THETA_POWER / (s.relCost ** COST_POWER * s.relWall ** WALL_POWER)) * weight,
 			}
 		})
 		.sort((a, b) => b.score - a.score)
-}
 
-const prepare = (cells, { taskClass, taskSize = null, excludeBranch = "", log, handoffs, registry, now }) => {
-	const excluded = excludeBranch ? workedCells(excludeBranch, log, handoffs, cells) : []
-	const left = cells.filter((c) => !excluded.includes(c))
-	if (!left.length) throw new Error(`every candidate cell already worked ${excludeBranch}`)
-	return { cells: left, excluded, stats: cellStats(cells, taskClass, log, handoffs, registry, now, taskSize) }
+const workedCells = (branch, runs, cells) => {
+	const worked = new Set(
+		runs
+			.filter((r) => r.role === "worker" && r.status !== "provider_fault" && r.branch === branch)
+			.map((r) => `${r.provider}:${r.model}@${r.effort}`),
+	)
+	return cells.filter((cell) => worked.has(cell))
 }
 
 const fmt = (r) =>
-	`${r.cell} n=${r.n} a=${r.alpha} b=${r.beta} cost=${r.cost.toFixed(4)} sample=${r.sample.toFixed(4)} score=${r.score.toFixed(4)}`
+	`${r.cell} n=${r.n.toFixed(2)} count=${r.count} a=${r.alpha.toFixed(2)} b=${r.beta.toFixed(2)} rel_cost=${r.relCost.toFixed(2)} rel_wall=${r.relWall.toFixed(2)} theta=${r.theta.toFixed(4)} score=${r.score.toFixed(4)}`
 
-const floorN = (r, taskSize) => (taskSize ? r.bucketN : r.classN)
-
-const drawFrom = ({ cells, excluded, stats }, taskClass, providerWeights, rand, taskSize = null) => {
-	const weights = providerWeights ?? {}
-	const ranked = rank(cells, stats, rand, COST_POWER, weights)
-	const under = ranked.filter((r) => floorN(r, taskSize) < EXPLORE_MIN_N)
-	const unseen = under.filter((r) => floorN(r, taskSize) === 0)
-	const pool = unseen.length ? unseen : under
-	const explore = pool.length > 0 && rand() < EXPLORE_P
-	const [best, next] = explore ? [pool[Math.floor(rand() * pool.length)], ranked[0]] : ranked
-	const why = [
-		`why class=${taskClass} size=${taskSize ?? "-"} draw=flat path=${explore ? "explore" : "score"} src=${best.src} ${fmt(best)}`,
-		next && `${explore ? "scored" : "next"} ${next.cell} score=${next.score.toFixed(4)}`,
-		excluded.length && `excluded ${excluded.join(",")}`,
-	]
-		.filter(Boolean)
-		.join(" | ")
-	return { cell: best.cell, why }
-}
-
-export const drawShare = (cells, stats, taskClass, providerWeights, draws, rand, taskSize = null) => {
-	const prepared = { cells, excluded: [], stats }
+export const drawShare = (cells, stats, providerWeights, draws, rand) => {
 	const tally = new Map(cells.map((cell) => [cell, 0]))
 	for (let i = 0; i < draws; i++) {
-		const { cell } = drawFrom(prepared, taskClass, providerWeights, rand, taskSize)
-		tally.set(cell, tally.get(cell) + 1)
+		const [best] = rank(cells, stats, rand, providerWeights)
+		tally.set(best.cell, tally.get(best.cell) + 1)
 	}
 	return new Map([...tally].map(([cell, count]) => [cell, count / draws]))
 }
 
 const TEST_DAYS = 3
-const WINDOWS = [
-	["lifetime", Infinity],
-	["30 d", 30],
+const HALF_LIVES = [
+	["no decay", Infinity],
 	["14 d", 14],
+	["7 d", 7],
 ]
 
-const backtest = (cells, providerWeights, registry, base, rand, draws) => {
-	const cutoff = base.now - TEST_DAYS * DAY_MS
-	const log = base.log.filter((r) => !r.unscored)
-	const handoffs = base.handoffs.filter((r) => !r.unscored)
-	const train = []
-	const test = []
-	const groups = [...Map.groupBy(log, groupKey).values()]
-	for (const rows of groups) (Date.parse(rows.at(-1).ts) <= cutoff ? train : test).push(...rows)
-	const sized = new Set(
-		[...groups, ...handoffs.filter(isQuit).map((r) => [r])].map((r) => `${branchClassOf(r)}|${branchSizeOf(r)}`),
-	)
-	const handoffSplit = Map.groupBy(handoffs, (h) => Date.parse(h.ts) <= cutoff)
-	const trainHandoffs = handoffSplit.get(true) ?? []
-	const testHandoffs = handoffSplit.get(false) ?? []
-	const eventSplit = Map.groupBy(log, (r) => Date.parse(r.ts) <= cutoff)
-	const trainNeutral = neutralRunsOf(eventSplit.get(true) ?? [], trainHandoffs)
-	const testNeutral = neutralRunsOf(eventSplit.get(false) ?? [], testHandoffs)
-	const totals = WINDOWS.map(() => ({ weight: 0, pass: 0, cost: 0, under: 0 }))
+const backtest = (cells, providerWeights, rows, registry, now, draws) => {
+	const cutoff = now - TEST_DAYS * DAY_MS
+	const outcomes = branchOutcomes(rows, registry, now)
+	const late = new Set(outcomes.filter((o) => o.endMs > cutoff).map((o) => o.branch))
+	const done = new Set(outcomes.map((o) => o.branch).filter((b) => !late.has(b)))
+	const before = { runs: rows.runs.filter((r) => done.has(r.branch)), events: rows.events.filter((e) => done.has(e.branch)) }
+	const train = branchOutcomes(before, registry, cutoff).filter((o) => o.y != null && o.cell)
+	const test = outcomes.filter((o) => o.y != null && o.cell && o.endMs > cutoff)
+	const scored = [...train, ...test]
+	const totals = HALF_LIVES.map(() => ({ weight: 0, pass: 0, cost: 0 }))
 	for (const c of CLASSES)
-		for (const size of [null, ...SIZES.filter((z) => sized.has(`${c}|${z}`))]) {
-			const heldOut = cellStats(cells, c, test, testHandoffs, registry, base.now, size, Infinity, testNeutral)
-			const judged = new Map(
-				[...Map.groupBy(cells, (cell) => parseCell(cell).provider).values()]
-					.flatMap((group) => rank(group, heldOut, rand))
-					.map((r) => [r.cell, { ...r, mean: r.alpha / (r.alpha + r.beta) }]),
-			)
-			const nOf = (stats, cell) => tallyN(size ? stats.get(cell).inBucket : stats.get(cell).inClass)
-			const weight = cells.reduce((t, cell) => t + nOf(heldOut, cell), 0)
-			const runs = WINDOWS.map(([, days]) => {
-				const stats = cellStats(cells, c, train, trainHandoffs, registry, cutoff, size, days, trainNeutral)
-				const same = seededRandom(`backtest:${c}:${size}`)
-				return { stats, share: drawShare(cells, stats, c, providerWeights, draws, same, size) }
+		for (const size of [null, "s", "l"]) {
+			const tier = tierOf(size)
+			if (tier && !scored.some((o) => o.taskClass === c && tierOf(o.taskSize) === tier)) continue
+			const heldOut = cellStats(cells, test, c, size, now, Infinity)
+			const leafCount = (stats, cell) => stats.get(cell).leaf.count
+			const weight = cells.reduce((t, cell) => t + leafCount(heldOut, cell), 0)
+			const runs = HALF_LIVES.map(([, days]) => {
+				const stats = cellStats(cells, train, c, size, cutoff, days)
+				return { stats, share: drawShare(cells, stats, providerWeights, draws, seededRandom(`backtest:${c}:${size}`)) }
 			})
-			console.log(`class ${c} size ${size ?? "any"} (${draws} draws per window, ${weight} held-out branches)`)
-			console.log(["cell", "held-out n", ...WINDOWS.flatMap(([label]) => [`${label} n`, `${label} draw%`])].join("\t"))
+			console.log(`class ${c} size ${tier ?? "any"} (${draws} draws per window, ${weight} held-out branches)`)
+			console.log(["cell", "held-out n", ...HALF_LIVES.flatMap(([label]) => [`${label} n`, `${label} draw%`])].join("\t"))
 			for (const cell of cells)
 				console.log(
 					[
 						cell,
-						nOf(heldOut, cell),
-						...runs.flatMap(({ stats, share }) => [nOf(stats, cell), (100 * share.get(cell)).toFixed(1)]),
+						leafCount(heldOut, cell),
+						...runs.flatMap(({ stats, share }) => [leafCount(stats, cell), (100 * share.get(cell)).toFixed(1)]),
 					].join("\t"),
 				)
-			runs.forEach(({ stats, share }, i) => {
-				const sum = (f) => cells.reduce((t, cell) => t + share.get(cell) * f(cell), 0)
-				const line = {
-					pass: sum((cell) => judged.get(cell).mean),
-					cost: sum((cell) => judged.get(cell).cost),
-					under: sum((cell) => (nOf(stats, cell) < EXPLORE_MIN_N ? 100 : 0)),
+			runs.forEach(({ share }, i) => {
+				const sum = (f) => cells.reduce((t, cell) => t + share.get(cell) * f(heldOut.get(cell)), 0)
+				const line = { pass: sum((s) => s.alpha / (s.alpha + s.beta)), cost: sum((s) => s.cost ?? 0) }
+				console.log(`${HALF_LIVES[i][0]}\tpass ${line.pass.toFixed(3)}\t$/br ${line.cost.toFixed(3)}`)
+				if (!tier) {
+					totals[i].pass += weight * line.pass
+					totals[i].cost += weight * line.cost
+					totals[i].weight += weight
 				}
-				console.log(
-					`${WINDOWS[i][0]}\tpass ${line.pass.toFixed(3)}\t$/br ${line.cost.toFixed(3)}\tunder-${EXPLORE_MIN_N} per 100 ${line.under.toFixed(1)}`,
-				)
-				if (!size) for (const k of Object.keys(line)) totals[i][k] += weight * line[k]
-				if (!size) totals[i].weight += weight
 			})
 			console.log()
 		}
 	console.log("all classes, weighted by held-out branches")
-	WINDOWS.forEach(([label], i) => {
-		const { weight, pass, cost, under } = totals[i]
-		console.log(
-			`${label}\tpass ${(pass / weight).toFixed(3)}\t$/br ${(cost / weight).toFixed(3)}\tunder-${EXPLORE_MIN_N} per 100 ${(under / weight).toFixed(1)}`,
-		)
+	HALF_LIVES.forEach(([label], i) => {
+		const { weight, pass, cost } = totals[i]
+		console.log(`${label}\tpass ${(pass / weight).toFixed(3)}\t$/br ${(cost / weight).toFixed(3)}`)
 	})
 }
 
@@ -501,76 +308,67 @@ if (import.meta.main) {
 	}
 	let stateDir
 	try {
-		stateDir = process.env.AGENT_STATE_DIR || stateDirFor()
+		stateDir = stateDirFor()
 	} catch (e) {
 		console.error(e.message)
 		process.exit(1)
 	}
-	const base = {
-		excludeBranch,
-		log: readLines(join(stateDir, "model-runs.jsonl")),
-		handoffs: readLines(join(stateDir, "model-runs-handoffs.jsonl")),
-		registry,
-		now: Date.now(),
-	}
+	const now = Date.now()
+	const rows = readRows(stateDir)
 	const rand = seed ? seededRandom(seed) : Math.random
 	const candidates = drawCandidates(registry, providerWeights, cells.length ? cells : registryCells(registry))
-	const prep = (taskClass) => {
-		try {
-			return prepare(candidates, { ...base, taskClass, taskSize: taskSize || null })
-		} catch (e) {
-			console.error(`error: ${e.message}`)
-			process.exit(1)
-		}
+	const size = taskSize || null
+	const excluded = excludeBranch ? workedCells(excludeBranch, rows.runs, candidates) : []
+	const left = candidates.filter((c) => !excluded.includes(c))
+	if (!left.length && mode !== "backtest") {
+		console.error(`error: every candidate cell already worked ${excludeBranch}`)
+		process.exit(1)
 	}
+	const outcomes = mode === "backtest" ? [] : branchOutcomes(rows, registry, now)
 	if (mode === "backtest") {
-		backtest(candidates, cellWeights(registry, providerWeights, candidates), registry, base, rand, 4000)
-	} else if (mode === "draw") {
-		const prepared = prep(taskClass)
-		const { cell, why } = drawFrom(
-			prepared,
-			taskClass,
-			cellWeights(registry, providerWeights, prepared.cells),
-			rand,
-			taskSize || null,
-		)
-		console.log(`${cell}\n${why}`)
-	} else if (mode === "scores") {
-		const prepared = prep(taskClass)
-		for (const r of rank(
-			prepared.cells,
-			prepared.stats,
-			rand,
-			COST_POWER,
-			cellWeights(registry, providerWeights, prepared.cells),
-		))
-			console.log(
-				[r.cell, r.src, r.n, r.alpha, r.beta, r.cost.toFixed(4), r.sample.toFixed(4), r.score.toFixed(4)].join("\t"),
-			)
-	} else {
+		backtest(candidates, cellWeights(registry, providerWeights, candidates), rows, registry, now, 4000)
+	} else if (mode === "table") {
 		const DRAWS = 500
-		console.log("class\tmost branches in one cell\ttop cells over 500 draws")
+		const weights = cellWeights(registry, providerWeights, left)
+		console.log(`class\tmost branches in one cell\ttop cells over ${DRAWS} draws`)
 		for (const c of CLASSES) {
-			const prepared = prep(c)
-			const tally = new Map()
-			for (const [cell, share] of drawShare(
-				prepared.cells,
-				prepared.stats,
-				c,
-				cellWeights(registry, providerWeights, prepared.cells),
-				DRAWS,
-				rand,
-			))
-				tally.set(cell, share * DRAWS)
-			const top = [...tally].sort((a, b) => b[1] - a[1]).slice(0, 3)
-			const classN = Math.max(...[...prepared.stats.values()].map((s) => s.inClass.successes + s.inClass.failures))
-			console.log(
-				[
-					c,
-					`max-cell-n=${classN}`,
-					top.map(([cell, share]) => `${cell} ${((100 * share) / DRAWS).toFixed(0)}%`).join("  "),
-				].join("\t"),
-			)
+			const stats = cellStats(candidates, outcomes, c, size, now)
+			const top = [...drawShare(left, stats, weights, DRAWS, rand)].sort((a, b) => b[1] - a[1]).slice(0, 3)
+			const classN = Math.max(...[...stats.values()].map((s) => s.tallies.class.count))
+			const shares = top.map(([cell, share]) => `${cell} ${(100 * share).toFixed(0)}%`).join("  ")
+			console.log([c, `max-cell-n=${classN}`, shares].join("\t"))
 		}
+	} else {
+		const ranked = rank(
+			left,
+			cellStats(candidates, outcomes, taskClass, size, now),
+			rand,
+			cellWeights(registry, providerWeights, left),
+		)
+		if (mode === "draw") {
+			const [best, next] = ranked
+			const why = [
+				`why class=${taskClass} size=${size ?? "-"} tier=${tierOf(size) ?? "-"} draw=thompson half_life=${HALF_LIFE_DAYS}d level=${best.level} ${fmt(best)}`,
+				next && `next ${next.cell} score=${next.score.toFixed(4)}`,
+				excluded.length && `excluded ${excluded.join(",")}`,
+			]
+				.filter(Boolean)
+				.join(" | ")
+			console.log(`${best.cell}\n${why}`)
+		} else
+			for (const r of ranked)
+				console.log(
+					[
+						r.cell,
+						r.level,
+						r.count,
+						r.alpha.toFixed(2),
+						r.beta.toFixed(2),
+						r.relCost.toFixed(2),
+						r.relWall.toFixed(2),
+						r.theta.toFixed(4),
+						r.score.toFixed(4),
+					].join("\t"),
+				)
 	}
 }
