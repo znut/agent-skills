@@ -115,6 +115,8 @@ type RepoConfig = {
 	defaultBranch?: string
 	board?: { owner: string; projectNumber: number }
 	releaseModule?: string
+	// Checkout whose merged worktrees are retired after each newly seen merge.
+	checkout?: string
 }
 
 type CheckCount = { state: string; count: number }
@@ -583,6 +585,7 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 
 	const prevState = await readPrevState(stateFile)
 	const prevCursors = prevState?.commentCursors ?? {}
+	let newMerge = false
 
 	// One read per repo per cycle; tokenItem costs one `security` fork (~15 ms).
 	const token = readToken(config)
@@ -652,7 +655,10 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 
 		if (pr.merged) {
 			const marker = `${eventsDir}/pr-${pr.number}.merged`
-			if (!(await Bun.file(marker).exists())) await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "merged", sha: pr.mergeCommit?.oid ?? null })
+			if (!(await Bun.file(marker).exists())) {
+				await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "merged", sha: pr.mergeCommit?.oid ?? null })
+				newMerge = true
+			}
 			await touch(marker)
 		} else if (pr.state === "CLOSED" && prev?.state !== "CLOSED") {
 			await appendEvent(eventsDir, pr.number, { at: fetchedAt, type: "closed" })
@@ -742,8 +748,20 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 		}
 	}
 
+	if (newMerge && config.checkout) reapMergedWorktrees(config.checkout)
+
 	const state: PollState = { fetchedAt, prs: prs.map((p) => p.number), commentCursors: nextCursors, boardUpdatedAt, issueCommentCursor, prunedAt, ...ci, ...release }
 	await writeAtomic(stateFile, `${JSON.stringify(state, null, "\t")}\n`)
+}
+
+// cleanup-worktrees keeps live and unsaved trees and holds its own lock; it runs detached so the poll never waits on it.
+function reapMergedWorktrees(checkout: string): void {
+	const script = `${import.meta.dir}/../launchers/cleanup-worktrees.sh`
+	try {
+		Bun.spawn(["bash", script, "--apply"], { cwd: checkout, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref()
+	} catch (e) {
+		console.error(`${new Date().toISOString()} worktree reap failed to start: ${e instanceof Error ? e.message : e}`)
+	}
 }
 
 async function poll(): Promise<void> {
