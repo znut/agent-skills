@@ -294,6 +294,16 @@ test('a line with reply targets gets refs, and fyi_reply posts to each target an
   expect((await reply('r9')).text).toContain('fyi_reply unknown-ref')
 })
 
+test('a subagent cannot call fyi_reply, even with a ref the lane holds', async ($, on) => {
+  const w = world(on, ['pr:21 reviewer comments ["x"]\t[{"quote":"x"}]'])
+  on('tool.check', () => ({ decision: 'allow' }))
+  await boot($)
+  await w.clock.advance(1)
+  const denied = await $.tool.call({ tool: 'mcp__fyi__fyi_reply', ref: 'r1', text: 'Done.', agentId: 'worker-1' })
+  expect(denied.text).toContain('fyi_reply main-loop-only')
+  expect(w.posts).toEqual([])
+})
+
 test('a failed post returns the coded error', async ($, on) => {
   const w = world(on, ['pr:21 reviewer comments ["x"]\t[{"quote":"x"}]'], { postExitCode: 1 })
   on('tool.check', () => ({ decision: 'allow' }))

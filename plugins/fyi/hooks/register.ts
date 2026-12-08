@@ -203,6 +203,8 @@ export const register: Register = on => {
   let replies: Replies = { next: 0, targets: {} }
 
   on('tool.run', { tool: REPLY_TOOL }, async ($, e) => {
+    // Refs belong to the lane's own event lines, which a subagent never sees.
+    if (e.agentId) return { deny: 'fyi_reply main-loop-only: refs come from the lane session\'s event lines; a worker replies on its own PR with `bgh api`' }
     const ref = String(e.ref ?? '')
     const target = replies.targets[ref]
     if (!target) return { deny: `fyi_reply unknown-ref: ${ref} is not a reply ref of this session` }
