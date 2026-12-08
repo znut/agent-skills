@@ -25,22 +25,13 @@ to `~/.config/agent-tools`) and falls back to `models.example.json` /
 
 ## Env
 
-The scripts read the [state directory](../README.md#state-directory)
-and stop with a message naming `agent.env` when it is unset.
-
-| Export | Value |
-|---|---|
-| `AGENT_STATE_DIR` | State directory containing `model-runs.jsonl` and `providers/`. |
-| `AGENT_WORKTREES_DIR` | Inherited `AGENT_WORKTREES_DIR`, then `<primary checkout>-worktrees` in a Git checkout. |
-| `AGENT_RUNTIME_DIR` | Inherited `AGENT_RUNTIME_DIR`, then `${TMPDIR:-/tmp}/agent-tools`. |
-| `RUN_RECORD_DIR` | `run-records/` under the runtime directory. |
+The scripts read the [state directory](../README.md#state-directory).
 
 See [state-dir.sh](state-dir.sh) for derived paths.
 
 | Input | Meaning |
 |---|---|
 | `AGENT_DRAW_SEED` | Seed for the draw. |
-| `AGENT_PROVIDER_WEIGHTS` | JSON provider weights for `bandit.mjs`, set by `draw.sh`. |
 | `$AGENT_TOOLS_HOME/worker-caps.json` | Machine-wide limits for active workers. |
 
 ## Commands

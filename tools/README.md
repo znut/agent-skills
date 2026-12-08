@@ -34,18 +34,11 @@ tools/
 `boot-report <role>` reads the [state directory](#state-directory)
 for the board snapshot, session inbox, and poller files.
 
-Boot-report lists PRs labeled for the session role ahead of the other PRs in
-its lane, both under Open PRs and in the comment-cursor delta.
-
 ## State directory
 
 The state directory comes from `AGENT_STATE_DIR` or, when unset, the
 `state_dir` key in `$AGENT_TOOLS_HOME/agent.env`. The default config directory
-is `~/.config/agent-tools`. The file uses one `key=value` per line and supports
-`#` comments. Read everything after the first `=` as the value and expand a
-leading `~/` to the home directory. Without a configured directory,
-`boot-report` skips its state sections, the agent-ui plugin omits state data,
-and pi's pr-watch skips discovery unless `PR_WATCH_DIR` is set.
+is `~/.config/agent-tools`. The file uses one `key=value` per line.
 
 Under the shared state directory, `gh-status/` and `board-snapshot.md` hold
 GitHub activity, with `warm-snapshot/`, `gate/`, and `chains/` for sessions.
@@ -68,20 +61,12 @@ shows the shape (fill-me-in placeholders); copy it to
 | `name` | all | yes | Identifies this config; also the directory name under `$AGENT_TOOLS_HOME/var/<name>/` |
 | `org` | gh-status, board-snapshot | yes | GitHub org/owner of the repo to poll (e.g. `YOUR_ORG`) |
 | `repo` | gh-status, board-snapshot | yes | Repo name, without org (e.g. `YOUR_REPO`) |
-| `tokenItem` | gh-status, board-snapshot | one of `tokenItem` / `tokenFile` | macOS login-keychain service holding the GitHub token, read with `security find-generic-password -s <item> -w` once per poll cycle/run; wins over `tokenFile` (same precedence as bgh). Store it: `security add-generic-password -U -s <item> -a "$USER" -w` |
+| `tokenItem` | gh-status, board-snapshot | one of `tokenItem` / `tokenFile` | macOS login-keychain service holding the GitHub token; wins over `tokenFile` (same precedence as bgh). Store it: `security add-generic-password -U -s <item> -a "$USER" -w` |
 | `tokenFile` | gh-status, board-snapshot | one of `tokenItem` / `tokenFile` | Path to a file containing a GitHub token, `~` expanded, read fresh on every poll/run (token rotation picked up automatically) |
 | `defaultBranch` | gh-status | no (default `main`) | Branch for `main-red` in `events/ci.log`: fires when the newest completed run of a workflow on it failed |
 | `board.owner` | board-snapshot, gh-status board probe | yes, if using board-snapshot | GitHub org that owns the ProjectV2 board |
 | `board.projectNumber` | board-snapshot, gh-status board probe | yes, if using board-snapshot | ProjectV2 number (the `N` in `github.com/orgs/<org>/projects/N`) |
 | `releaseModule` | gh-status | no | Absolute path to a module exporting `pollRelease(config, prevState, headers)`, called each cycle; it returns `{events, state}`: the events (`release-run`, `release-promoted`, `release-red`, `deploy-live`, shapes in [EVENTS.md](watch/EVENTS.md)) append to `events/ci.log`, the state persists in `state.json`. The module reads any other fields it needs from the same config |
-
-`gh-status` reads **every** `$AGENT_TOOLS_HOME/config/*.json` each poll cycle
-and polls all of them in one process (one 40s loop, one GraphQL request per
-configured repo per cycle, plus two repo-wide REST calls: `issues/comments?since=`
-(feeds `events/issue-<n>.*`, same shapes as the PR comment events) and
-`actions/runs` (CI health, `events/ci.log`); configs with a `board` block add a 1-point
-`projectV2.updatedAt` probe per cycle and re-derive `board-snapshot.md` only
-when that stamp moves — agents read the board file with zero API calls).
 
 ## What each tool writes
 
@@ -102,14 +87,9 @@ when that stamp moves — agents read the board file with zero API calls).
   `events/issue-<n>.comments.json` — the latest comment batch and the issue
   timeline
 
-Files of PRs that left the tracked window and have been merged or closed for
-thirty days are removed, as are issue files idle that long.
-
 `board-snapshot/board-snapshot.mjs` — `$AGENT_TOOLS_HOME/var/<name>/board-snapshot.md`
-(atomic write) plus `$AGENT_TOOLS_HOME/var/<name>/.board-snapshot-last-run`
-(60s debounce state). Filters out board items whose Status is Done and closed
-more than 7 days ago; keeps everything else. This version only ever writes a
-local file — it never clones/commits/pushes.
+(atomic write) plus `$AGENT_TOOLS_HOME/var/<name>/.board-snapshot-last-run`.
+It only ever writes a local file — it never clones/commits/pushes.
 
 ## Install
 

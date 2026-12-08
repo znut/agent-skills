@@ -19,8 +19,7 @@ poller, one line per event:
 events/pr-8318.log → {"at":"2026-12-02T05:37:37.797Z","type":"checks-failure","sha":"7248437"}
 ```
 
-Any producer writing that shape works. A line with no `at`, an unknown type, or
-an event older than the session start is skipped.
+Any producer writing that shape works.
 
 ## Install
 
@@ -31,8 +30,7 @@ mkdir -p ~/.pi/agent/extensions/pr-watch
 ln -sf "$PWD/index.ts" ~/.pi/agent/extensions/pr-watch/index.ts
 ```
 
-Then `/reload` (or restart pi). The watcher starts at `session_start` and stops
-at `session_shutdown`.
+Then `/reload` (or restart pi).
 
 ## Configuration
 
@@ -43,15 +41,12 @@ at `session_shutdown`.
 
 With no `PR_WATCH_DIR`, the extension looks for `gh-status/events` under the
 [state directory](../../../tools/README.md#state-directory).
-Discovery stays quiet if the state directory is unset or the events directory
-is missing.
 
 ## Command
 
-`/pr-watch 8318 8320` reports only those PRs. With no argument, the extension
-looks up each event's PR labels through `bgh` and reports PRs with
-`role:<role>` for the current session. Run `boot-report <role>` to write the
-session marker, or use explicit PR numbers in sessions without a marker.
+Role ownership comes from the `role:<role>` PR label and the session marker
+`boot-report <role>` writes. In sessions without a marker, pass PR numbers:
+`/pr-watch 8318 8320`.
 
 ## Test
 

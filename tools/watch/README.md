@@ -5,25 +5,15 @@ Run from the checkout being watched. Install the commands with
 
 Invoke the watcher without arguments for usage. It prints one batch of
 [event lines](EVENTS.md) and exits; handle the batch before re-arming.
-`event-lines.ts` beside it formats the lines. GitHub calls stay bounded: CI
-logs only for failed jobs, and Codex reactions only for ready lane PRs between
-a head push and Codex's reply, at most once a minute.
-
-Each inbox note fires once. `boot-report` records the notes it lists in the
-inbox's `.seen` file, so they do not fire again.
 
 In Claude Code PM sessions, [fyi](../../plugins/fyi/README.md)
-runs this command and re-arms after each wake turn. Native Claude subagents
-report their completion through Claude Code's notice.
+runs this command and re-arms after each wake turn.
 
-Run `codex-watch-lane` with the Codex app’s Node binary. It retries pending
-events on the next arm if delivery failed.
+Run `codex-watch-lane` with the Codex app’s Node binary.
 
 Both commands use the [shared state directory](../README.md#state-directory)
 and [worker runtime](../worker-draw/README.md#env). The Bash cursors default to
-`watch-lane-cursors/<role>` in the state directory. The Codex adapter keeps
-pending events and cursors in `$AGENT_STATE_DIR/codex-watch` and locks under
-`$AGENT_RUNTIME_DIR/codex-watch`.
+`watch-lane-cursors/<role>` in the state directory.
 
 ## Role names
 

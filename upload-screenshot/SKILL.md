@@ -17,8 +17,7 @@ bash "$skill_dir/upload-screenshot.sh" <pr-number> <image-file> [label]
 bash "$skill_dir/upload-screenshot.sh" --pair <pr-number> <before-image> <after-image> [label-prefix]
 ```
 
-Paste the printed Markdown into the PR body. Pair mode uploads both images
-and rejects byte-identical inputs.
+Paste the printed Markdown into the PR body.
 
 See the [agent-skills README](../README.md#upload-screenshot) for configuration
 and dependencies.

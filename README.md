@@ -68,24 +68,12 @@ pane of the session's child runs (GPT, Claude, Claude review panels) with each
 run's live tail on click, opens itself at start in
 PM and TL sessions. Above its
 child runs it draws the session's dispatch chains, one line each,
-`#4545 → #4549 → #4552`: the newest issue Done on the board ticked green (older Done ones
-dropped), an issue a running row's label names in the accent colour, each `#N` linked to its
-issue with its board title shown on hover. Load it for one session with
+`#4545 → #4549 → #4552`. Load it for one session with
 `claude --plugin-dir <clone>/plugins/agent-ui`, or for every session by adding
 that path to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of
 `~/.claude/settings.json`. Its paths are `userConfig` options in `/config`;
 each option's description in its `plugin.json` says what an empty value does.
-Set `childrenDir` to the folder of child run out-dirs: empty, the pane lists no
-child runs from disk and says to set it. The pane also reads the `run-records`
-folder beside it, so a `childrenDir` still on the older `kimi-children` name
-finds the newer runs. The pane lists only runs whose `owner-session` file holds
-this session's id, and reads each run's kind from its `provider` file alone.
-Running rows come first and are never capped; a finished worker whose reviewer
-still runs sorts with them and shows that reviewer. Review panels come from the clone's git common
-directory (`.review-panel/`), gh-status and board state from
-the [state directory](tools/README.md#state-directory), and
-ticket links from the GitHub repository of the session clone's `origin` remote
-(no GitHub remote, no link). The avatars draw as terminal
+Set `childrenDir` to the folder of child run out-dirs. The avatars draw as terminal
 pictures, which kitty and Ghostty show.
 Check it with `claude plugin validate`, `claude plugin test` and `tsc -p` on
 that folder.

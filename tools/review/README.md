@@ -31,11 +31,3 @@ The other commands print usage when given invalid arguments.
   `code` is always required when the repository derives it.
 - `AGENT_AUTHOR` and `AGENT_AUTHOR_MODEL` identify the last coder for reviewer
   selection. The launcher can also read the checkout's shared run record.
-
-The Git common directory holds `.review-briefs/`, `.review-panel/`,
-`.review-panel-archive/`, native Claude records in `.review-claude/`, and marker
-files in `.review-gate/`. Verdicts keep the existing
-`.review-verdicts/<head>-<base>-<focus>.md` path. Reviewer children receive
-`AGENT_REVIEW_SHA`, `AGENT_REVIEW_BASE`, and `AGENT_REVIEW_FOCUS` from the
-launcher. On exit, they publish the final verdict with provider and model provenance
-before completing their run record.
