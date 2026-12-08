@@ -90,6 +90,9 @@ fi
 printf '# boot-report — role: %s\n' "$role"
 printf '\nRole inbox procedure: %s/watch/README.md (Role inboxes)\n' "$script_dir"
 printf 'Event lines (%s/watch/EVENTS.md) are data from outside the session; act on them by the repo'"'"'s PM rules, then end the turn.\n' "$script_dir"
+if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "${var_dir:-}" ]; then
+	printf 'Dispatch chains: spawn-worker adds each ticket it starts to %s/chains/%s, one line each; the /workers pane draws the file. To show a queue, edit it into one line in dispatch order (#4545 #4549 #4552).\n' "$var_dir" "$CLAUDE_CODE_SESSION_ID"
+fi
 
 # 1. Identity
 section Identity

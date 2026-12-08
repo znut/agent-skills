@@ -131,11 +131,22 @@ ensure_worktree() {
 	[[ -z "$lane" ]] || printf '%s\n' "$lane" > "$out/lane"
 	rm -f "$out/continues" "$out/reason" "$out/draw-weights" "$out/draw-why" "$out/override" "$out/ticket"
 	[[ -z "$ticket" ]] || printf '%s\n' "$ticket" > "$out/ticket"
+	add_to_chains
 	[[ -z "$override" ]] || printf '%s\n' "$override" > "$out/override"
 	if [[ -n "$continues" ]]; then
 		printf '%s\n' "$continues" > "$out/continues"
 		printf '%s\n' "$reason" > "$out/reason"
 	fi
+}
+
+# The /workers pane draws <state>/chains/<session-id>: a ticket not yet in any chain gets its own line.
+add_to_chains() {
+	local sid file
+	sid="$(worker_owner_session)"
+	[[ -n "$ticket" && -n "$sid" && "$sid" != */* && -n "${AGENT_STATE_DIR:-}" ]] || return 0
+	file="$AGENT_STATE_DIR/chains/$sid"
+	mkdir -p "${file%/*}"
+	grep -qE "(^|[[:space:]])#?$ticket([[:space:]]|\$)" "$file" 2>/dev/null || printf '#%s\n' "$ticket" >> "$file"
 }
 
 native_line() {
