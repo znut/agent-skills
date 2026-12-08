@@ -40,6 +40,18 @@ function pngSize(b64: string) {
   return { w: n(16), h: n(20) }
 }
 
+// One picture for a finished Read or Write of an image file.
+async function picture($: any, e: any, call: { tool: string; input: any; isRunning: boolean; isErrored: boolean }) {
+  const path: unknown = call.input?.file_path
+  if (call.isRunning || call.isErrored || !['Read', 'Write'].includes(call.tool)) return null
+  if (typeof path !== 'string' || !IMAGE.test(path) || e.surface !== 'terminal') return null
+  const png = await asPng($, path)
+  if (!png) return null
+  const dims = await fileSize($, png)
+  const { Image } = $.ui.resolve(e)
+  return <Image source={{ file: png, format: 'png' }} {...fit(dims.w, dims.h, 50, 14)} alt={path} />
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'peek', description: 'Show an image file in a pane (local only, not sent to the model)' })
@@ -104,18 +116,30 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const row = await next(e)
-    const p = e.props as { tool: string; input: any; isRunning: boolean; isErrored: boolean }
-    const path: unknown = p.input?.file_path
-    if (p.isRunning || p.isErrored || !['Read', 'Write'].includes(p.tool)) return row
-    if (typeof path !== 'string' || !IMAGE.test(path)) return row
-    const png = await asPng($, path)
-    if (!png || e.surface !== 'terminal') return row
-    const dims = await fileSize($, png)
-    const { Box, Image } = $.ui.resolve(e)
+    const pic = await picture($, e, e.props as any)
+    if (!pic) return row
+    const { Box } = $.ui.resolve(e)
     return (
       <Box flexDirection="column">
         {row}
-        <Image source={{ file: png, format: 'png' }} {...fit(dims.w, dims.h, 50, 14)} alt={path} />
+        {pic}
+      </Box>
+    )
+  })
+
+  // Claude Code folds a run of reads into one count line; draw their pictures under it.
+  // An unfolded group draws each call as a ToolUse row, which the hook above covers.
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    const line = await next(e)
+    const g = e.props as { calls: ReadonlyArray<any>; isExpanded: boolean }
+    if (g.isExpanded) return line
+    const pics = (await Promise.all(g.calls.map(call => picture($, e, call)))).filter(Boolean).slice(0, 4)
+    if (!pics.length) return line
+    const { Box } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {line}
+        {pics}
       </Box>
     )
   })
