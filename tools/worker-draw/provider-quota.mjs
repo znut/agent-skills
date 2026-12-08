@@ -21,12 +21,9 @@ const fromClaude = (file) => {
 		const data = JSON.parse(readFileSync(file, "utf8"))
 		const age = Date.now() / 1000 - data.at
 		if (!Number.isFinite(age) || age < 0 || age > MAX_AGE) return null
-		const result = {
-			at: data.at,
-			five: { used: data.five_hour?.used_percentage, reset: data.five_hour?.resets_at },
-			week: { used: data.seven_day?.used_percentage, reset: data.seven_day?.resets_at },
-		}
-		return validWindow(result.five) && validWindow(result.week) ? result : null
+		const five = data.five_hour ? { used: data.five_hour.used_percentage, reset: data.five_hour.resets_at } : null
+		const result = { at: data.at, five, week: { used: data.seven_day?.used_percentage, reset: data.seven_day?.resets_at } }
+		return (five === null || validWindow(five)) && validWindow(result.week) ? result : null
 	} catch {
 		return null
 	}
