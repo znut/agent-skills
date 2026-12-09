@@ -360,7 +360,7 @@ const floorN = (r, taskSize) => (taskSize ? r.bucketN : r.classN)
 const drawFrom = ({ cells, excluded, stats }, taskClass, providerWeights, rand, taskSize = null) => {
 	const weights = providerWeights ?? {}
 	const ranked = rank(cells, stats, rand, COST_POWER, weights)
-	const under = ranked.filter((r) => floorN(r, taskSize) < EXPLORE_MIN_N)
+	const under = ranked.filter((r) => r.score > 0 && floorN(r, taskSize) < EXPLORE_MIN_N)
 	const unseen = under.filter((r) => floorN(r, taskSize) === 0)
 	const pool = unseen.length ? unseen : under
 	const explore = pool.length > 0 && rand() < EXPLORE_P
