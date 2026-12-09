@@ -48,8 +48,9 @@ the local branch, or from the PR itself for `pr edit <number|url>`. The comparis
 configured locally.
 
 On `pr create`, the run record for the checkout supplies the `lane:<lane>`
-and `role:<role>` labels. A checkout without a matching run record gets
-no automatic labels.
+label. A checkout without a matching run record takes the lane from the
+session's role marker (`/tmp/cc-session-roles/<session id>`, `pm-<harness>-<lane>`);
+with neither, the PR gets no automatic label.
 
 ## Ready check
 

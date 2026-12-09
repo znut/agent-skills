@@ -183,15 +183,15 @@ ensure_cursor() {
 }
 
 open_label_prs() {
-	bgh pr list --state open --label "role:$role" --json number,labels --limit 100 2>/dev/null |
-		jq -r --arg label "role:$role" '.[] | select(any(.labels[]?; .name == $label)) | "open:\(.number)"'
+	bgh pr list --state open --label "lane:$lane" --json number,labels --limit 100 2>/dev/null |
+		jq -r --arg label "lane:$lane" '.[] | select(any(.labels[]?; .name == $label)) | "open:\(.number)"'
 }
 
 merged_label_prs() {
 	local since
 	since=$(jq -nr 'now - 30 * 86400 | strftime("%Y-%m-%dT00:00:00Z")') || return 1
-	bgh api --paginate "repos/{owner}/{repo}/issues?state=closed&labels=role%3A$role&since=$since&per_page=100" 2>/dev/null |
-		jq -r --arg label "role:$role" '.[] | select(.pull_request.merged_at != null and any(.labels[]?; .name == $label)) | "merged:\(.number)"'
+	bgh api --paginate "repos/{owner}/{repo}/issues?state=closed&labels=lane%3A$lane&since=$since&per_page=100" 2>/dev/null |
+		jq -r --arg label "lane:$lane" '.[] | select(.pull_request.merged_at != null and any(.labels[]?; .name == $label)) | "merged:\(.number)"'
 }
 
 label_last_refresh=0

@@ -251,11 +251,8 @@ if ! prs_json=$(gh pr list --state open --json number,title,labels,headRefName,i
 	prs_json=''
 fi
 lane_label="lane:$lane"
-role_label="role:$role"
-visible_prs=$(printf '%s\n' "$prs_json" | jq -c --arg lane "$lane_label" --arg role "$role_label" '
-	[.[] | . as $pr | [.labels[]?.name] as $labels |
-		{pr: $pr, owned: ($labels | index($role) != null), in_lane: ($labels | index($lane) != null)} |
-		select(.owned or .in_lane)] | sort_by(.owned | not)' 2>/dev/null || printf '[]')
+visible_prs=$(printf '%s\n' "$prs_json" | jq -c --arg lane "$lane_label" '
+	[.[] | select([.labels[]?.name] | index($lane) != null) | {pr: ., owned: true, in_lane: true}]' 2>/dev/null || printf '[]')
 lane_pr_numbers=$(printf '%s\n' "$visible_prs" | jq -r '.[].pr.number')
 owned_pr_numbers=$(printf '%s\n' "$visible_prs" | jq -r '.[] | select(.owned) | .pr.number')
 # lane_log_ok <path>: 0 when the role reads this event log at boot.

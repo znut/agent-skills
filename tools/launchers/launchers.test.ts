@@ -215,7 +215,6 @@ describe("spawn-worker", () => {
 			expect(fs.readFileSync(path.join(record, "role"), "utf-8")).toBe("pm-cc-platform\n");
 
 			w.fake("gh", `case "$1 $2" in
-				"label create") [ "$3:$4:$5" = "role:pm-cc-platform:--repo:fixture/repo" ] ;;
 				"pr create") printf '%s\\n' "$@" ;;
 				*) exit 1 ;;
 			esac`);
@@ -224,7 +223,7 @@ describe("spawn-worker", () => {
 			});
 			expect(pr.status).toBe(0);
 			expect(pr.stdout.trim().split("\n")).toEqual([
-				"pr", "create", "-R", "fixture/repo", "--label", "lane:platform", "--label", "role:pm-cc-platform",
+				"pr", "create", "-R", "fixture/repo", "--label", "lane:platform",
 			]);
 		} finally {
 			fs.rmSync(marker, { force: true });

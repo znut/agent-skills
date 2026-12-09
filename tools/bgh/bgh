@@ -94,7 +94,6 @@ check_pr_body() (
 	esac
 )
 
-role_label=
 case "${1:-} ${2:-}" in
 	'pr create'|'pr edit')
 		top=$(git rev-parse --show-toplevel 2>/dev/null || true)
@@ -115,6 +114,7 @@ case "${1:-} ${2:-}" in
 		fi
 		if [ "$2" = create ] && [ -n "$top" ]; then
 			runtime=${AGENT_RUNTIME_DIR:-${TMPDIR:-/tmp}/agent-tools}
+			lane=
 			for record in "$runtime"/run-records/*; do
 				lane=
 				matched=
@@ -131,16 +131,18 @@ case "${1:-} ${2:-}" in
 					matched=1
 				fi
 				[ -n "$matched" ] || continue
-				[ -z "$lane" ] || set -- "$@" --label "lane:$lane"
-				if [ -r "$record/role" ]; then
-					role=$(cat "$record/role")
-					if [ "$(printf '%s\n' "$role" | grep -E '^pm-[a-z0-9]+-[a-z0-9]+$' || true)" = "$role" ] && [ -n "$role" ]; then
-						role_label="role:$role"
-						set -- "$@" --label "$role_label"
-					fi
-				fi
 				break
 			done
+			# A checkout with no run record (one the lane session made by hand)
+			# takes the lane from the session's role marker, pm-<harness>-<lane>.
+			if [ -z "$lane" ]; then
+				for marker in "/tmp/cc-session-roles/${CLAUDE_CODE_SESSION_ID:-}" "/tmp/pi-session-roles/${PI_SESSION_ID:-}" "/tmp/codex-session-roles/${CODEX_THREAD_ID:-}"; do
+					case $marker in */|*..*) continue ;; esac
+					role=$(cat "$marker" 2>/dev/null || true)
+					case $role in pm-*-*) lane=${role##*-}; break ;; esac
+				done
+			fi
+			case $lane in "" | *[!a-z0-9-]*) ;; *) set -- "$@" --label "lane:$lane" ;; esac
 		fi ;;
 esac
 
@@ -247,26 +249,12 @@ run_real() {
 	exit "$rc"
 }
 
-ensure_role_label() {
-	if [ -n "$role_label" ]; then
-		if ! "$real_gh" label create "$role_label" ${pr_repo:+--repo "$pr_repo"} >/dev/null 2>&1; then
-			"$real_gh" label list ${pr_repo:+--repo "$pr_repo"} --search "$role_label" --json name |
-				jq -e --arg label "$role_label" 'any(.[]; .name == $label)' >/dev/null || {
-					echo "bgh: cannot provision PR label $role_label" >&2
-					exit 1
-				}
-		fi
-	fi
-}
-
 run_gh() {
-	ensure_role_label
 	[ -z "${BGH_SELF_LOG:-}" ] || run_logged "$@"
 	run_real "$@"
 }
 
 if [ -n "${GH_TOKEN:-}" ]; then
-	ensure_role_label
 	run_real "$@"
 fi
 git rev-parse --git-dir >/dev/null 2>&1 || exec "$real_gh" "$@"
