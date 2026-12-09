@@ -16,7 +16,8 @@ writeFileSync(join(bin, "gh"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$1 $2" in
 	"pr create") printf '%s\\n' https://github.com/o/r/pull/7; exit "\${CREATE_RC:-0}" ;;
-	"pr view"|"pr list") [ -n "$DRAFT" ] || printf '%s\\n' https://github.com/o/r/pull/7 ;;
+	"pr view"|"pr list") [ -n "$DRAFT" ] || printf '%s\\n' "https://github.com/o/r/pull/7 \${BASE:-main}" ;;
+	"repo view") printf '%s\\n' main ;;
 	"pr merge") exit "\${MERGE_RC:-0}" ;;
 esac
 `);
@@ -41,12 +42,19 @@ test("a ready PR from pr create or pr ready gets auto-merge", () => {
 	const created = run(["pr", "create", "--title", "t", "--body", "b"]);
 	expect(created.status).toBe(0);
 	expect(created.stdout).toBe("https://github.com/o/r/pull/7\n");
-	expect(created.log.slice(1)).toEqual(["pr list --head feat/x --state open --json url,isDraft -q [.[] | select(.isDraft | not) | .url][0] // empty", merge]);
+	expect(created.log.slice(1)).toEqual(["pr list --head feat/x --state open --json url,isDraft,baseRefName -q [.[] | select(.isDraft | not) | \"\\(.url) \\(.baseRefName)\"][0] // empty", "repo view --json defaultBranchRef -q .defaultBranchRef.name", merge]);
 	expect(run(["pr", "create", "-H", "7", "--title", "Document the --draft flag"]).log[1]).toStartWith("pr list --head 7 ");
 
 	const ready = run(["pr", "ready", "-R", "o/r", "7"]);
 	expect(ready.status).toBe(0);
-	expect(ready.log.slice(1)).toEqual(["pr view 7 --repo o/r --json url,isDraft -q select(.isDraft | not) | .url", merge]);
+	expect(ready.log.slice(1)).toEqual(["pr view 7 --repo o/r --json url,isDraft,baseRefName -q select(.isDraft | not) | \"\\(.url) \\(.baseRefName)\"", "repo view o/r --json defaultBranchRef -q .defaultBranchRef.name", merge]);
+});
+
+test("a ready PR stacked on a feature branch gets no auto-merge", () => {
+	const r = run(["pr", "create", "--title", "t", "--base", "feat/base"], { BASE: "feat/base" });
+	expect(r.status).toBe(0);
+	expect(r.log).not.toContain(merge);
+	expect(r.stderr).toContain("not the default branch");
 });
 
 test("drafts, undo, help and a failed command leave auto-merge off", () => {

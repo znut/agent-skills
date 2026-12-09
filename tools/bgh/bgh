@@ -215,9 +215,9 @@ esac
 
 ready_pr_url() {
 	if [ "$auto_merge" = ready ]; then
-		"$real_gh" pr view ${pr_selector:+"$pr_selector"} ${pr_repo:+--repo "$pr_repo"} --json url,isDraft -q 'select(.isDraft | not) | .url'
+		"$real_gh" pr view ${pr_selector:+"$pr_selector"} ${pr_repo:+--repo "$pr_repo"} --json url,isDraft,baseRefName -q 'select(.isDraft | not) | "\(.url) \(.baseRefName)"'
 	elif [ -n "$pr_selector" ]; then
-		"$real_gh" pr list --head "$pr_selector" --state open ${pr_repo:+--repo "$pr_repo"} --json url,isDraft -q '[.[] | select(.isDraft | not) | .url][0] // empty'
+		"$real_gh" pr list --head "$pr_selector" --state open ${pr_repo:+--repo "$pr_repo"} --json url,isDraft,baseRefName -q '[.[] | select(.isDraft | not) | "\(.url) \(.baseRefName)"][0] // empty'
 	else
 		return 1
 	fi
@@ -229,6 +229,13 @@ enable_auto_merge() {
 		return 0
 	fi
 	[ -n "$url" ] || return 0
+	base=${url#* }
+	url=${url%% *}
+	default=$("$real_gh" repo view ${pr_repo:+"$pr_repo"} --json defaultBranchRef -q .defaultBranchRef.name < /dev/null 2>/dev/null) || default=
+	if [ -z "$default" ] || [ "$base" != "$default" ]; then
+		echo "bgh: $url targets ${base:-an unknown base}, not the default branch; auto-merge not enabled" >&2
+		return 0
+	fi
 	"$real_gh" pr merge --auto --merge "$url" < /dev/null >&2 || echo "bgh: auto-merge not enabled for $url" >&2
 }
 
