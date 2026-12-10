@@ -23,7 +23,14 @@ const FAILED = new Set(["failure", "timed_out", "startup_failure"])
 type TimelineEvent = { type?: string; id?: number; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; inReplyToId?: number; sha?: string | null }
 type ReplyTarget = { thread: number } | { quote: string }
 type Run = { id: number; status: string; conclusion: string | null }
-type Job = { id: number; name: string; conclusion: string | null; runner_name?: string | null; run_attempt?: number }
+type Job = {
+	id: number
+	name: string
+	conclusion: string | null
+	runner_name?: string | null
+	run_attempt?: number
+	steps?: { name: string; conclusion: string | null }[]
+}
 
 const quote = (text: string) => JSON.stringify(text)
 const sha9 = (sha?: string | null) => (sha ? sha.slice(0, 9) : "")
@@ -65,17 +72,35 @@ function capSources(lines: string[]): string[] {
 	return out
 }
 
-export function logReason(log: string): string {
-	const lines = log
-		.split(/\r?\n/)
-		.map((line) => line.replace(/^\d{4}-\d\d-\d\dT\S+Z ?/, "").replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ").trim())
-		.filter(Boolean)
-		.map((line) => ({ line, text: line.replace(/^##\[[a-z]+\]/, "") }))
+// A step killed by its timeout exits 124 (timeout), 137 (SIGKILL) or 143 (SIGTERM).
+const TIME_LIMIT = /Process completed with exit code (124|137|143)\b/
+
+export function logReason(log: string, step = ""): string {
+	const lines: { line: string; text: string }[] = []
+	let script = false
+	for (const raw of log.split(/\r?\n/)) {
+		const line = raw.replace(/^\d{4}-\d\d-\d\dT\S+Z ?/, "").replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ").trim()
+		if (!line) continue
+		// "##[group]Run …" echoes the step's own script and env; its lines are source text, not output
+		if (line.startsWith("##[group]Run ")) script = true
+		else if (script && line.startsWith("##[endgroup]")) script = false
+		else if (!script) lines.push({ line, text: line.replace(/^##\[[a-z]+\]/, "") })
+	}
 	const exit = (text: string) => /exit code \d+/.test(text)
-	const pick = lines.find(({ text }) => text.includes("Failed:"))
-		?? lines.find(({ line, text }) => !exit(text) && (/\berror\b/i.test(line) || /\bFAIL\b/.test(text)))
-		?? lines.find(({ text }) => exit(text))
-	return pick ? cap(redact(pick.text), REASON_CHARS) : ""
+	const failed = lines.find(({ text }) => text.includes("Failed:"))
+	const killed = lines.map(({ text }) => TIME_LIMIT.exec(text)).find(Boolean)
+	let reason: string
+	if (killed) {
+		const task = failed?.text.replace(/^.*Failed:\s*/, "")
+		reason = `${task ? `${task} ` : ""}killed at the step time limit (exit ${killed[1]})`
+	} else {
+		const pick = failed
+			?? lines.find(({ line, text }) => !exit(text) && (/\berror\b/i.test(line) || /\bFAIL\b/.test(text)))
+			?? lines.find(({ text }) => exit(text))
+		reason = pick?.text ?? ""
+	}
+	if (!reason) return step
+	return cap(redact(step ? `${step}: ${reason}` : reason), REASON_CHARS)
 }
 
 function failedJobs(runs: Run[], withRunner: boolean): string {
@@ -85,13 +110,17 @@ function failedJobs(runs: Run[], withRunner: boolean): string {
 		for (const job of listed?.jobs ?? []) if (job.conclusion && FAILED.has(job.conclusion)) jobs.push(job)
 	}
 	if (!jobs.length) return ""
-	const parts = jobs.slice(0, FAILED_JOBS_SHOWN).map((job) => {
+	const described = jobs.map((job) => {
 		const logs = `repos/{owner}/{repo}/actions/jobs/${job.id}/logs`
-		const reason = logReason(gh(logs, "--allow-escape-sequences") ?? gh(logs) ?? "")
+		const step = job.steps?.find((s) => s.conclusion && FAILED.has(s.conclusion))?.name ?? ""
+		const reason = logReason(gh(logs, "--allow-escape-sequences") ?? gh(logs) ?? "", step)
 		const where = withRunner ? `${job.runner_name ? `@${job.runner_name}` : ""} #${job.run_attempt ?? 1}` : ""
-		return `${job.name}${where}${reason ? ` ${quote(reason)}` : ""}`
+		return { bare: /Process completed with exit code \d+\.?$/.test(reason), text: `${job.name}${where}${reason ? ` ${quote(reason)}` : ""}` }
 	})
-	if (jobs.length > FAILED_JOBS_SHOWN) parts.push(`+${jobs.length - FAILED_JOBS_SHOWN} more`)
+	// a gate job that only says "exit code 1" fails because another job failed; show it only when nothing else explains the red
+	const shown = described.some((d) => !d.bare) ? described.filter((d) => !d.bare) : described
+	const parts = shown.slice(0, FAILED_JOBS_SHOWN).map((d) => d.text)
+	if (shown.length > FAILED_JOBS_SHOWN) parts.push(`+${shown.length - FAILED_JOBS_SHOWN} more`)
 	return ` [${parts.join(", ")}]`
 }
 
