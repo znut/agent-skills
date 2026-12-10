@@ -183,25 +183,16 @@ else
 fi
 
 # 2d. Memory index — Claude Code auto-memory index for this checkout, if any.
-# It is loaded into EVERY session's context, so size is a standing cost;
-# flag a prune when it grows past ~100 lines or the last prune is > 7 days old.
 section "Memory index"
 mem_slug=$(printf '%s' "$repo_root" | sed 's|/|-|g')
 mem_index="$HOME/.claude/projects/${mem_slug}/memory/MEMORY.md"
 if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$mem_index" ]; then
 	mem_lines=$(wc -l < "$mem_index" | tr -d ' ')
 	mem_bytes=$(wc -c < "$mem_index" | tr -d ' ')
-	mem_stamp="$(dirname "$mem_index")/.prune-stamp"
-	stale=0
-	if [ -f "$mem_stamp" ]; then
-		if [ -n "$(find "$mem_stamp" -mtime +7 2>/dev/null)" ]; then stale=1; fi
-		last_prune=$(date -r "$mem_stamp" +%F 2>/dev/null || echo '?')
-	else
-		stale=1; last_prune='never'
-	fi
+	# Claude Code loads only the first 200 lines or 25 KB of MEMORY.md; prune by size, never by date
 	verdict='ok'
-	if [ "$mem_lines" -gt 100 ] || [ "$stale" -eq 1 ]; then verdict='PRUNE DUE — one line per memory, hooks ≤ ~80 chars, delete consumed handoffs, then: touch '"$mem_stamp"; fi
-	printf 'index:   %s lines · %s bytes · last prune %s · %s\n' "$mem_lines" "$mem_bytes" "$last_prune" "$verdict"
+	if [ "$mem_lines" -gt 180 ] || [ "$mem_bytes" -gt 22000 ]; then verdict='PRUNE DUE (near the 200-line / 25 KB load limit) — shorten hooks, bundle related lines; keep every memory linked; delete only wrong or used-up memories'; fi
+	printf 'index:   %s lines · %s bytes · %s\n' "$mem_lines" "$mem_bytes" "$verdict"
 else
 	printf '(no Claude memory index for this checkout)\n'
 fi
