@@ -755,7 +755,7 @@ async function refresh($: $, options: PluginOptions): Promise<void> {
     prs = nextPrs
     repo = nextRepo
     board = nextBoard
-    chains = chainFile.map(chain => chainLinks(chain, board.done, active))
+    chains = chainFile.map(chain => chainLinks(chain, board.done, active)).filter(chain => chain.length > 0)
     if (chosen === currentChoice) selectedTail = shown && tail ? { key: shown.key, tail } : null
     panelListKey = panelTitles(specs)
     if (root) schedulePanels($, root, specs, now)

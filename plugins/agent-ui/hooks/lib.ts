@@ -103,10 +103,9 @@ export function localEnvValue(text: string, key: string, home: string): string |
 // the merged ones before it go.
 export type ChainLink = { n: number; mark: 'merged' | 'active' | 'next' }
 
+// Merged tickets drop out, so a chain shows only its open work and a finished chain disappears.
 export function chainLinks(chain: number[], merged: Set<number>, active: Set<number>): ChainLink[] {
-  const open = chain.findIndex(n => !merged.has(n))
-  const from = open < 0 ? chain.length - 1 : Math.max(0, open - 1)
-  return chain.slice(from).map(n => ({ n, mark: merged.has(n) ? 'merged' : active.has(n) ? 'active' : 'next' }))
+  return chain.filter(n => !merged.has(n)).map(n => ({ n, mark: active.has(n) ? 'active' : 'next' }))
 }
 
 // A PR's mark from its gh-status file: a conflict wins, then red, green, and running for the rest.
