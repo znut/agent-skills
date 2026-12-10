@@ -35,7 +35,7 @@ settle with user → write it down → ready? → dispatch → worker owns to PR
 | Hand off | Do yourself |
 |---|---|
 | App code → worker, even a small fix | a few doc lines, the mock, ticket/brief |
-| Investigation, long check → background subagent; never wait on it | a UI look still open: build it with the user on the real render |
+| Investigation or check too long for one turn → background subagent; never wait on it | a quick lookup; a UI look still open: build it with the user on the real render |
 
 ## Settle
 
