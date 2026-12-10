@@ -103,7 +103,7 @@ child_main() {
 	fi
 	if is_worker "$agent"; then record_worker_start "$out" "$cwd"; fi
 	date +%s > "$out/start-epoch"
-	AGENT_AUTHOR=$AGY_PROVIDER AGENT_AUTHOR_MODEL="$full_model" AGENT_OWNER_SESSION="$owner" env -u GEMINI_API_KEY -u GOOGLE_API_KEY nohup agy \
+	AGENT_OWNER_SESSION="$owner" env -u GEMINI_API_KEY -u GOOGLE_API_KEY nohup agy \
 		--model "$full_model-$effort" --output-format json --dangerously-skip-permissions \
 		${resume_args[@]+"${resume_args[@]}"} -p "$(cat "$full_prompt_file")" \
 		< /dev/null > "$out/result.jsonl" 2> "$out/stderr.log"

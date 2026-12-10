@@ -57,12 +57,12 @@ child_main() {
 	if is_worker "$agent"; then record_worker_start "$out" "$cwd"; fi
 	date +%s > "$out/start-epoch"
 	if [[ "${#resume_args[@]}" -eq 0 ]]; then
-		AGENT_AUTHOR=gpt AGENT_OWNER_SESSION="$owner" nohup codex exec \
+		AGENT_OWNER_SESSION="$owner" nohup codex exec \
 			-m "$full_model" -C "$cwd" --skip-git-repo-check "${isolation_args[@]}" \
 			-c "model_reasoning_effort=$effort" --json -o "$out/last-message" - \
 			< "$full_prompt_file" > "$out/result.jsonl" 2> "$out/stderr.log"
 	else
-		AGENT_AUTHOR=gpt AGENT_OWNER_SESSION="$owner" nohup codex exec "${resume_args[@]}" \
+		AGENT_OWNER_SESSION="$owner" nohup codex exec "${resume_args[@]}" \
 			-m "$full_model" --skip-git-repo-check "${isolation_args[@]}" \
 			-c "model_reasoning_effort=$effort" --json -o "$out/last-message" - \
 			< "$full_prompt_file" > "$out/result.jsonl" 2> "$out/stderr.log"

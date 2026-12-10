@@ -176,7 +176,7 @@ describe("config", () => {
 		expect(resolveWorktreesDir({ ...cfg, worktrees_dir: "~/wt/<repo-name>" }, "/src/x")).toBe(path.join(os.homedir(), "wt", "x"));
 	});
 
-	test("reviewerFor uses the map, else any other provider", () => {
+	test("reviewerFor uses the map, else the first configured model", () => {
 		const cfg = normalizeConfig({
 			classes: { standard: [A, B] },
 			reviewer: { anthropic: "openai-codex/gpt-6.1-sol:high", "openai-codex": "anthropic/claude-opus-5-5:high" },
@@ -184,9 +184,9 @@ describe("config", () => {
 		expect(reviewerFor(parseModelSpec(A), cfg).provider).toBe("openai-codex");
 		expect(reviewerFor(parseModelSpec(B), cfg).provider).toBe("anthropic");
 		const noMap = normalizeConfig({ classes: { standard: [A, B] } });
-		expect(reviewerFor(parseModelSpec(A), noMap).raw).toBe(B);
-		expect(() => reviewerFor(parseModelSpec(A), normalizeConfig({ classes: { standard: [A] } }))).toThrow();
-		expect(() => reviewerFor(parseModelSpec(A), normalizeConfig({ reviewer: { anthropic: A } }))).toThrow(/different provider/);
+		expect(reviewerFor(parseModelSpec(B), noMap).raw).toBe(A);
+		expect(reviewerFor(parseModelSpec(A), normalizeConfig({ reviewer: { anthropic: A } })).raw).toBe(A);
+		expect(() => reviewerFor(parseModelSpec(A), normalizeConfig({}))).toThrow();
 	});
 });
 

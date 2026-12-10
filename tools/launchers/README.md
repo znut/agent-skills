@@ -69,7 +69,7 @@ the worktree. No file means a plain `git worktree add`. A Claude Code
 |---|---|
 | `AGENT_AUTHOR_GUARD_FILE` | Repo-relative file that proves the repo can review work by a Claude model run through Antigravity. Unset, the draw leaves those cells out and `agy-child` refuses them. |
 | `AGENT_CLAUDE_ALLOWED_TOOLS_EXTRA` | Comma-separated `--allowedTools` entries `claude-child` adds to its base list. |
-| `AGENT_OWNER_SESSION` | Session id that owns a run; falls back to the harness session id. Children get it, and `AGENT_AUTHOR` and `AGENT_AUTHOR_MODEL`, in their environment. |
+| `AGENT_OWNER_SESSION` | Session id that owns a run; falls back to the harness session id. Children get it in their environment. |
 
 A worker reads its own definition from `.claude/agents/<agent>.md` in its
 worktree when that file exists.

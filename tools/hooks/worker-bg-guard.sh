@@ -46,10 +46,8 @@ call_cwd=""
 in_linked_worktree "$call_cwd" || allow
 
 cat >&2 <<'EOF2'
-worker-bg-guard: run_in_background:true denied in a pipeline worktree.
-Run it FOREGROUND with an explicit 600000ms timeout on the same Bash call. If
-the harness backgrounds it anyway, wait on its output file with a foreground
-until-loop — never on a completion notification (.agent/worker-conventions.md
-§External waits). The one exception: watch-lane <role> [pr#...].
+worker-bg-guard: background runs are denied in a pipeline worktree.
+Run it in the foreground with a 600000 ms timeout.
+Exception: watch-lane <role> [pr#...].
 EOF2
 exit 2

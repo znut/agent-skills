@@ -164,22 +164,11 @@ export function resolveWorktreesDir(cfg: Config, repoRoot: string): string {
 	return path.resolve(repoRoot, dir);
 }
 
-/** The reviewer model for a worker: the `reviewer` map, else any configured model on a different provider. */
+/** The reviewer model for a worker: the `reviewer` map, else the first configured model. */
 export function reviewerFor(worker: ModelSpec, cfg: Config): ModelSpec {
-	const mapped = cfg.reviewer[worker.provider];
-	if (mapped) {
-		const spec = parseModelSpec(mapped);
-		if (spec.provider === worker.provider) {
-			throw new Error(`reviewer for "${worker.provider}" must be on a different provider, got ${mapped}`);
-		}
-		return spec;
-	}
-	const pool = [...Object.values(cfg.reviewer), ...Object.values(cfg.classes).flat()];
-	for (const raw of pool) {
-		const spec = parseModelSpec(raw);
-		if (spec.provider !== worker.provider) return spec;
-	}
-	throw new Error(`no reviewer on another provider than "${worker.provider}": add it to "reviewer" in subagents.json`);
+	const raw = cfg.reviewer[worker.provider] ?? [...Object.values(cfg.reviewer), ...Object.values(cfg.classes).flat()][0];
+	if (!raw) throw new Error(`no reviewer for "${worker.provider}": add it to "reviewer" in subagents.json`);
+	return parseModelSpec(raw);
 }
 
 // ---------------------------------------------------------------------------

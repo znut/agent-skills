@@ -9,8 +9,8 @@
  * tokens).
  *
  * `spawn_agent({ task, size })` runs the managed engine: draw a worker model,
- * create a git worktree, run the worker, hand its diff to a fresh reviewer on
- * the other provider, loop on BLOCK findings, then open a PR or leave the
+ * create a git worktree, run the worker, hand its diff to a fresh reviewer,
+ * loop on BLOCK findings, then open a PR or leave the
  * branch ready, and log one row to the run log. Without `size`, spawn_agent is
  * the plain process spawner (explicit model, role, prompt template).
  *
@@ -1260,7 +1260,7 @@ export default function (pi: ExtensionAPI) {
 		name: "spawn_agent",
 		label: "Spawn agent",
 		description:
-			"Spawn a fresh pi process. Managed mode: pass `size` (S|M|L|XL) and no model. The engine then draws the worker model from the configured class for that size, creates a git worktree, runs the worker (which runs the repo's own checks and commits), starts a fresh reviewer on the other provider, sends BLOCK findings back to the same worker, and finally opens a PR (GitHub remote + gh) or leaves the branch ready. It reports with a follow-up ping (done / needs_help) and logs one run row; it defaults to async. Plain mode (no `size`): spawn one pi process as a worker or reviewer with an explicit model/prompt_template/cwd; with async=false the tool blocks until it exits, with async=true it returns a handle and the parent receives a follow-up message when the subagent finishes or calls agent_ping. The parent can steer a running async subagent with send_agent_message; the subagent receives the steer as an injected user message. In plain mode, pass model explicitly if the subagent needs a different model from the session default.",
+			"Spawn a fresh pi process. Managed mode: pass `size` (S|M|L|XL) and no model. The engine then draws the worker model from the configured class for that size, creates a git worktree, runs the worker (which runs the repo's own checks and commits), starts a fresh reviewer, sends BLOCK findings back to the same worker, and finally opens a PR (GitHub remote + gh) or leaves the branch ready. It reports with a follow-up ping (done / needs_help) and logs one run row; it defaults to async. Plain mode (no `size`): spawn one pi process as a worker or reviewer with an explicit model/prompt_template/cwd; with async=false the tool blocks until it exits, with async=true it returns a handle and the parent receives a follow-up message when the subagent finishes or calls agent_ping. The parent can steer a running async subagent with send_agent_message; the subagent receives the steer as an injected user message. In plain mode, pass model explicitly if the subagent needs a different model from the session default.",
 		parameters: SpawnParams,
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const role = (params.role ?? "worker") as string;

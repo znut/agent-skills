@@ -40,7 +40,7 @@ file replaces the global one). Missing keys use the defaults shown.
 | ------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | `classes`           | named lists of `provider/model:effort`; only the reviewer fallback reads them now (the draw is worker-draw) | none                      |
 | `size_class`        | unused by the draw now (kept as it was)                                                        | S,M → `standard`; L,XL → `strong`        |
-| `reviewer`          | worker provider → reviewer model on the *other* provider; absent → first model on another provider in the config | `{}`              |
+| `reviewer`          | worker provider → reviewer model; absent → first model in the config | `{}`              |
 | `skills`            | `{worker: [], reviewer: []}`: paths, or names under `~/.pi/agent/skill-library/` and `~/.claude/skills/` | none                   |
 | `max_review_rounds` | stop after this many BLOCK verdicts and ping `needs_help`                                      | `2`                                      |
 | `reply_timeout_ms`  | how long a subagent waits for a parent reply to its own `needs_help` ping (milliseconds)    | `300000` (5 minutes)                   |

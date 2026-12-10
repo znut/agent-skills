@@ -573,7 +573,7 @@ describe("review commands", () => {
 printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		const run = () => spawnSync(path.join(bin, "spawn-reviewer"), [
 			"--sync", "--sha", head, "--cwd", "proj", "--provider", "claude", "--wait", "20",
-		], { cwd: w.root, encoding: "utf-8", env: { ...w.env, AGENT_AUTHOR: "gpt", AGENT_AUTHOR_MODEL: "" } });
+		], { cwd: w.root, encoding: "utf-8", env: w.env });
 		const first = run();
 		expect(first.stderr).toBe("");
 		expect(first.status).toBe(0);
@@ -603,7 +603,7 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(w.run("install.sh", [], { env: { BIN_DIR: bin } }).status).toBe(0);
 		w.fake("claude", "exit 1");
 		const review = (name: string, args: string[]) => spawnSync(path.join(bin, name), args, {
-			cwd: w.repo, encoding: "utf-8", env: { ...w.env, AGENT_AUTHOR: "gpt", AGENT_AUTHOR_MODEL: "", BRANCH_BASE: base },
+			cwd: w.repo, encoding: "utf-8", env: { ...w.env, BRANCH_BASE: base },
 		});
 		expect(review("review-focuses", [base, head]).stdout).toBe("audit\ta.txt\naudit\tb.txt\n");
 		const brief = review("spawn-reviewer", ["--dry-run", "--sync", "--cwd", ".", "--sha", head, "--provider", "claude"]);
@@ -674,7 +674,7 @@ jq -cn --arg session "$session" '{
 	], {
 		cwd: w.repo, encoding: "utf-8",
 		env: {
-			...w.env, AGENT_AUTHOR: "gpt", AGENT_AUTHOR_MODEL: "",
+			...w.env,
 			CLAUDE_CONFIG_DIR: path.join(w.root, "claude-config"),
 			EXPECTED_REVIEW_ROOT: path.join(common, ".review-claude", head, "code"),
 		},
