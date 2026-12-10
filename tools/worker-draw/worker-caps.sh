@@ -66,6 +66,17 @@ process_matches() {
 	[[ "$state" != *Z* && ( -z "$start" || "$start" == "$(ps -o lstart= -p "$pid" 2>/dev/null)" ) ]]
 }
 
+# a native worker lives inside its owner Claude session; the session file holds its pid and UTC start
+owner_session_live() {
+	local f pid start
+	for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/sessions/*.json; do
+		[[ -f "$f" ]] && jq -e --arg s "$1" '.sessionId == $s' "$f" > /dev/null 2>&1 || continue
+		pid="$(jq -r '.pid' "$f")" start="$(jq -r '.procStart // ""' "$f")"
+		[[ "$pid" =~ ^[0-9]+$ && -n "$start" && "$(TZ=UTC ps -o lstart= -p "$pid" 2>/dev/null | sed 's/ *$//')" == "$start" ]] && return 0
+	done
+	return 1
+}
+
 is_worker() { [[ "$1" == worker || "$1" == worker-* ]]; }
 
 reap_run_tree() {
@@ -105,6 +116,7 @@ count_workers() {
 			if [[ ! -f "$d/started" ]] && perl -e 'exit !(-M $ARGV[0] >= $ARGV[1])' "$d/native" "$NATIVE_LAUNCH_DAYS"; then
 				continue
 			fi
+			owner_session_live "$(<"$d/owner-session")" || continue
 			if [[ "$(cat "$d/native")" == native ]]; then
 				provider=claude
 			else
