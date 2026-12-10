@@ -115,9 +115,9 @@ function failedJobs(runs: Run[], withRunner: boolean): string {
 		const step = job.steps?.find((s) => s.conclusion && FAILED.has(s.conclusion))?.name ?? ""
 		const reason = logReason(gh(logs, "--allow-escape-sequences") ?? gh(logs) ?? "", step)
 		const where = withRunner ? `${job.runner_name ? `@${job.runner_name}` : ""} #${job.run_attempt ?? 1}` : ""
-		return { bare: /Process completed with exit code \d+\.?$/.test(reason), text: `${job.name}${where}${reason ? ` ${quote(reason)}` : ""}` }
+		return { bare: !reason || /Process completed with exit code \d+\.?$/.test(reason), text: `${job.name}${where}${reason ? ` ${quote(reason)}` : ""}` }
 	})
-	// a gate job that only says "exit code 1" fails because another job failed; show it only when nothing else explains the red
+	// a gate job with no reason or only "exit code 1" fails because another job failed; show it only when nothing else explains the red
 	const shown = described.some((d) => !d.bare) ? described.filter((d) => !d.bare) : described
 	const parts = shown.slice(0, FAILED_JOBS_SHOWN).map((d) => d.text)
 	if (shown.length > FAILED_JOBS_SHOWN) parts.push(`+${shown.length - FAILED_JOBS_SHOWN} more`)
