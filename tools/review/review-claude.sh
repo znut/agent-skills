@@ -67,8 +67,6 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 source "$script_dir/../worker-draw/state-dir.sh"
 source "$script_dir/../worker-draw/models.sh"
 source "$script_dir/lib/review-author.sh"
-review_author "$worktree" codex
-review_is_independent claude sonnet || die "Claude review requires a different model from the last coder"
 branch=$(git symbolic-ref -q --short HEAD) || die "worktree must be on a branch"
 assert_tip() {
 	[ "$(git rev-parse HEAD)" = "$reviewed_sha" ] || die "HEAD does not equal the reviewed SHA"

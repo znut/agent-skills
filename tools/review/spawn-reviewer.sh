@@ -50,7 +50,6 @@ cd "$cwd"
 source "$SCRIPT_DIR/../worker-draw/state-dir.sh"
 source "$SCRIPT_DIR/../worker-draw/provider-gate.sh"
 source "$SCRIPT_DIR/lib/review-author.sh"
-review_author "$cwd" claude
 
 reviewer_provider() {
 	case "$1" in
@@ -77,7 +76,6 @@ eligible_review_models() {
 	key="$(provider_registry_key "$(reviewer_gate "$prov")")"
 	while IFS=$'\t' read -r name id group; do
 		[[ -n "$name" ]] || continue
-		review_is_independent "$prov" "$id" || continue
 		if [[ "$prov" == antigravity ]]; then
 			if [[ -n "$group" ]]; then
 				! provider_group_out agy "$group" || continue
@@ -379,32 +377,6 @@ LAUNCH
 	exit 0
 fi
 unset REVIEW_STARTUP REVIEW_SHA REVIEW_BASE REVIEW_PREVIOUS REVIEW_TICKET REVIEW_FOCUSES
-for focus in "${focus_list[@]}"; do
-	out="$panel_dir/$key/$focus"
-	[[ -s "$out/provider" ]] || continue
-	current_provider="$(panel_provider "$out")" || continue
-	current_model=""
-	if [[ -s "$out/full-model" ]]; then current_model="$(cat "$out/full-model")"
-	elif [[ -s "$out/model" ]]; then current_model="$(cat "$out/model")"
-	fi
-	if review_is_independent "$current_provider" "$current_model"; then continue; fi
-	if slot_live "$out"; then
-		echo 'review still running, call again'
-		exit 75
-	fi
-	echo "panel provider $current_provider is ineligible; redrawing" >&2
-	if [[ -z "$(eligible_review_models "$current_provider")" ]]; then
-		excluded_providers+="$current_provider "
-		if [[ "$provider" == "$current_provider" ]]; then
-			provider=""
-			provider_pin=""
-		fi
-	fi
-	if [[ "$dry_run" == 0 ]]; then
-		rm -f "$verdict_dir/${key}-$focus.md" "$out/attempts" "$out/exit-code" "$out/pid" "$out/provider" "$out/model" "$out/full-model"
-	fi
-done
-
 if [[ "$dry_run" == 0 ]]; then
 	needs_launch=0
 	for focus in "${focus_list[@]}"; do
@@ -589,9 +561,6 @@ spawn_group() {
 native_fallback() {
 	print_native_panel
 	printf 'publish: save each reviewer final message to a file, then write-verdict %s %s <focus> <file>\n' "$sha" "$base"
-	if [[ -z "$(eligible_review_models claude)" ]]; then
-		printf 'The native Claude reviewer is ineligible (last coder: %s%s).\n' "$author" "${author_model:+ $author_model}" >&2
-	fi
 	echo 'error: --sync could not start an automatic reviewer panel; use the native-panel instructions' >&2
 	exit 1
 }

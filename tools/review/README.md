@@ -29,5 +29,3 @@ The other commands print usage when given invalid arguments.
 - `AGENT_REVIEW_ADVISORY_FOCUSES` holds space-separated focus names that
   `review-mark` treats as advisory. The panel still waits for their verdicts.
   `code` is always required when the repository derives it.
-- `AGENT_AUTHOR` and `AGENT_AUTHOR_MODEL` identify the last coder for reviewer
-  selection. The launcher can also read the checkout's shared run record.

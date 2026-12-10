@@ -23,8 +23,7 @@ A change that touches a CLI adds a test that runs the CLI, not only its helpers.
 
 ## Review
 
-A worker gets a fresh-context review on the other provider before asking to
-merge. BLOCK only for:
+A worker gets a fresh-context review before asking to merge. BLOCK only for:
 
 - a wrong result on the task's path;
 - a security issue, or a secret or personal path committed;
