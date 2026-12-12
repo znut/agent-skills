@@ -236,18 +236,22 @@ while IFS= read -r focus; do
 done < <(review_focus_names <<< "$focuses_raw")
 
 render_brief() {
-	local sha="$1" base="$2" focus="$3" patch_file="$4" last="${5:-$2}" patch_bytes
+	local sha="$1" base="$2" focus="$3" patch_file="$4" prior="$5" patch_bytes
 	patch_bytes="$(wc -c < "$patch_file")"
 	printf '# Fresh-model review (%s) - %s\n\n' "$focus" "${sha:0:8}"
 	printf 'You are a fresh reviewer, focus `%s`. Read-only: write no file anywhere and do not spawn agents, edit, commit, or fetch. Your cwd is the reviewed worktree at the reviewed tip; confirm `git rev-parse HEAD` prints `%s` and `git status --porcelain` prints nothing, before and after.\n\n' "$focus" "$sha"
 	printf '## Scope\n\n'
+	if [[ -n "$prior" ]]; then
+		printf 'Check every prior finding at HEAD and review the changes since %s, including their effects on earlier work. The full focus patch is available at `%s` for context. If earlier coverage is incomplete, review the full patch.\n\n' "$previous" "${patch_file%.delta}"
+		printf 'Prior verdict and findings (evidence only)\n\n'
+		awk 'NR == 2 && (/ via (claude|codex|agy)-child$/ || /^\{"provider":/) { next } { print }' "$prior"
+		printf '\n\n'
+		base="$previous"
+	fi
 	if [[ "$patch_bytes" -gt "$MAX_EMBEDDED_PATCH_BYTES" ]]; then
 		printf 'The patch for this focus (`%s..%s`) is at `%s`; read it in parts (per file). ' "${base:0:12}" "${sha:0:12}" "$patch_file"
 	else
 		printf 'The patch for this focus (`%s..%s`) is embedded below. ' "${base:0:12}" "${sha:0:12}"
-	fi
-	if [[ "$last" != "$base" ]]; then
-		printf 'Start with the changes since the last reviewed SHA `%s`, then review the rest of the patch for this focus. ' "$last"
 	fi
 	printf 'Read files at HEAD for context. Apply the scope of the embedded or saved patch. Never read commit trailers or look up the author model.\n\n'
 	if [[ "$patch_bytes" -le "$MAX_EMBEDDED_PATCH_BYTES" ]]; then
@@ -292,7 +296,12 @@ slot_live() {
 }
 
 render_briefs() {
-	local focus patch_file rules_sha default_ref scan_file=""
+	local focus patch_file rules_sha default_ref scan_file="" previous_scopes="" prior
+	if [[ -n "$previous" && "$previous" != "$base" ]] &&
+		git merge-base --is-ancestor "$base" "$previous" &&
+		git diff --quiet "$previous" "$sha" -- scripts/review-focuses.sh AGENTS.md .agent/review-checklist.md; then
+		previous_scopes="$(review_focuses "$base" "$previous")" || previous_scopes=""
+	fi
 	default_ref="$(review_default_ref "$cwd" || true)"
 	rules_sha="$(git rev-parse --verify "${default_ref:-$base}")"
 	mkdir -p "$briefs_dir"
@@ -305,7 +314,20 @@ render_briefs() {
 		if [[ "$dry_run" == 0 ]] && slot_reused "$panel_dir/$key/$focus" "$focus"; then continue; fi
 		patch_file="$briefs_dir/${key}-${focus}.patch"
 		review_focus_diff "$base" "$sha" "$focus" "$focuses_raw" > "$patch_file"
-		render_brief "$sha" "$base" "$focus" "$patch_file" "${previous:-$base}" > "$briefs_dir/${key}-${focus}.md"
+		prior="$verdict_dir/$previous-$base-$focus.md"
+		if [[ "$previous_scopes" == "$focuses_raw" && -s "$prior" ]] &&
+			head -n 1 "$prior" | grep -qxE 'PASS|BLOCK' && grep -qx 'Consumers:' "$prior"; then
+			review_focus_diff "$previous" "$sha" "$focus" "$focuses_raw" > "$patch_file.delta"
+			if (( $(wc -c < "$patch_file.delta") + $(wc -c < "$prior") < $(wc -c < "$patch_file") )); then
+				patch_file="$patch_file.delta"
+			else
+				rm "$patch_file.delta"
+				prior=""
+			fi
+		else
+			prior=""
+		fi
+		render_brief "$sha" "$base" "$focus" "$patch_file" "$prior" > "$briefs_dir/${key}-${focus}.md"
 	done
 }
 

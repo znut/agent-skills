@@ -587,6 +587,54 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(rows(w.state).filter((row) => row.kind === "review")).toHaveLength(1);
 	});
 
+	test("retry briefs use the delta only after a valid verdict for the same base and focus", () => {
+		const w = world();
+		w.fake("claude", "exit 1");
+		const base = git(w.repo, "rev-parse", "HEAD");
+		git(w.repo, "switch", "-c", "feat/retry");
+		git(w.repo, "commit", "--allow-empty", "-m", "other base");
+		const otherBase = git(w.repo, "rev-parse", "HEAD");
+		fs.writeFileSync(path.join(w.repo, "large.txt"), "already reviewed\n".repeat(400));
+		git(w.repo, "add", "large.txt");
+		git(w.repo, "commit", "-m", "initial patch");
+		const prior = git(w.repo, "rev-parse", "HEAD");
+		fs.writeFileSync(path.join(w.repo, "a.txt"), "new change\n");
+		git(w.repo, "commit", "-am", "revision");
+		const head = git(w.repo, "rev-parse", "HEAD");
+		const brief = (target = base) => {
+			const r = w.run("../review/spawn-reviewer.sh", [
+				"--dry-run", "--sync", "--cwd", ".", "--provider", "claude", "--sha", head,
+				"--base", target, "--previous-reviewed-sha", prior,
+			]);
+			if (r.status !== 0) throw new Error(r.stderr);
+			const key = `${head}-${target}-code.md`;
+			const text = fs.readFileSync(path.join(w.repo, ".git/.review-briefs", key), "utf8");
+			expect(text).toContain(`.review-verdicts/${key}`);
+			expect(text).toContain("+new change");
+			return text;
+		};
+		const dir = path.join(w.repo, ".git/.review-verdicts");
+		fs.mkdirSync(dir, { recursive: true });
+		const file = path.join(dir, `${prior}-${base}-code.md`);
+		fs.writeFileSync(path.join(dir, `${prior}-${base}-writing.md`), "PASS\nConsumers:\n- none\n");
+		expect(brief()).toContain("+already reviewed");
+		fs.writeFileSync(file, "PASS\nmissing consumers\n");
+		expect(brief()).toContain("+already reviewed");
+		for (const [verdict, provenance] of [
+			["PASS", '{"provider":"anthropic","model":"private-model","session_id":"private-run"}'],
+			["BLOCK", "claude/private-model via claude-child"],
+		]) {
+			const finding = verdict === "BLOCK" ? "a.txt:1: wrong value\n" : "";
+			fs.writeFileSync(file, `${verdict}\n${provenance}\nConsumers:\n- prior reader\n${finding}`);
+			const retry = brief();
+			expect(retry).not.toContain("+already reviewed");
+			expect(retry).toContain("prior reader");
+			if (finding) expect(retry).toContain("wrong value");
+			expect(retry).not.toContain("private-model");
+		}
+		expect(brief(otherBase)).toContain("+already reviewed");
+	});
+
 	test("filters a named focus by its pathspecs and marks only after its PASS", () => {
 		const w = world();
 		const base = git(w.repo, "rev-parse", "HEAD");
