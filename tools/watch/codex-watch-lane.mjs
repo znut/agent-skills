@@ -287,7 +287,7 @@ try {
 			name: toolName,
 			arguments: {
 				threadId,
-				prompt: `${role} monitor event: ${event}. Read the local status or inbox, assess the event, and continue the current task. Sweep the event before rearming the single-shot monitor.`,
+				prompt: event,
 			},
 			_meta: { "openai/threadId": threadId },
 		})
