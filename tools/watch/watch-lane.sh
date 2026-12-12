@@ -91,24 +91,10 @@ self_ids_file="$AGENT_SELF_EVENTS_DIR/$role.ids"
 
 bot_login="${AGENT_WATCH_LANE_BOT_LOGIN:-$(git config user.name 2>/dev/null || true)}"
 
-self_swallow_ids() {
-	local new_lines="$1"
-	[ -n "$self_ids_file" ] && [ -f "$self_ids_file" ] || return 1
-
-	local -a ids=()
-	local line id
-	while IFS= read -r line; do
-		[ -n "$line" ] || continue
-		id=$(printf '%s' "$line" | jq -r '.id // empty' 2>/dev/null)
-		[ -n "$id" ] || return 1
-		ids+=("$id")
-	done <<< "$new_lines"
-	[ "${#ids[@]}" -gt 0 ] || return 1
-
-	for id in "${ids[@]}"; do
-		grep -Fxq -- "$id" "$self_ids_file" || return 1
-	done
-	printf '%s\n' "${ids[@]}"
+# Ids in a batch that this session's own bgh calls created.
+self_ids_in() {
+	[ -n "$self_ids_file" ] && [ -s "$self_ids_file" ] || return 0
+	jq -Rr 'fromjson? | .id // empty' <<< "$1" 2>/dev/null | grep -Fxf "$self_ids_file" || true
 }
 
 all_bot_comments() {
@@ -324,10 +310,13 @@ while true; do
 			[ "$total" -gt "$prev" ] || continue
 			new_lines=$(tail -n +"$((prev + 1))" "$log")
 			echo "$total" > "$cursor_dir/$kind-$n"
-			matched=$(self_swallow_ids "$new_lines") && {
-				prune_ids "$self_ids_file" <<< "$matched"
-				continue
-			}
+			own=$(self_ids_in "$new_lines")
+			if [ -n "$own" ]; then
+				# Drop only the session's own comments: a batch that mixed one with other events used to pass whole.
+				new_lines=$(jq -Rr --arg own "$own" '. as $raw | (fromjson? // {}) as $e | select(($own | split("\n") | index(($e.id // "") | tostring)) | not) | $raw' <<< "$new_lines")
+				prune_ids "$self_ids_file" <<< "$own"
+				[ -n "$new_lines" ] || continue
+			fi
 			all_bot_comments "$new_lines" && continue
 			if ! out=$(event_lines timeline "$kind" "$n" "$cursor_dir/codex-$n" <<< "$new_lines"); then
 				echo "$prev" > "$cursor_dir/$kind-$n"
