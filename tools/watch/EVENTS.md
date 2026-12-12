@@ -33,7 +33,7 @@ One event per line: `<source>:<id> <event> [details]`.
 | `release:47303279593 regression failed ["DIFF orders list: [200]"]` | Release run failed: the failed job and the module's reason. A run that ends otherwise says its conclusion (`cancelled`). Platform lane only |
 | `release:alpha promoted 6c217d2d1` | A SHA newly deployed on targets pinned to that channel; or a promotion on the gate channel. One line per SHA. Platform lane only |
 | `release:rc red ["reason"]` | The gate channel's newest verdict turned red, with its first reason. Platform lane only |
-| `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. Platform lane only |
+| `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. Platform and QA lanes only |
 | `ci:<type> <branch> run 47368239901` | Platform-lane CI log events |
 | `bus:pm-cc-product 20261205-x.md "subject"` | Inbox note from the sender in `from:`; the inbox dir is the role's own. Notes the boot report already listed never fire |
 | `keep-warm 2/8: just end turn` | Cache refresh while idle |

@@ -252,6 +252,8 @@ export function ciLogLines(lane: string, input: string): string[] {
 			out.push(`main:red${sha}${detail || (event.workflow ? ` [${quote(event.workflow)}]` : "")}`)
 		} else if (event.type === "main-green") out.push(`main:green${sha}`)
 		else if (lane === "platform" && RELEASE_TYPES.has(event.type ?? "")) out.push(releaseLine(event))
+		// QA retests on each deploy, so it reads the same deploy line platform does.
+		else if (lane === "qa" && event.type === "deploy-live") out.push(releaseLine(event))
 		else if (lane === "platform" && event.type && event.type !== "host-strain") {
 			out.push(`ci:${event.type} ${event.branch ?? "?"} run ${event.run ?? "?"}`)
 		}
