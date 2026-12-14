@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -193,6 +193,39 @@ test("red routing prefers the branch owner, then latest owned merge in the affec
 		expect(w.lines(PLATFORM)).toBe('main:red aaaaaaaaa [Checks "killed at the step time limit (exit 124)"]\nrelease:2 release failed\nrelease:rc red ["The self-hosted runner lost communication with the server"]\n')
 		expect(w.lines(QA)).toBe("")
 		expect(w.calls().filter(call => call.includes("runs/2/jobs"))).toHaveLength(1)
+	} finally {
+		w.close()
+	}
+})
+
+test("touching done again reports no second completion until the worker has a new start-epoch", () => {
+	const w = fixture()
+	try {
+		w.poll()
+		const record = join(w.env.AGENT_RUNTIME_DIR, "run-records", "chart")
+		mkdirSync(record, { recursive: true })
+		writeFileSync(join(record, "role"), PLATFORM)
+		writeFileSync(join(record, "agent"), "worker")
+		writeFileSync(join(record, "exit-code"), "0")
+		writeFileSync(join(record, "last-message"), "status: pass\n")
+		const start = join(record, "start-epoch")
+		const done = join(record, "done")
+		writeFileSync(start, "100\n")
+		writeFileSync(done, "")
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("worker:chart done\n")
+
+		const later = new Date(Date.now() + 60_000)
+		utimesSync(done, later, later)
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("worker:chart done\n")
+
+		rmSync(done)
+		writeFileSync(start, "200\n")
+		writeFileSync(done, "")
+		w.poll()
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("worker:chart done\nworker:chart done\n")
 	} finally {
 		w.close()
 	}

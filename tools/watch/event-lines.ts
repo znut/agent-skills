@@ -474,14 +474,19 @@ export function workerLines(
 		}
 		if (!agent || agent === "reviewer") continue
 		const waitFile = join(cursorDir, `worker-wait-${task}`)
-		const doneMarker = join(record, "done")
-		const done = mtime(doneMarker)
+		const done = statSync(join(record, "done"), { throwIfNoEntry: false })
 		if (done) {
 			const cursor = join(cursorDir, `worker-done-${task}`)
-			if (done > baseline && done > mtime(cursor) && !(role.startsWith("pm-cc-") && native)) {
+			const start = join(record, "start-epoch")
+			const epoch = read(start).trim()
+			const reported = read(cursor)
+			const fresh = epoch && reported
+				? epoch !== reported
+				: (mtime(start) || done.birthtimeMs || done.mtimeMs) > mtime(cursor)
+			if (done.mtimeMs > baseline && fresh && !(role.startsWith("pm-cc-") && native)) {
 				rmSync(waitFile, { force: true })
 				emit(role, ...completionLines(task, record, waitFile))
-				writeFileSync(cursor, "")
+				writeFileSync(cursor, epoch)
 			}
 			if (existsSync(waitFile) && pollWaits) {
 				polled = true
