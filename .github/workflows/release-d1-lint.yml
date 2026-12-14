@@ -1,0 +1,41 @@
+name: Release d1-lint
+
+on:
+  push:
+    tags: ["d1-lint-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Run d1-lint tests
+        run: bun test tools/d1-lint/
+
+      - name: Pack tarball and verify version matches tag
+        working-directory: tools/d1-lint
+        run: |
+          version=$(bun -e 'console.log(require("./package.json").version)')
+          if [[ "${GITHUB_REF_NAME}" == d1-lint-v* && "${GITHUB_REF_NAME}" != "d1-lint-v${version}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+          bun pm pack --destination /tmp/d1-lint-dist
+          echo "TAG=d1-lint-v${version}" >> "$GITHUB_ENV"
+          echo "TARBALL=/tmp/d1-lint-dist/d1-lint-${version}.tgz" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$TARBALL" --clobber
+          else
+            gh release create "$TAG" "$TARBALL" --title "$TAG" --generate-notes
+          fi

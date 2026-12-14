@@ -33,10 +33,16 @@ Intercepts `D1Database.prepare()` during tests (Miniflare / `@cloudflare/vitest-
 
 ## Quick start
 
+### Install (zero auth, public GitHub release tarball)
+
+```sh
+bun add -d https://github.com/znut/agent-skills/releases/download/d1-lint-v0.1.0/d1-lint-0.1.0.tgz
+```
+
 ### ESLint (flat config)
 
 ```js
-import d1 from "./path/to/tools/d1-lint/src/index.mjs"
+import d1 from "d1-lint/eslint"
 
 export default [d1.configs.recommended]
 ```
@@ -45,7 +51,7 @@ export default [d1.configs.recommended]
 
 ```json
 {
-  "jsPlugins": ["./path/to/tools/d1-lint/src/index.mjs"],
+  "jsPlugins": ["d1-lint/oxlint"],
   "rules": {
     "d1/no-unbounded-binds": "error",
     "d1/no-unbounded-like": "error",
@@ -64,7 +70,7 @@ export default [d1.configs.recommended]
 
 ```ts
 // test/d1-setup.ts
-import { createVitestD1Setup } from "./path/to/tools/d1-lint/src/plan/recorder.mjs"
+import { createVitestD1Setup } from "d1-lint/vitest/recorder"
 
 await createVitestD1Setup({ bindings: ["DB"] })()
 ```
@@ -74,7 +80,7 @@ await createVitestD1Setup({ bindings: ["DB"] })()
 export default {
   test: {
     setupFiles: ["./test/d1-setup.ts"],
-    reporters: ["default", "./path/to/tools/d1-lint/src/plan/reporter.mjs"],
+    reporters: ["default", "d1-lint/vitest/reporter"],
   },
 }
 ```
