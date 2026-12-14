@@ -1,0 +1,24 @@
+{
+	"name": "d1-lint",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Zero-dependency static lint rules (ESLint & Oxlint) and runtime EXPLAIN QUERY PLAN ratchet for Cloudflare Workers + D1.",
+	"exports": {
+		".": "./src/index.mjs",
+		"./eslint": "./src/index.mjs",
+		"./oxlint": "./src/index.mjs",
+		"./plan": "./src/plan/analyze.mjs",
+		"./vitest/recorder": "./src/plan/recorder.mjs",
+		"./vitest/reporter": "./src/plan/reporter.mjs",
+		"./helpers": "./src/helpers.mjs"
+	},
+	"peerDependencies": {
+		"eslint": ">=9",
+		"vitest": ">=3"
+	},
+	"peerDependenciesMeta": {
+		"eslint": { "optional": true },
+		"vitest": { "optional": true }
+	}
+}

@@ -26,6 +26,8 @@ tools/
                               (worker-draw/README.md)
   plan/                       repo work plan on local SQLite or a D1 Worker; CLI, web UI, GitHub issue import
                               (plan/README.md)
+  d1-lint/                    zero-dep Cloudflare D1 static lint (ESLint/Oxlint) + EXPLAIN QUERY PLAN ratchet
+                              (d1-lint/README.md)
   launchers/                  worker launchers: spawn-worker, codex/agy/claude-child, model-runs,
                               worktree-create, cleanup-worktrees, heavy-slot (launchers/README.md)
   worktree-hook/              WorktreeCreate hook: agent worktrees outside the repo
