@@ -153,6 +153,7 @@ function codexFinding(event: TimelineEvent): string {
 const NOT_FOR_PM = new Set(["checks-success", "checks-failure", "checks-cancelled", "ready-stale"])
 
 const quoteTarget = (body: string): ReplyTarget => ({ quote: cap(body.split("\n")[0].trim(), REASON_CHARS) })
+const reviewKey = (actor: string, body: string) => `${actor.replace(/\[bot\]$/, "")}\n${body}`
 const threadTarget = (event: TimelineEvent): ReplyTarget =>
 	typeof event.id === "number" ? { thread: event.inReplyToId ?? event.id } : quoteTarget(clean(event.body))
 
@@ -185,8 +186,9 @@ export function timelineLines(source: string, number: string, events: TimelineEv
 		const body = clean(event.body)
 		const text = body ? ` [${quote(cap(body, COMMENT_CHARS))}]` : ""
 		const comment = () => {
-			if (said.has(`${actor}\n${body}`)) return
-			said.add(`${actor}\n${body}`)
+			const key = reviewKey(actor, body)
+			if (said.has(key)) return
+			said.add(key)
 			push(`${id} ${actor} comments${text}`, [quoteTarget(body)])
 		}
 		if (event.type === "commented") {
@@ -208,8 +210,10 @@ export function timelineLines(source: string, number: string, events: TimelineEv
 			if (body) comment()
 		} else if (event.type === "approved") {
 			if (body) comment()
-		} else if (event.type === "changes-requested") push(`${id} ${actor} requests-changes${text}`, body ? [quoteTarget(body)] : [])
-		else out.push(`${id} ${event.type}${event.sha ? ` ${sha9(event.sha)}` : ""}`)
+		} else if (event.type === "changes-requested") {
+			if (body) said.add(reviewKey(actor, body))
+			push(`${id} ${actor} requests-changes${text}`, body ? [quoteTarget(body)] : [])
+		} else out.push(`${id} ${event.type}${event.sha ? ` ${sha9(event.sha)}` : ""}`)
 	}
 	flush()
 	return capSources(out)

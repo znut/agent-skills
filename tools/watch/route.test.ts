@@ -473,3 +473,25 @@ test("bgh writes suppress only the acting subscriber's matching events", () => {
 		w.close()
 	}
 })
+
+test("a review GraphQL and REST both report is one line, whatever the bot login spelling", () => {
+	const w = fixture()
+	try {
+		w.poll()
+		const body = "Routine PR: CI and PR shape passed on this head."
+		const at = new Date().toISOString()
+		writeFileSync(join(w.status, "pr-10144.json"), JSON.stringify({ number: 10144, state: "OPEN", isDraft: false, branch: "feat/gate", labels: ["lane:portal"] }))
+		writeFileSync(join(w.logs, "pr-10144.log"), jsonl(
+			{ at, type: "approved", actor: "ez-opd-auto", body },
+			{ at, type: "commented", id: 4144, actor: "ez-opd-auto[bot]", kind: "review", body },
+			{ at, type: "changes-requested", actor: "reviewer", body: "revise" },
+			{ at, type: "commented", id: 4145, actor: "reviewer", kind: "review", body: "revise" },
+		))
+		w.poll()
+		expect(w.lines(PLATFORM).replace(/\t.*$/gm, "")).toBe(
+			`pr:10144 ez-opd-auto comments [${JSON.stringify(body)}]\npr:10144 reviewer requests-changes ["revise"]\n`,
+		)
+	} finally {
+		w.close()
+	}
+})
