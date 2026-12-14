@@ -177,7 +177,7 @@ run() {
 		acquire_draw_lock
 		register_worker_out "$out"
 		worker_capacity "$AGY_PROVIDER" "$owner"
-		require_free_record "$out"
+		child_dispatch_admission "$out"
 		if [[ "$busy" == "$AGY_PROVIDER "* && -n "$no_queue" ]]; then
 			echo "$busy"
 			return 3

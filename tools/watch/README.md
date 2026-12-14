@@ -1,31 +1,34 @@
 # Lane watcher
 
-Run from the checkout being watched. Install the commands with
-`bash tools/launchers/install.sh` in the permanent agent-skills clone.
+The [launchd poller](../README.md#install) watches GitHub, workers and role
+inboxes for the machine. Use the poller's project directory as the
+[shared state directory](../README.md#state-directory). A symlink to the
+same directory works. The first poll skips existing GitHub history.
 
-Invoke the watcher without arguments for usage. It prints one batch of
-[event lines](EVENTS.md) and exits; handle the batch before re-arming.
-
-In Claude Code PM sessions, [fyi](../../plugins/fyi/README.md)
-runs this command and re-arms after each wake turn.
-
-Run `codex-watch-lane` with the Codex app’s Node binary.
-
-Both commands use the [shared state directory](../README.md#state-directory)
-and [worker runtime](../worker-draw/README.md#env). The Bash cursors default to
-`watch-lane-cursors/<role>` in the state directory.
+Install the [launchers](../launchers/README.md#install) from the permanent
+checkout. Run `watch-lane` without arguments for reader usage.
+[Claude Code fyi](../../plugins/fyi/README.md) and
+[Pi](../../pi/extensions/pr-watch/README.md) deliver the role's unread
+[event lines](EVENTS.md) automatically. Codex uses the reader command
+printed at boot. Handle the batch before re-arming it. Readers resume at
+the role's saved position, including across session restarts.
 
 ## Role names
 
 Name PM sessions `pm-<harness>-<lane>`. Use the short harness name
 (`cc`, `pi`, `cd`, `op`, or `ag`) and the assigned lane.
 
-| Optional variable | Purpose |
-| --- | --- |
-| `AGENT_WATCH_LANE_MAX_WAIT` | Shorten the wait in seconds for smoke tests. |
-| `AGENT_WATCH_LANE_CURSOR_DIR` | Absolute cursor directory override for the Bash watcher. Codex sets a thread-specific path. |
-| `AGENT_WATCH_LANE_BOT_LOGIN` | GitHub login for filtering bot comments. Defaults to the configured Git name for the Bash watcher. Codex resolves the clone's bot from `bgh` if configured. |
-| `AGENT_WATCH_LANE_CC_PLUGIN` | The Claude Code plugin sets this to `1` to leave native subagent completions to Claude Code. |
+## Routing
+
+Each PR reaches every role subscribed to any of its lane labels once.
+Workers report to the dispatching PM. A main or release failure goes to
+the PM who dispatched the merged branch. Without a matching record, the
+subscriber with the latest owned merge in an affected lane takes it.
+Ties without any merge history use role name order. Platform takes
+unmatched failures, step time limits with exit 124 and runner faults.
+
+Platform receives deploys. The QA role `pm-cd-qa` receives only demo
+deploys and its own inbox, regardless of its lane subscriptions.
 
 ## Role inboxes
 

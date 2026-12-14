@@ -48,7 +48,7 @@ process.stdin.on("end", () => {
 
 cat >&2 <<'EOF2'
 monitor-loop-guard: loop-wrapped watch-lane.sh denied. Arm ONE persistent Monitor
-running SINGLE-SHOT `watch-lane <role> [pr#...]`; it ends on the
+running SINGLE-SHOT `watch-lane <role>`; it ends on the
 fire. Sweep/archive the inbox FIRST, then re-arm a fresh Monitor.
 EOF2
 exit 2

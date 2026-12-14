@@ -30,7 +30,7 @@ process.stdin.on("end", () => {
 	const ti = j.tool_input || {};
 	const isBg = ti.run_in_background === true;
 	const cmd = String(ti.command || "").trim();
-	const isWatchLane = /^(?:(?:bash|sh)\s+scripts\/watch-lane\.sh|watch-lane)(\s+[A-Za-z0-9_-]+)*\s*$/.test(cmd);
+	const isWatchLane = /^(?:(?:bash|sh)\s+scripts\/watch-lane\.sh|watch-lane)\s+pm-[a-z0-9]+-[a-z0-9]+\s*$/.test(cmd);
 	const cls = isBg ? (isWatchLane ? "watch-lane" : "true") : "false";
 	process.stdout.write(cls + "\n" + String(j.cwd || ""));
 });
@@ -48,6 +48,6 @@ in_linked_worktree "$call_cwd" || allow
 cat >&2 <<'EOF2'
 worker-bg-guard: background runs are denied in a pipeline worktree.
 Run it in the foreground with a 600000 ms timeout.
-Exception: watch-lane <role> [pr#...].
+Exception: watch-lane <role>.
 EOF2
 exit 2

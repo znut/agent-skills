@@ -19,8 +19,10 @@ Run the [hook installer](../../tools/hooks/README.md) from that same clone to
 remove the old Claude Code Stop guard. Start a fresh Claude Code session
 and run `/pm-v2 platform` or `/pm-v2 product`.
 
-`/fyi` toggles the lane's watcher and keep-warm, for a session you wrap at
-night and `--continue` in the morning.
+`/fyi` toggles this session’s local reader and keep-warm. The
+[machine watcher](../../tools/watch/README.md) continues to collect
+events while the reader is off. Re-enabling it resumes at this role’s
+saved position.
 
 Native Claude subagents report their completion through Claude Code's own
 notice; the watcher reports every other child, and a native draw that never

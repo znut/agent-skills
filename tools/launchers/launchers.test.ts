@@ -230,6 +230,73 @@ describe("spawn-worker", () => {
 		}
 	});
 
+	test("queues repeated tickets and explicit predecessors until their PRs are terminal", async () => {
+		const w = world();
+		const records = path.join(w.runtime, "run-records");
+		const status = path.join(w.state, "gh-status", "status");
+		fs.mkdirSync(status, { recursive: true });
+		w.fake("sleep", 'if [ "$1" = 15 ]; then exec /bin/sleep 0.1; fi; exec /bin/sleep "$@"');
+		w.fake("codex", `case "$*" in
+  "login status") exit 0 ;;
+  *"mcp list --json"*) echo '[]'; exit 0 ;;
+esac
+cat >/dev/null
+task=$(basename "$PWD")
+while [ ! -f "$AGENT_STATE_DIR/finish-$task" ]; do /bin/sleep 0.05; done
+echo '{"type":"thread.started","thread_id":"fixture"}'`);
+		const out = (task: string) => path.join(records, task);
+		const file = (task: string, name: string) => fs.existsSync(path.join(out(task), name));
+		const waitForStart = async (task: string) => {
+			for (let i = 0; i < 150 && !file(task, "start-epoch"); i++) await Bun.sleep(50);
+			expect(file(task, "start-epoch")).toBe(true);
+		};
+		const finish = async (task: string) => {
+			fs.writeFileSync(path.join(w.state, `finish-${task}`), "");
+			await finished(out(task));
+			expect(file(task, "done")).toBe(true);
+		};
+		const snapshot = (number: number, task: string, state: string, updatedAt = new Date().toISOString().replace(/\.\d+Z$/, "Z")) => {
+			const target = path.join(status, `pr-${number}.json`);
+			fs.writeFileSync(`${target}.tmp`, JSON.stringify({ number, state, branch: `feat/${task}`, updatedAt }));
+			fs.renameSync(`${target}.tmp`, target);
+		};
+		const dispatch = (task: string, ticket: number, ...extra: string[]) => {
+			const prompt = path.join(w.root, `${task}.md`);
+			fs.writeFileSync(prompt, `Work on #${ticket}, lane platform. Worktree ${w.worktrees}/${task}, detached at origin/main abc123; branch feat/${task}. Follow AGENTS.md.\n`);
+			const r = w.run("spawn-worker.sh", ["--task", task, "--class", "docs", "--size", "s",
+				"--agent", "worker-low", "--gpt", oaiModel, "--prompt-file", prompt, ...extra]);
+			expect(r.stderr).not.toContain("error:");
+			expect(r.status).toBe(0);
+			return r.stdout.trim();
+		};
+		try {
+			snapshot(11, "first", "MERGED", "2020-01-01T00:00:00Z");
+			expect(dispatch("first", 12)).not.toEndWith("queued");
+			await waitForStart("first");
+			expect(dispatch("second", 12)).toEndWith("queued");
+			expect(dispatch("third", 13, "--after", "second")).toEndWith("queued");
+			await finish("first");
+			snapshot(21, "first", "OPEN");
+			await Bun.sleep(250);
+			expect(file("second", "start-epoch")).toBe(false);
+			expect(file("third", "start-epoch")).toBe(false);
+			snapshot(21, "first", "MERGED");
+			await waitForStart("second");
+			await finish("second");
+			expect(file("third", "start-epoch")).toBe(false);
+			snapshot(22, "second", "CLOSED");
+			await waitForStart("third");
+			await finish("third");
+		} finally {
+			for (const task of ["first", "second", "third"]) {
+				fs.writeFileSync(path.join(w.state, `finish-${task}`), "");
+				if (file(task, "queue-pid")) w.run("codex-child.sh", ["stop", out(task)]);
+				if (file(task, "pid")) await finished(out(task));
+			}
+			fs.rmSync(w.root, { recursive: true, force: true });
+		}
+	});
+
 	test("draws a cell and counts the running workers against the caps", () => {
 		const w = world();
 		w.fake("codex", "exit 1");

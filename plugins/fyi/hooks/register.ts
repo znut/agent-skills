@@ -62,10 +62,7 @@ type Lane = {
   stopped?: boolean
 }
 
-// A batch whose submit was refused and not yet retried, which /fyi off must not lose; watch-lane already advanced past it.
-let held: string | undefined
-
-async function deliver($: EngineInterface, active: Lane, text: string) {
+async function deliver($: EngineInterface, active: Lane, text: string, position: string) {
   while (!active.stopped) {
     const swept = new Promise<void>(complete => {
       active.wake = { text, complete }
@@ -73,32 +70,39 @@ async function deliver($: EngineInterface, active: Lane, text: string) {
     try {
       const result = await $.prompt.submit({ text })
       if (result.drop !== undefined) throw new Error(result.drop)
-      held = undefined
-      await swept
-      if (active.stopped) break
-      $.ui.log(`fyi: ${active.role} batch turn ended`, { to: 'debug' })
-      return
     } catch (error) {
       $.ui.log(`fyi: could not submit event: ${String(error)}`)
-      held = text
       await $.clock.sleep(RETRY_MS)
+      continue
     }
+    // A refused prompt stays unread across /fyi off and plugin reloads.
+    // Once accepted, retry only the position write, never the prompt.
+    do {
+      try {
+        const ack = await $.process.run(['watch-lane', active.role, '--ack', position], {
+          cwd: active.cwd, env: active.env, timeoutMs: 10_000,
+        })
+        if (ack.exitCode !== 0) throw new Error(ack.stderr)
+        break
+      } catch (error) {
+        $.ui.log(`fyi: could not save event position: ${String(error)}`)
+        await $.clock.sleep(RETRY_MS)
+      }
+    } while (!active.stopped)
+    await swept
+    if (active.stopped) break
+    $.ui.log(`fyi: ${active.role} batch turn ended`, { to: 'debug' })
+    return
   }
   $.ui.log(`fyi: ${active.role} stopped before the batch turn ended`)
 }
 
 async function watch($: EngineInterface, active: Lane, replies: Replies) {
-  const { role, cwd } = active
-  const env = { ...active.env, AGENT_WATCH_LANE_CC_PLUGIN: '1' }
-  if (held && !active.stopped) {
-    const text = held
-    held = undefined
-    await deliver($, active, text)
-  }
+  const { role, cwd, env } = active
   while (!active.stopped) {
     try {
       let stdout = ''
-      active.watcher = $.process.spawn({ argv: ['watch-lane', role], cwd, env })
+      active.watcher = $.process.spawn({ argv: ['watch-lane', role, '--peek'], cwd, env })
       for await (const piece of active.watcher) {
         if (piece.stream === 'stdout') stdout += piece.text
       }
@@ -106,9 +110,11 @@ async function watch($: EngineInterface, active: Lane, replies: Replies) {
       const lines = stdout.trim()
       if (lines.startsWith('timeout:')) continue
       if (lines) {
-        const marked = mark(lines, replies, cwd)
+        const { text, position } = JSON.parse(lines)
+        if (!/^\d+:\d+$/.test(position)) throw new Error('Invalid event position')
+        const marked = mark(text.trimEnd(), replies, cwd)
         await $.state.set(REPLIES, replies)
-        await deliver($, active, marked)
+        await deliver($, active, marked, position)
         continue
       }
       $.ui.log(`fyi: watch-lane ${role} exited without an event, retrying in 60s`)
@@ -188,8 +194,8 @@ export const register: Register = on => {
       if (!lane) return { text: booted ? 'fyi is already off.' : USAGE }
       const { role, cwd } = lane
       stop(lane)
-      lane = undefined
       booted = { role, cwd }
+      lane = undefined
       await $.state.set(LANE, { role, cwd, off: true })
       return { text: `fyi off: watcher and keep-warm for ${role} stopped.` }
     }
@@ -275,7 +281,7 @@ export const register: Register = on => {
     const { value: keptReplies } = await $.state.get(REPLIES)
     if (keptReplies) replies = keptReplies
     const sessionId = await $.session.id()
-    if (kept && !lane && !booted) {
+    if (kept && LANE_ROLE.test(kept.role) && !lane && !booted) {
       booted = { role: kept.role, cwd: kept.cwd }
       if (!kept.off) {
         const active: Lane = { role: kept.role, cwd: kept.cwd, env: { CLAUDE_CODE_SESSION_ID: sessionId }, pings: 0 }

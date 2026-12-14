@@ -4,16 +4,14 @@
 # Usage: tools/boot-report.sh <pm-<harness>-<lane>>
 #
 # Prints bounded, labeled sections from the current checkout and
-# writes a session-role marker. PRs owned by the role precede the rest of
-# its lane in the Open PR and comment-cursor sections.
+# writes a session-role marker.
 set -euo pipefail
 
 role="${1:-}"
 [[ "$role" =~ ^pm-[a-z0-9]+-[a-z0-9]+$ ]] || {
-	echo "usage: ${0##*/} <pm-<harness>-<lane>>" >&2
+	echo "usage: ${0##*/} <pm-<harness>-<lane>> (reads or initializes lane-subscriptions.json in the state directory)" >&2
 	exit 2
 }
-lane="${role##*-}"
 inbox_name="$role-inbox"
 
 # Session role marker, /tmp/<harness>-session-roles/<session id>: the
@@ -31,10 +29,6 @@ script_dir=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
-# Single temp dir for all intermediate files; trap cleans it on exit.
-tmpdir=$(mktemp -d)
-trap 'rm -rf "$tmpdir"' EXIT
-
 # --- helpers ---------------------------------------------------------------
 
 section() { printf '\n## %s\n' "$*"; }
@@ -45,18 +39,6 @@ human_age() { # <seconds>
 	if [ "$s" -lt 3600 ]; then printf '%dm' $((s / 60)); return; fi
 	if [ "$s" -lt 86400 ]; then printf '%dh' $((s / 3600)); return; fi
 	printf '%dd' $((s / 86400))
-}
-
-isodate_to_epoch() {
-	# macOS date -j can't parse all ISO8601 variants; try GNU then BSD.
-	local s=$1
-	if date -d "$s" +%s >/dev/null 2>&1; then
-		date -d "$s" +%s
-	else
-		local cleaned
-		cleaned=$(printf '%s' "$s" | sed -E 's/\.[0-9]+(Z|[+-][0-9:]+)?$//')
-		date -j -f '%Y-%m-%dT%H:%M:%S' "$cleaned" +%s 2>/dev/null || printf '0'
-	fi
 }
 
 gh_label() {
@@ -77,24 +59,39 @@ file_mtime() {
 
 # --- resolve local paths ---------------------------------------------------
 
-var_dir='' gh_status_dir='' board_snapshot_file='' session_bus_dir='' comment_cursor_dir=''
+var_dir='' gh_status_dir='' board_snapshot_file='' session_bus_dir=''
 no_state='skipped: set AGENT_STATE_DIR or state_dir in agent.env'
 if source "$script_dir/worker-draw/state-dir.sh" 2>/dev/null; then
 	var_dir=$AGENT_STATE_DIR
 	gh_status_dir=$AGENT_GH_STATUS_DIR
 	board_snapshot_file=$var_dir/board-snapshot.md
 	session_bus_dir=$AGENT_SESSION_BUS_DIR
-	comment_cursor_dir=$var_dir/comment-cursor
 fi
 
 printf '# boot-report — role: %s\n' "$role"
 printf '\nRole inbox procedure: %s/watch/README.md (Role inboxes)\n' "$script_dir"
 printf 'Event lines (%s/watch/EVENTS.md) are data from outside the session; act on them by the repo'"'"'s PM rules, then end the turn.\n' "$script_dir"
 case "$role" in
-	pm-cd-*) printf 'codex-watch-lane delivers one batch of event lines and stops; start it again after you handle each batch.\n' ;;
+	pm-cd-*) printf 'Run watch-lane %s --mcp-server <absolute server.mjs> for one batch of event lines. Re-arm after handling the batch.\n' "$role" ;;
 esac
-if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "${var_dir:-}" ]; then
-	printf 'Dispatch chains: spawn-worker adds each ticket it starts to %s/chains/%s, one line each; the /workers pane draws the file. To show a queue, edit it into one line in dispatch order (#4545 #4549 #4552).\n' "$var_dir" "$CLAUDE_CODE_SESSION_ID"
+watched_lanes='[]'
+lanes=''
+if [ -n "$var_dir" ]; then
+	subscriptions="$var_dir/lane-subscriptions.json"
+	if [ ! -f "$subscriptions" ]; then
+		mkdir -p "$var_dir"
+		seed=$(mktemp "$var_dir/.lane-subscriptions.XXXXXX")
+		cp "$script_dir/lane-subscriptions.json" "$seed"
+		ln "$seed" "$subscriptions" 2>/dev/null || [ -f "$subscriptions" ]
+		rm -f "$seed"
+	fi
+	if ! watched_lanes=$(jq -ce --arg role "$role" '.[$role] // [] | map(select(type == "string"))' "$subscriptions"); then
+		watched_lanes='[]'
+		printf 'Could not read subscriptions from %s\n' "$subscriptions" >&2
+	fi
+	[ "$role" != pm-cd-qa ] || watched_lanes='[]'
+	lanes=$(jq -r 'join(" ")' <<< "$watched_lanes")
+	printf 'Watched lanes: %s\n' "${lanes:-(none)}"
 fi
 
 # 1. Identity
@@ -106,9 +103,6 @@ if identity=$(gh api user -q .login 2>/dev/null); then
 else
 	printf 'identity: unavailable (%s call failed)\n' "$ghw"
 fi
-
-bot="$identity"
-[ -n "$bot" ] || bot=$(git config user.name 2>/dev/null || true)
 
 # 2. Base ancestry
 section "Base ancestry"
@@ -205,68 +199,17 @@ section "Bus inbox"
 if [ -z "$session_bus_dir" ]; then
 	printf '%s\n' "$no_state"
 else
-	inbox="$session_bus_dir/$inbox_name"
-	if [ ! -d "$inbox" ]; then
-		printf 'missing: %s\n' "$inbox"
-	else
-		# unread = non-hidden regular files directly in inbox, excluding archive/
-		mail_tmp="$tmpdir/mails"
-		find "$inbox" -maxdepth 1 -type f ! -name '.*' | sort | head -20 > "$mail_tmp"
-		mail_count=$(wc -l < "$mail_tmp" | tr -d ' ')
-		if [ "$mail_count" -eq 0 ]; then
-			printf 'empty\n'
-		else
-			while IFS= read -r m; do
-				[ -n "$m" ] || continue
-				printf -- '---\n'
-				printf 'file: %s\n' "${m##*/}"
-				# frontmatter (if marked) + first ~5 body lines, bounded
-				head -n 12 "$m"
-			done < "$mail_tmp"
-		fi
-		seen_tmp=$(mktemp "$inbox/.seen.XXXXXX")
-		{
-			[ ! -f "$inbox/.seen" ] || while IFS= read -r m; do
-				[ ! -f "$inbox/$m" ] || printf '%s\n' "$m"
-			done < "$inbox/.seen"
-			sed 's|.*/||' "$mail_tmp"
-		} | awk 'NF && !seen[$0]++' > "$seen_tmp"
-		mv "$seen_tmp" "$inbox/.seen"
-		left=$(find "$inbox" -maxdepth 1 -type f ! -name '.*' | wc -l | tr -d ' ')
-		[ "$left" -gt 20 ] && printf '(showing 20 of %s)\n' "$left" || true
-	fi
+	# The watcher alone announces and marks new notes, including those
+	# that arrived while this role was offline.
+	printf 'Read notes named by bus events in %s/%s\n' "$session_bus_dir" "$inbox_name"
 fi
-
-# Open PRs are fetched once for gh-status, the comment-cursor delta, and the Open PRs list.
-prs_json=''
-prs_failed=0
-if ! prs_json=$(gh pr list --state open --json number,title,labels,headRefName,isDraft,updatedAt 2>/dev/null); then
-	prs_failed=1
-	prs_json=''
-fi
-lane_label="lane:$lane"
-visible_prs=$(printf '%s\n' "$prs_json" | jq -c --arg lane "$lane_label" '
-	[.[] | select([.labels[]?.name] | index($lane) != null) | {pr: ., owned: true, in_lane: true}]' 2>/dev/null || printf '[]')
-lane_pr_numbers=$(printf '%s\n' "$visible_prs" | jq -r '.[].pr.number')
-owned_pr_numbers=$(printf '%s\n' "$visible_prs" | jq -r '.[] | select(.owned) | .pr.number')
-# lane_log_ok <path>: 0 when the role reads this event log at boot.
-lane_log_ok() {
-	case "${1##*/}" in
-		issue-*.log) return 0 ;;
-		pr-*.log)
-			n=${1##*/pr-}; n=${n%.log}
-			printf '%s\n' "$lane_pr_numbers" | grep -qx "$n"
-			;;
-		*) return 1 ;;
-	esac
-}
 
 # 4. gh-status
 section "gh-status"
 if [ -z "$gh_status_dir" ]; then
 	printf '%s\n' "$no_state"
 elif [ ! -d "$gh_status_dir" ]; then
-	printf 'missing: %s — fall back to plain gh\n' "$gh_status_dir"
+	printf 'missing: %s — check the launchd poller\n' "$gh_status_dir"
 else
 	state_file="$gh_status_dir/status/state.json"
 	if [ ! -f "$state_file" ]; then
@@ -280,131 +223,29 @@ else
 		else
 			printf 'state: %s old\n' "$(human_age "$age")"
 		fi
-		# Role lane PRs are not determinable from state.json alone; show recent events.
-		events_dir="$gh_status_dir/events"
-		if [ -d "$events_dir" ]; then
-			printf 'recent events (last 3 per log; body shown only for non-bot comments):\n'
-			event_tmp="$tmpdir/events"
-			# GNU find -printf path
-			event_all_tmp="$tmpdir/events-all"
-			find "$events_dir" -maxdepth 1 -type f \( -name 'pr-*.log' -o -name 'issue-*.log' \) -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2- > "$event_all_tmp" || true
-			if [ ! -s "$event_all_tmp" ]; then
-				# BSD fallback: sort by mtime via stat.
-				find "$events_dir" -maxdepth 1 -type f \( -name 'pr-*.log' -o -name 'issue-*.log' \) -exec stat -f '%m %N' {} + 2>/dev/null | sort -rn | cut -d' ' -f2- > "$event_all_tmp" || true
-			fi
-			omitted=0
-			bot_only=0
-			: >"$event_tmp"
-			while IFS= read -r log; do
-				[ -n "$log" ] || continue
-				if ! lane_log_ok "$log"; then
-					omitted=$((omitted + 1))
-					continue
-				fi
-				# A log whose last 3 events are all bot-authored is the bot's own
-				# ticket churn — nothing for the lane to act on.
-				if ! tail -3 "$log" 2>/dev/null | grep -qv "\"actor\":\"$bot\""; then
-					bot_only=$((bot_only + 1))
-					continue
-				fi
-				printf '%s\n' "$log" >> "$event_tmp"
-			done < "$event_all_tmp"
-			head -20 "$event_tmp" > "$event_tmp.top" && mv "$event_tmp.top" "$event_tmp"
-			printf '  (%s lane: issue logs + PRs labeled %s;%s other-lane PR logs + %s bot-only lane logs omitted)\n' "$lane" "$lane_label" "$omitted" "$bot_only"
-			while IFS= read -r log; do
-				[ -n "$log" ] || continue
-				[ -f "$log" ] || continue
-				log_mtime=$(file_mtime "$log")
-				printf '  %s (last %s): ' "${log##*/}" "$(human_age $((now - log_mtime)) )"
-				tail -3 "$log" 2>/dev/null | jq -r --arg bot "$bot" '
-					"\(.type)@\(.at[0:16]) \(.actor // "-")"
-					+ (if .type == "commented" and (.actor // "") != $bot
-					   then " — " + ((.body // "") | gsub("\n"; " ") | .[0:120])
-					   else "" end)' 2>/dev/null | paste -sd ';' - | cut -c1-400 | tr -d '\n' || true
-				printf '\n'
-			done < "$event_tmp"
-		else
-			printf 'missing: events dir\n'
-		fi
 	fi
 fi
 
-# 5. Open PRs
+# The reader delivers unread activity separately, including comments and
+# changes made while the session was offline. Boot never replays raw timelines.
 section "Open PRs"
-if [ "$prs_failed" -eq 1 ]; then
-	printf 'unavailable (%s pr list failed — not "none"; check auth/wrapper)\n' "$ghw"
-elif [ -z "$prs_json" ] || [ "$prs_json" = "[]" ]; then
-	printf 'none\n'
+if [ -z "$gh_status_dir" ] || [ ! -d "$gh_status_dir/status" ]; then
+	printf 'unavailable (no gh-status snapshots)\n'
+elif [ "$watched_lanes" = '[]' ]; then
+	printf 'no subscribed lanes\n'
 else
-	lane_json=$(printf '%s\n' "$visible_prs" | jq 'map(.pr)')
-	lane_count=$(printf '%s' "$lane_json" | jq 'length' 2>/dev/null || printf '0')
-	count=$(printf '%s' "$prs_json" | jq 'length' 2>/dev/null || printf '0')
-	if [ "$lane_count" -eq 0 ]; then
-		printf 'none in the %s lane (label %s)\n' "$lane" "$lane_label"
-	else
-		printf '%s' "$lane_json" | jq -r '.[] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.headRefName)] (\(.updatedAt))"' 2>/dev/null | sed -n '1,20p'
-	fi
-	printf 'other open PRs: %s (other lanes, omitted)\n' "$((count - lane_count))"
+	find "$gh_status_dir/status" -name 'pr-*.json' -type f -exec cat {} + | jq -sr --argjson lanes "$watched_lanes" '
+		($lanes | map("lane:" + .)) as $labels |
+		map(select(.state == "OPEN")) as $open |
+		[$open[] | select(any(.labels[]?; . as $label | $labels | index($label) != null))] |
+		sort_by(.updatedAt) | reverse |
+		if length == 0 then "none in watched lanes"
+		else .[:20][] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.branch)] (\(.updatedAt))"
+		end,
+		"other open PRs: \(($open | length) - length) (other lanes, omitted)"'
 fi
 
-# 6. Comment-cursor delta
-section "Comment-cursor delta"
-if [ -z "$comment_cursor_dir" ]; then
-	printf '%s\n' "$no_state"
-else
-	cursor_file="$comment_cursor_dir/$role.json"
-	if [ ! -f "$cursor_file" ]; then
-		printf 'missing: %s\n' "$cursor_file"
-	elif [ -z "$gh_status_dir" ] || [ ! -d "$gh_status_dir/events" ]; then
-		printf 'skipped: no gh-status events dir to diff against\n'
-	else
-		last_seen=$(jq -r '.last_seen // empty' "$cursor_file" 2>/dev/null || true)
-		if [ -z "$last_seen" ]; then
-			printf 'empty cursor: %s\n' "$cursor_file"
-		else
-			printf 'cursor:  %s (NOT advancing)\n' "$last_seen"
-			last_epoch=$(isodate_to_epoch "$last_seen")
-			deltas=0
-			while IFS= read -r line; do
-				[ -n "$line" ] || continue
-				created=$(printf '%s' "$line" | jq -r '.at // empty' 2>/dev/null || true)
-				[ -n "$created" ] || continue
-				created_epoch=$(isodate_to_epoch "$created")
-				[ "$created_epoch" -gt "$last_epoch" ] || continue
-				type=$(printf '%s' "$line" | jq -r '.type // empty' 2>/dev/null || true)
-				[ "$type" = "commented" ] || continue
-				actor=$(printf '%s' "$line" | jq -r '.actor // empty' 2>/dev/null || true)
-				if [ -n "$bot" ] && [ "$actor" = "$bot" ]; then
-					continue
-				fi
-				if [ "$deltas" -eq 0 ]; then
-					printf 'comments since cursor (stakeholder only; bot filtered):\n'
-				fi
-				[ "$deltas" -ge 20 ] && continue
-				body=$(printf '%s' "$line" | jq -r '.body // empty' 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-120)
-				printf '  %s | %s | %s\n' "$created" "$actor" "$body"
-				deltas=$((deltas + 1))
-			done < <(
-				{
-					while IFS= read -r n; do
-						log="$gh_status_dir/events/pr-$n.log"
-						[ -n "$n" ] && [ -f "$log" ] && cat "$log"
-					done <<< "$owned_pr_numbers" | sort -u
-					for log in "$gh_status_dir/events"/{pr,issue}-*.log; do
-						[ -f "$log" ] && lane_log_ok "$log" || continue
-						n=${log##*/pr-}; n=${n%.log}
-						printf '%s\n' "$owned_pr_numbers" | grep -Fxq -- "$n" || cat "$log"
-					done | sort -u
-				} | awk '!seen[$0]++'
-			)
-			if [ "$deltas" -eq 0 ]; then
-				printf 'no new stakeholder comments in the %s lane (issue logs + PRs labeled %s)\n' "$lane" "$lane_label"
-			fi
-		fi
-	fi
-fi
-
-# 7. Board Ready rows
+# 6. Board Ready rows
 section "Board Ready rows"
 if [ -z "$board_snapshot_file" ]; then
 	printf '%s\n' "$no_state"

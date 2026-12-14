@@ -116,7 +116,7 @@ run() {
 		acquire_draw_lock
 		register_worker_out "$out"
 		worker_capacity codex "$owner"
-		require_free_record "$out"
+		child_dispatch_admission "$out"
 		if [[ "$busy" == codex* && -n "$no_queue" ]]; then
 			echo "$busy"
 			return 3

@@ -38,6 +38,11 @@ Use this contract shape.
 Work on #N, lane L. Worktree <abs path>, detached at origin/main <sha>; branch <b>. Follow AGENTS.md.
 ```
 
+A dispatch waits for earlier queued or running workers on the same ticket.
+Use an explicit predecessor for work that depends on a different ticket.
+Keep the PR on the branch named in the contract so the launcher can release
+the next worker when GitHub reports the PR merged or closed.
+
 The launcher passes the contract through verbatim.
 
 ## Worker delivery

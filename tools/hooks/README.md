@@ -15,7 +15,7 @@ checkout, so run the installer from the permanent clone after the change lands.
 | --- | --- | --- |
 | Claude Code | `~/.claude/settings.json` | WorktreeCreate, Bash and Monitor guards, native worker prompt, run and SessionEnd hooks |
 | Codex | `${CODEX_HOME:-~/.codex}/hooks.json` | Bash guards and the Stop watch guard |
-| Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json` | The PR timeline extension, unless already loaded by its standard extension symlink |
+| Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json` | The role event reader, unless already loaded by its standard extension symlink |
 
 Restart Claude Code and Codex and reload Pi. Open `/hooks` in Codex to inspect
 and trust the user hooks. Load [fyi](../../plugins/fyi/README.md) for Claude
@@ -25,7 +25,7 @@ Code PM sessions. Remove superseded project hook entries at cutover.
 
 - `reset-guard` and `force-push-guard` guard destructive Git commands.
 - `worker-bg-guard` guards background Bash in linked worktrees, with a
-  single-shot `watch-lane <role> [pr#...]` exception.
+  single-shot lane reader exception.
 - `monitor-loop-guard` guards loop-wrapped watcher commands.
 - `binary-source-guard` reports binary files classified as
   source in the current checkout's Git diff. It also works as a standalone CLI.
@@ -39,4 +39,4 @@ Code PM sessions. Remove superseded project hook entries at cutover.
 
 The guard uses the role marker from `boot-report`. A checkout can opt out
 with `- watch_guard: off` in `.agent/orchestrate.md`. See the
-[watcher commands](../watch/README.md) for re-arming.
+[role reader](../watch/README.md) for re-arming.

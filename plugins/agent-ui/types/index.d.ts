@@ -6,6 +6,11 @@ export type Run = {
   label: string
   cwd: string
   isReviewer: boolean
+  isWorker: boolean
+  native: boolean
+  ticket: string | null
+  branch: string
+  dispatchedAt: number | null
   model: string
   status: RunStatus
   startedAt: number | null

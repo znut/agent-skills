@@ -78,7 +78,7 @@ run() {
 		acquire_draw_lock
 		register_worker_out "$out"
 		worker_capacity claude "$owner"
-		require_free_record "$out"
+		child_dispatch_admission "$out"
 	fi
 	rm -f "$out/admission" "$out/native" "$out/done" "$out/exit-code" "$out/pid" "$out/pid-start" "$out/queue-pid"
 	rm -f "$out/start-epoch" "$out/end-epoch" "$out/start-ms" "$out/start-rev" "$out/result.json" "$out/stderr.log"

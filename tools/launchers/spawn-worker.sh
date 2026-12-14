@@ -3,8 +3,9 @@
 set -euo pipefail
 
 if [[ ${1:-} == --help ]]; then
-	printf 'usage: %s --task <name> --class <docs|tooling|ui|backend|schema> --size <s|m|l|xl> --prompt-file <contract> [--lane <lane>] [--agent <worker-type>] [--gpt <model> | --dry-run] [--continues <branch> --reason <block|quota>]\n' "$0"
+	printf 'usage: %s --task <name> --class <docs|tooling|ui|backend|schema> --size <s|m|l|xl> --prompt-file <contract> [--lane <lane>] [--after <task>] [--agent <worker-type>] [--gpt <model> | --dry-run] [--continues <branch> --reason <block|quota>]\n' "$0"
 	printf '       %s --mark-unavailable <native|gpt|agy> [--until <epoch>]\n' "$0"
+	printf '  --after waits for that task’s PR to merge or close (from gh-status snapshots).\n'
 	printf '  --dry-run prints the model draw and worker caps.\n'
 	exit 0
 fi
@@ -21,9 +22,10 @@ source "$draw_dir/state-dir.sh"
 source "$draw_dir/provider-gate.sh"
 source "$draw_dir/worker-caps.sh"
 
-agent="" lane="" task="" task_class="" task_size="" prompt_file="" gpt="" mark="" mark_until="" continues="" reason="" dry_run=""
+agent="" lane="" task="" task_class="" task_size="" prompt_file="" gpt="" mark="" mark_until="" continues="" reason="" dry_run="" after=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+		--after) [[ $# -ge 2 && "$2" =~ ^[a-z0-9-]+$ ]] || die "--after needs a task name"; after="$2"; shift 2 ;;
 		--agent) agent="$2"; shift 2 ;;
 		--lane) lane="$2"; shift 2 ;;
 		--task) [[ $# -ge 2 ]] || die "--task needs a name"; task="$2"; shift 2 ;;
@@ -64,6 +66,7 @@ prompt_file="$(cd "$(dirname "$prompt_file")" && pwd -P)/$(basename "$prompt_fil
 [[ -n "$AGENT_WORKTREES_DIR" ]] || die "worktrees dir unresolved (run inside a git checkout)"
 [[ "$AGENT_WORKTREES_DIR" == /* ]] || die "AGENT_WORKTREES_DIR must be absolute"
 worktree="${AGENT_WORKTREES_DIR%/}/$task"
+[[ "$after" != "$task" ]] || die "--after cannot name this task"
 
 contract_has_worktree() {
 	local line before="(^|[[:space:]\"'\`<(])" after="($|[[:space:]\"'\`>)]|[.,;:]($|[[:space:]]))"
@@ -78,6 +81,11 @@ contract_has_worktree() {
 contract_has_worktree || die "WORKTREE_PATH_REQUIRED: contract must contain $worktree"$'\n'"Work on #N, lane L. Worktree <abs path>, detached at origin/main <sha>; branch <b>. Follow AGENTS.md."
 
 ticket="$(sed -n 's/^Work on #\([0-9][0-9]*\).*/\1/p' "$prompt_file" | head -n1)"
+contract_branch() {
+	sed -nE 's/.*; branch ([A-Za-z0-9._/-]+)([[:space:]].*|$)/\1/p' "$1" | sed -n '1{s/\.$//;p;}'
+}
+branch="$(contract_branch "$prompt_file")"
+branch="${branch:-$continues}"
 if [[ -n "$gpt" ]]; then
 	model_id oai "$gpt" > /dev/null 2>&1 || die "--gpt must be one of: $(model_names oai | paste -sd, -)"
 	[[ -n "$agent" ]] || die "--gpt needs --agent for its effort"
@@ -113,16 +121,60 @@ dispatch_role() {
 	done
 }
 
+record_dependencies() {
+	local record other_ticket other_branch other_time record_prompt record_cwd found=""
+	dependencies=""
+	for record in "$RUN_RECORD_DIR"/*; do
+		[[ -d "$record" && "$record" != "$out" ]] || continue
+		other_ticket="$(cat "$record/ticket" 2>/dev/null || true)"
+		if [[ "${record##*/}" != "$after" ]]; then
+			[[ -n "$ticket" && "$ticket" == "$other_ticket" && ! -f "$record/done" ]] || continue
+			[[ -f "$record/native" ]] || process_matches "$record" || continue
+		fi
+		if [[ -s "$record/dispatch-ms" ]]; then
+			[[ "$(cat "$record/dispatch-state")" == "$AGENT_STATE_DIR" ]] || continue
+			other_branch="$(cat "$record/dispatch-branch")"
+			other_time="$(cat "$record/dispatch-ms")"
+		else
+			# Older spawn-worker records have the contract and start time.
+			record_cwd="$(cat "$record/cwd" 2>/dev/null || true)"
+			if [[ -z "$record_cwd" && -f "$record/native" ]]; then
+				record_cwd="$(jq -r '.worktree // empty' "$record/native" 2>/dev/null || true)"
+			fi
+			[[ "$record_cwd" == "${AGENT_WORKTREES_DIR%/}/${record##*/}" ]] || continue
+			record_prompt="$record/prompt"
+			[[ -f "$record_prompt" ]] || record_prompt="$(cat "$record/prompt-file" 2>/dev/null || true)"
+			other_branch=""
+			[[ ! -f "$record_prompt" ]] || other_branch="$(contract_branch "$record_prompt")"
+			other_time="$(cat "$record/start-ms" 2>/dev/null || true)"
+			if [[ -z "$other_time" ]]; then
+				other_time="$(cat "$record/start-epoch" 2>/dev/null || true)"
+				[[ -z "$other_time" ]] && other_time=0 || other_time="${other_time}000"
+			fi
+		fi
+		[[ "$other_branch" =~ ^[A-Za-z0-9._/-]+$ ]] || die "task '${record##*/}' has no branch in its contract"
+		[[ "$other_time" =~ ^[0-9]+$ ]] || die "task '${record##*/}' has an invalid dispatch time"
+		dependencies+="${record##*/} $other_branch $other_time"$'\n'
+		[[ "${record##*/}" != "$after" ]] || found=1
+	done
+	[[ -z "$after" || -n "$found" ]] || die "--after task '$after' has no dispatch record in this project"
+}
+
+fail_dispatch() {
+	acquire_draw_lock
+	if [[ -f "$out/queue-pid" && "$(cat "$out/queue-pid")" == "$$" && ! -f "$out/done" ]]; then
+		printf '%s\n' "$1" > "$out/exit-code"
+		touch "$out/done"
+	fi
+	release_draw_lock
+}
+
 ensure_worktree() {
 	local role
+	acquire_draw_lock
+	require_free_record "$out"
+	record_dependencies
 	mkdir -p "$out"
-	require_free_record "$out" || exit 1
-	cwd="$worktree"
-	if [[ ! -d "$cwd" ]]; then
-		cwd="$(printf '{"name":"%s"}' "$task" | bash "$SCRIPT_DIR/worktree-create.sh" 2> "$out/worktree-create.log")" \
-			|| die "worktree-create.sh failed for \"$task\": $(cat "$out/worktree-create.log")"
-	fi
-	cwd="$(cd "$cwd" && pwd -P)"
 	printf '%s\n' "$task_class" > "$out/class"
 	printf '%s\n' "$task_size" > "$out/size"
 	rm -f "$out/role" "$out/lane"
@@ -131,22 +183,34 @@ ensure_worktree() {
 	[[ -z "$lane" ]] || printf '%s\n' "$lane" > "$out/lane"
 	rm -f "$out/continues" "$out/reason" "$out/draw-weights" "$out/draw-why" "$out/override" "$out/ticket"
 	[[ -z "$ticket" ]] || printf '%s\n' "$ticket" > "$out/ticket"
-	add_to_chains
+
 	[[ -z "$override" ]] || printf '%s\n' "$override" > "$out/override"
 	if [[ -n "$continues" ]]; then
 		printf '%s\n' "$continues" > "$out/continues"
 		printf '%s\n' "$reason" > "$out/reason"
 	fi
-}
-
-# The /workers pane draws <state>/chains/<session-id>: a ticket not yet in any chain gets its own line.
-add_to_chains() {
-	local sid file
-	sid="$(worker_owner_session)"
-	[[ -n "$ticket" && -n "$sid" && "$sid" != */* && -n "${AGENT_STATE_DIR:-}" ]] || return 0
-	file="$AGENT_STATE_DIR/chains/$sid"
-	mkdir -p "${file%/*}"
-	grep -qE "(^|[[:space:]])#?$ticket([[:space:]]|\$)" "$file" 2>/dev/null || printf '#%s\n' "$ticket" >> "$file"
+	rm -f "$out"/{native,started,agent-id,pid,pid-start,queue-pid,start-epoch,start-ms,end-epoch,exit-code,provider,model}
+	printf '%s' "$dependencies" > "$out/dependencies"
+	printf '%s\n' "$AGENT_STATE_DIR" > "$out/dispatch-state"
+	printf '%s\n' "$branch" > "$out/dispatch-branch"
+	perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$out/dispatch-ms"
+	worker_owner_session > "$out/owner-session"
+	printf '%s\n' "$worktree" > "$out/cwd"
+	printf '%s\n' "$$" > "$out/pid"
+	ps -o lstart= -p "$$" > "$out/pid-start"
+	printf '%s\n' "$$" > "$out/queue-pid"
+	rm -f "$out/done"
+	release_draw_lock
+	cwd="$worktree"
+	if [[ ! -d "$cwd" ]]; then
+		cwd="$(printf '{"name":"%s"}' "$task" | bash "$SCRIPT_DIR/worktree-create.sh" 2> "$out/worktree-create.log")" \
+			|| {
+				fail_dispatch 1
+				die "worktree-create.sh failed for \"$task\": $(cat "$out/worktree-create.log")"
+			}
+	fi
+	cwd="$(cd "$cwd" && pwd -P)"
+	printf '%s\n' "$cwd" > "$out/cwd"
 }
 
 native_line() {
@@ -154,15 +218,18 @@ native_line() {
 	owner="$(worker_owner_session)"
 	while :; do
 		acquire_draw_lock
+		if [[ -f "$out/done" || "$(cat "$out/queue-pid")" != "$$" ]]; then
+			die "dispatch '$task' was cancelled"
+		fi
 		worker_capacity claude "$owner"
-		require_free_record "$out" || exit 1
+		worker_dependency "$out"
 		[[ -n "$busy" ]] || break
 		[[ -n "$queued" ]] || { worker_queued 2> "$out/admission"; cat "$out/admission" >&2; }
 		queued=1
 		release_draw_lock
 		sleep 5
 	done
-	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/lane" "$out/started"
+	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/started"
 	if [[ ! "$prompt_file" -ef "$out/prompt" ]]; then
 		cp "$prompt_file" "$out/prompt"
 	fi
@@ -242,13 +309,16 @@ launch_child() {
 	local label="$1" child="$2" launch_model="$3" mode="${4:-}" result status=0
 	local args=()
 	if [[ "$mode" == draw ]] && provider_available native; then args+=(--no-queue); fi
-	result="$(bash "$child" run --model "$launch_model" --agent "$agent" --effort "${agent#worker-}" \
+	result="$(WORKER_DISPATCH_PID=$$ bash "$child" run --model "$launch_model" --agent "$agent" --effort "${agent#worker-}" \
 		--cwd "$cwd" --prompt-file "$prompt_file" --out "$out" ${args[@]+"${args[@]}"})" || status=$?
 	if [[ "$status" -eq 3 && "$mode" == draw ]]; then
 		native_draw "$result"
 		return
 	fi
-	[[ "$status" -eq 0 ]] || exit "$status"
+	if [[ "$status" -ne 0 ]]; then
+		fail_dispatch "$status"
+		exit "$status"
+	fi
 	local suffix=""
 	[[ "$result" != queued ]] || suffix=" queued"
 	printf '%s out=%s%s\n' "$label" "$out" "$suffix"

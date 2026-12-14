@@ -2,12 +2,6 @@ import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-const usage = `usage: event-lines.ts timeline <pr|issue> <number> [codex-cursor] < new timeline JSONL
-       event-lines.ts ci-log <lane> < new ci.log JSONL
-       event-lines.ts codex <pr> <codex-cursor>
-       event-lines.ts workers <lane> <cursor-dir>
-env: AGENT_WATCH_LANE_BOT_LOGIN, AGENT_WATCH_LANE_CC_PLUGIN, RUN_RECORD_DIR`
-
 const SOURCE_LINES = 5
 const COMMENT_CHARS = 500
 const FINDING_CHARS = 1500
@@ -20,7 +14,7 @@ const WAIT_POLL_MS = 60_000
 const CODEX = /^chatgpt-codex-connector(\[bot\])?$/
 const FAILED = new Set(["failure", "timed_out", "startup_failure"])
 
-type TimelineEvent = { type?: string; id?: number; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; inReplyToId?: number; sha?: string | null }
+export type TimelineEvent = { type?: string; id?: number; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; inReplyToId?: number; sha?: string | null }
 type ReplyTarget = { thread: number } | { quote: string }
 type Run = { id: number; status: string; conclusion: string | null }
 type Job = {
@@ -42,13 +36,16 @@ const redact = (text: string) =>
 const clean = (body?: string | null) => redact((body ?? "").replace(/<!--[\s\S]*?-->/g, "").trim())
 
 function gh(path: string, ...flags: string[]): string | null {
-	const result = spawnSync("bgh", ["api", ...flags, path], {
+	// launchd has no checkout. The poller supplies the config's identity and repo.
+	const repo = process.env.GH_REPO
+	if (repo && !process.env.GH_TOKEN) return null
+	const result = spawnSync(repo ? "gh" : "bgh", ["api", ...flags, repo ? path.replace("{owner}/{repo}", repo) : path], {
 		encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, maxBuffer: 256 * 1024 * 1024,
 	})
 	return result.status === 0 ? result.stdout : null
 }
 
-function ghJson<T>(path: string): T | null {
+export function ghJson<T>(path: string): T | null {
 	const text = gh(path)
 	if (text === null) return null
 	try {
@@ -58,7 +55,7 @@ function ghJson<T>(path: string): T | null {
 	}
 }
 
-function capSources(lines: string[]): string[] {
+export function capSources(lines: string[]): string[] {
 	const counts = new Map<string, number>()
 	const out: string[] = []
 	for (const raw of lines) {
@@ -103,17 +100,30 @@ export function logReason(log: string, step = ""): string {
 	return cap(redact(step ? `${step}: ${reason}` : reason), REASON_CHARS)
 }
 
-function failedJobs(runs: Run[], withRunner: boolean): string {
+function runnerFault(text: string): boolean {
+	return /\bexit(?: code)? 124\b/i.test(text)
+		|| /\brunner[-_ ](?:fault|failure|error|offline|unavailable|disconnected)\b/i.test(text)
+		|| /\brunner\b.*(?:lost communication|shutdown|shut down|went offline|disconnected|not available|stopped responding)/i.test(text)
+		|| /lost (?:communication|connection) with (?:the )?(?:self-hosted )?runner|no (?:available )?runners? (?:matching|available)/i.test(text)
+}
+
+export type Failure = { detail: string; infrastructure: boolean }
+
+function failedJobs(runs: Run[], withRunner: boolean): Failure {
 	const jobs: Job[] = []
 	for (const run of runs) {
 		const listed = ghJson<{ jobs: Job[] }>(`repos/{owner}/{repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)
 		for (const job of listed?.jobs ?? []) if (job.conclusion && FAILED.has(job.conclusion)) jobs.push(job)
 	}
-	if (!jobs.length) return ""
+	if (!jobs.length) return { detail: "", infrastructure: false }
+	let infrastructure = false
 	const described = jobs.map((job) => {
 		const logs = `repos/{owner}/{repo}/actions/jobs/${job.id}/logs`
 		const step = job.steps?.find((s) => s.conclusion && FAILED.has(s.conclusion))?.name ?? ""
-		const reason = logReason(gh(logs, "--allow-escape-sequences") ?? gh(logs) ?? "", step)
+		const log = gh(logs, "--allow-escape-sequences") ?? gh(logs) ?? ""
+		const reason = logReason(log, step)
+		if (job.conclusion === "startup_failure" || runnerFault(reason) || runnerFault(job.name)
+			|| log.split("\n").some(line => line.includes("##[error]") && runnerFault(line))) infrastructure = true
 		const where = withRunner ? `${job.runner_name ? `@${job.runner_name}` : ""} #${job.run_attempt ?? 1}` : ""
 		return { bare: !reason || /Process completed with exit code \d+\.?$/.test(reason), text: `${job.name}${where}${reason ? ` ${quote(reason)}` : ""}` }
 	})
@@ -121,7 +131,7 @@ function failedJobs(runs: Run[], withRunner: boolean): string {
 	const shown = described.some((d) => !d.bare) ? described.filter((d) => !d.bare) : described
 	const parts = shown.slice(0, FAILED_JOBS_SHOWN).map((d) => d.text)
 	if (shown.length > FAILED_JOBS_SHOWN) parts.push(`+${shown.length - FAILED_JOBS_SHOWN} more`)
-	return ` [${parts.join(", ")}]`
+	return { detail: ` [${parts.join(", ")}]`, infrastructure }
 }
 
 function codexFinding(event: TimelineEvent): string {
@@ -146,7 +156,7 @@ const quoteTarget = (body: string): ReplyTarget => ({ quote: cap(body.split("\n"
 const threadTarget = (event: TimelineEvent): ReplyTarget =>
 	typeof event.id === "number" ? { thread: event.inReplyToId ?? event.id } : quoteTarget(clean(event.body))
 
-export function timelineLines(source: string, number: string, input: string, bot: string, codexCursor = "", withTargets = false): string[] {
+export function timelineLines(source: string, number: string, events: TimelineEvent[], bot: string, codexCursor: string, withTargets: boolean): string[] {
 	const id = `${source}:${number}`
 	const out: string[] = []
 	const push = (line: string, targets: ReplyTarget[] = []) =>
@@ -157,18 +167,7 @@ export function timelineLines(source: string, number: string, input: string, bot
 		if (threads) push(`${id} ${threads.actor} comments [${threads.items.join(", ")}]`, threads.targets)
 		threads = null
 	}
-	for (const raw of input.split("\n")) {
-		let event: TimelineEvent
-		try {
-			event = JSON.parse(raw) as TimelineEvent
-		} catch {
-			continue
-		}
-		if (event?.type === "checks-failure" && source === "pr") {
-			const line = handedOverFailure(id, number, event.sha)
-			if (line) out.push(line)
-			continue
-		}
+	for (const event of events) {
 		if (!event?.type || NOT_FOR_PM.has(event.type)) continue
 		const actor = event.actor ?? "unknown"
 		if (event.type === "commented" && event.kind === "review-thread" && actor !== bot && !CODEX.test(actor)) {
@@ -217,9 +216,9 @@ export function timelineLines(source: string, number: string, input: string, bot
 	return capSources(out)
 }
 
-type CiLogEvent = {
+export type CiLogEvent = {
 	type?: string; run?: number; branch?: string; workflow?: string; event?: string; sha?: string
-	outcome?: string; built?: string[]; skipped?: string[]; reason?: string; channel?: string; target?: string
+	outcome?: string; built?: string[]; skipped?: string[]; reason?: string; channel?: string; target?: string; detail?: string
 }
 
 function releaseLine(event: CiLogEvent): string {
@@ -235,30 +234,22 @@ function releaseLine(event: CiLogEvent): string {
 
 const RELEASE_TYPES = new Set(["release-run", "release-promoted", "release-red", "deploy-live"])
 
-export function ciLogLines(lane: string, input: string): string[] {
-	const out: string[] = []
-	for (const raw of input.split("\n")) {
-		let event: CiLogEvent
-		try {
-			event = JSON.parse(raw)
-		} catch {
-			continue
-		}
-		const sha = event.sha ? ` ${sha9(event.sha)}` : ` run ${event.run ?? "?"}`
-		// Release and nightly runs are platform's to fix; other lanes see reds from push runs only.
-		if (lane !== "platform" && event.event && event.event !== "push" && event.type?.startsWith("main-")) continue
-		if (event.type === "main-red") {
-			const detail = event.run ? failedJobs([{ id: event.run, status: "completed", conclusion: "failure" }], false) : ""
-			out.push(`main:red${sha}${detail || (event.workflow ? ` [${quote(event.workflow)}]` : "")}`)
-		} else if (event.type === "main-green") out.push(`main:green${sha}`)
-		else if (lane === "platform" && RELEASE_TYPES.has(event.type ?? "")) out.push(releaseLine(event))
-		// QA retests on each deploy, so it reads the same deploy line platform does.
-		else if (lane === "qa" && event.type === "deploy-live") out.push(releaseLine(event))
-		else if (lane === "platform" && event.type && event.type !== "host-strain") {
-			out.push(`ci:${event.type} ${event.branch ?? "?"} run ${event.run ?? "?"}`)
-		}
+export function ciLine(event: CiLogEvent, jobs: Map<number, Failure>) {
+	const sha = event.sha ? ` ${sha9(event.sha)}` : ` run ${event.run ?? "?"}`
+	const failure = event.type === "main-red" || event.type === "release-red" ||
+		(event.type === "release-run" && /fail|timed[_ -]?out|error/i.test(event.outcome ?? ""))
+	if (failure && event.run && !jobs.has(event.run)) {
+		jobs.set(event.run, failedJobs([{ id: event.run, status: "completed", conclusion: "failure" }], false))
 	}
-	return capSources(out)
+	const job = event.run ? jobs.get(event.run) : undefined
+	const infrastructure = job?.infrastructure || runnerFault([event.reason, event.detail, event.outcome].join(" "))
+	let line = ""
+	if (event.type === "main-red") {
+		line = `main:red${sha}${job?.detail || (event.workflow ? ` [${quote(event.workflow)}]` : "")}`
+	} else if (event.type === "main-green") line = `main:green${sha}`
+	else if (RELEASE_TYPES.has(event.type ?? "")) line = releaseLine(event)
+	else if (event.type && event.type !== "host-strain") line = `ci:${event.type} ${event.branch ?? "?"} run ${event.run ?? "?"}`
+	return { line, failure, infrastructure }
 }
 
 const ANSWERED_KEPT = 20
@@ -432,17 +423,16 @@ function lastActivity(record: string, cwd: string): number {
 }
 
 // A worker fixes its own red CI; the PM hears only of a ready PR on its live head that no live worker owns.
-function handedOverFailure(id: string, pr: string, sha?: string | null): string {
+export function handedOverFailure(records: string, pr: string, sha?: string | null): string {
 	const live = ghJson<{ state: string; draft: boolean; head: { sha: string; ref: string } }>(`repos/{owner}/{repo}/pulls/${pr}`)
 	if (!sha || !live || live.state !== "open" || live.draft || live.head?.sha !== sha) return ""
-	if (workerOwns(live.head.ref)) return ""
+	if (workerOwns(records, live.head.ref)) return ""
 	const runs = ghJson<{ workflow_runs: Run[] }>(`repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=20`)
 	const failed = (runs?.workflow_runs ?? []).filter((run) => run.conclusion && FAILED.has(run.conclusion))
-	return `${id} checks failed ${sha9(sha)}${failedJobs(failed, true)}`
+	return `pr:${pr} checks failed ${sha9(sha)}${failedJobs(failed, true).detail}`
 }
 
-function workerOwns(ref: string): boolean {
-	const records = process.env.RUN_RECORD_DIR ?? ""
+function workerOwns(records: string, ref: string): boolean {
 	if (!records || !existsSync(records)) return false
 	for (const task of readdirSync(records)) {
 		const record = join(records, task)
@@ -459,32 +449,35 @@ function workerOwns(ref: string): boolean {
 	return false
 }
 
-export function workerLines(lane: string, cursorDir: string, records: string, ccPlugin: boolean, now = Date.now()): string[] {
-	const out: string[] = []
-	if (!existsSync(records)) return out
+export function workerLines(
+	cursorDir: string,
+	records: string,
+	tasks: Map<string, string>,
+	emit: (role: string, ...lines: string[]) => void,
+	now = Date.now(),
+) {
 	const baseline = mtime(join(cursorDir, "worker-baseline"))
 	const pollStamp = join(cursorDir, "worker-wait-poll")
 	const pollWaits = now - mtime(pollStamp) >= WAIT_POLL_MS
 	let polled = false
-	for (const task of readdirSync(records).sort()) {
-		if (!/^[a-z0-9-]+$/.test(task)) continue
+	for (const [task, role] of tasks) {
 		const record = join(records, task)
 		const native = existsSync(join(record, "native"))
-		let launch: { lane?: string; agent?: string } = {}
-		try {
-			if (native) launch = JSON.parse(read(join(record, "native")))
-		} catch {}
-		if ((read(join(record, "lane")).trim() || launch.lane) !== lane) continue
-		const agent = read(join(record, "agent")).trim() || launch.agent
+		let agent = read(join(record, "agent")).trim()
+		if (native && !agent) {
+			try {
+				agent = JSON.parse(read(join(record, "native"))).agent
+			} catch {}
+		}
 		if (!agent || agent === "reviewer") continue
 		const waitFile = join(cursorDir, `worker-wait-${task}`)
 		const doneMarker = join(record, "done")
 		const done = mtime(doneMarker)
 		if (done) {
 			const cursor = join(cursorDir, `worker-done-${task}`)
-			if (done > baseline && done > mtime(cursor) && !(ccPlugin && native)) {
+			if (done > baseline && done > mtime(cursor) && !(role.startsWith("pm-cc-") && native)) {
 				rmSync(waitFile, { force: true })
-				out.push(...completionLines(task, record, waitFile))
+				emit(role, ...completionLines(task, record, waitFile))
 				writeFileSync(cursor, "")
 			}
 			if (existsSync(waitFile) && pollWaits) {
@@ -495,7 +488,7 @@ export function workerLines(lane: string, cursorDir: string, records: string, cc
 				} catch {}
 				const run = wait && ghJson<{ status: string; conclusion: string | null }>(`repos/${wait.repo}/actions/runs/${wait.run}`)
 				if (wait && run?.status === "completed") {
-					out.push(`worker:${task} waiting-done run ${wait.run} ${run.conclusion ?? "unknown"}`)
+					emit(role, `worker:${task} waiting-done run ${wait.run} ${run.conclusion ?? "unknown"}`)
 					rmSync(waitFile, { force: true })
 				}
 			}
@@ -508,7 +501,7 @@ export function workerLines(lane: string, cursorDir: string, records: string, cc
 		if (admitted) {
 			const cursor = join(cursorDir, `worker-nostart-${task}`)
 			if (now - admitted >= NO_START_MS && now - admitted < ABANDONED_MS && read(cursor) !== String(admitted)) {
-				out.push(`worker:${task} no-start ${Math.floor((now - admitted) / 60_000)}m`)
+				emit(role, `worker:${task} no-start ${Math.floor((now - admitted) / 60_000)}m`)
 				writeFileSync(cursor, String(admitted))
 			}
 			continue
@@ -517,27 +510,9 @@ export function workerLines(lane: string, cursorDir: string, records: string, cc
 		const active = lastActivity(record, read(join(record, "cwd")).trim())
 		const cursor = join(cursorDir, `worker-stalled-${task}`)
 		if (now - active >= STALL_MS && now - active < ABANDONED_MS && read(cursor) !== String(active)) {
-			out.push(`worker:${task} stalled ${Math.floor((now - active) / 60_000)}m`)
+			emit(role, `worker:${task} stalled ${Math.floor((now - active) / 60_000)}m`)
 			writeFileSync(cursor, String(active))
 		}
 	}
 	if (polled) writeFileSync(pollStamp, String(now))
-	return out
-}
-
-if (import.meta.main) {
-	const [command, ...args] = process.argv.slice(2)
-	const stdin = () => readFileSync(0, "utf8")
-	let lines: string[]
-	if (command === "timeline" && (args[0] === "pr" || args[0] === "issue") && /^\d+$/.test(args[1] ?? "")) {
-		lines = timelineLines(args[0], args[1], stdin(), process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? "", args[2] ?? "", process.env.AGENT_WATCH_LANE_CC_PLUGIN === "1")
-	} else if (command === "ci-log" && args[0]) lines = ciLogLines(args[0], stdin())
-	else if (command === "codex" && /^\d+$/.test(args[0] ?? "") && args[1]) lines = codexApproval(args[0], args[1])
-	else if (command === "workers" && args[0] && args[1]) {
-		lines = workerLines(args[0], args[1], process.env.RUN_RECORD_DIR ?? "", process.env.AGENT_WATCH_LANE_CC_PLUGIN === "1")
-	} else {
-		console.error(usage)
-		process.exit(2)
-	}
-	if (lines.length) console.log(lines.join("\n"))
 }

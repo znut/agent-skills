@@ -67,8 +67,7 @@ also run from the shared install. See [tools/README.md](tools/README.md) for mac
 pane of the session's child runs (GPT, Claude, Claude review panels) with each
 run's live tail on click, opens itself at start in
 PM and TL sessions. Above its
-child runs it draws the session's dispatch chains, one line each,
-`#4545 → #4549 → #4552`. Load it for one session with
+child runs it draws the session's queued and running workers in start order. Load it for one session with
 `claude --plugin-dir <clone>/plugins/agent-ui`, or for every session by adding
 that path to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of
 `~/.claude/settings.json`. Its paths are `userConfig` options in `/config`;

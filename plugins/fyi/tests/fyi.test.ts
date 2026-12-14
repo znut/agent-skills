@@ -12,13 +12,15 @@ const KEPT = { role: 'pm-cc-platform', cwd: CWD }
 
 const URL = 'https://github.com/acme/app/pull/21#discussion_r902'
 
-function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 0, roleFile = 'pm-cc-platform', postExitCode = 0 } = {}) {
+function world(on: On, outputs: string[] | Record<string, string[]> = [], { watchDelay = 0, bootExitCode = 0, roleFile = 'pm-cc-platform', postExitCode = 0 } = {}) {
   const clock = mock.clock(on)
   const boots: { argv: readonly string[]; init?: ProcessRunInit }[] = []
   const posts: { argv: readonly string[]; init?: ProcessRunInit }[] = []
   const tools: string[] = []
   const watches: ProcessSpawnRequest[] = []
   const prompts: string[] = []
+  const acks: string[] = []
+  const stream = (role: string) => Array.isArray(outputs) ? outputs : outputs[role]
   on('session.cwd', () => ({ value: CWD }))
   on('session.id', () => ({ value: SID }))
   on('tool.register', ($, e) => {
@@ -26,6 +28,14 @@ function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 
     return { value: { tool: `mcp__fyi__${e.name}` } }
   })
   on('process.run', ($, e) => {
+    if (e.argv[0] === 'watch-lane') {
+      const role = e.argv[1] ?? ''
+      expect(e.argv[2]).toBe('--ack')
+      expect(e.argv[3]).toBe('1:42')
+      acks.push(role)
+      stream(role)?.shift()
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (e.argv[0] === 'bgh') {
       posts.push({ argv: e.argv, init: e.init })
       const failed = postExitCode !== 0
@@ -36,11 +46,13 @@ function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 
   })
   on('process.spawn', async function* ($, e) {
     watches.push({ argv: e.argv, cwd: e.cwd, env: e.env })
-    const output = outputs.shift()
+    const queue = stream(e.argv[1] ?? '')
+    const output = queue?.[0]
+    if (!output || output.startsWith('timeout:')) queue?.shift()
     if (output === undefined) await clock.sleep(24 * 60 * MINUTE)
     else if (output) {
       if (watchDelay) await clock.sleep(watchDelay)
-      yield { stream: 'stdout', text: output }
+      yield { stream: 'stdout', text: output.startsWith('timeout:') ? output : JSON.stringify({ text: output, position: '1:42' }) }
     }
     return { value: { code: 0, signal: null } }
   })
@@ -57,7 +69,12 @@ function world(on: On, outputs: string[] = [], { watchDelay = 0, bootExitCode = 
     if (e.origin.kind === 'plugin') prompts.push(e.text)
     return { text: e.text, context: e.context }
   })
-  return { boots, watches, prompts, clock, gate, posts, tools }
+  return { boots, watches, prompts, clock, gate, posts, tools, acks }
+}
+
+function toggle($: Engine, args: string) {
+  const command = { command: 'fyi', args, origin: ORIGIN, presentation: { isFullscreen: false, columns: 80 } }
+  return $.command.run(command)
 }
 
 function boot($: Engine, lane = 'platform') {
@@ -90,10 +107,26 @@ test('an inline /pm-v2 command runs boot-report and supplies its context', async
   }])
   expect(result.context).toEqual([REPORT])
   expect(w.watches).toEqual([{
-    argv: ['watch-lane', 'pm-cc-platform'], cwd: CWD, env: { ...env, AGENT_WATCH_LANE_CC_PLUGIN: '1' },
+    argv: ['watch-lane', 'pm-cc-platform', '--peek'], cwd: CWD, env,
   }])
   await boot($, 'product')
   expect(w.watches).toHaveLength(1)
+})
+
+test('a product session wakes only for the product stream and keeps its role when re-armed', async ($, on) => {
+  const streams = {
+    'pm-cc-platform': ['main:red aaaaaaaaa'],
+    'pm-cc-product': ['pr:18 merged bbbbbbbbb', 'bus:pm-cc-platform handoff.md "Ready"'],
+  }
+  const w = world(on, streams)
+  await boot($, 'product')
+  await w.clock.advance(1)
+  expect(w.prompts).toEqual(['pr:18 merged bbbbbbbbb'])
+  await turn($, 'wake', w.prompts[0] ?? '')
+  await w.clock.settle()
+  expect(w.prompts).toEqual(['pr:18 merged bbbbbbbbb', 'bus:pm-cc-platform handoff.md "Ready"'])
+  expect(streams['pm-cc-platform']).toEqual(['main:red aaaaaaaaa'])
+  expect(w.watches.map(call => call.argv)).toEqual([['watch-lane', 'pm-cc-product', '--peek'], ['watch-lane', 'pm-cc-product', '--peek']])
 })
 
 test('a partial boot report still starts the lane', async ($, on) => {
@@ -150,8 +183,8 @@ test('a reloaded copy restarts the kept lane and delivers batches across a typed
   await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
   await w.clock.advance(1)
   expect(w.watches).toEqual([{
-    argv: ['watch-lane', 'pm-cc-platform'], cwd: CWD,
-    env: { CLAUDE_CODE_SESSION_ID: SID, AGENT_WATCH_LANE_CC_PLUGIN: '1' },
+    argv: ['watch-lane', 'pm-cc-platform', '--peek'], cwd: CWD,
+    env: { CLAUDE_CODE_SESSION_ID: SID },
   }])
 
   await turn($, 'typed', 'Check the board.')
@@ -210,7 +243,7 @@ test('keep-warm starts at 57 idle minutes, caps at eight, and resets after a rea
 
 test('/fyi off stops the watcher and keep-warm, /fyi on and a bare /fyi bring them back', { timeoutMs: 25_000 }, async ($, on) => {
   const w = world(on)
-  const fyi = async (args: string) => (await $.command.run({ command: 'fyi', args })).text
+  const fyi = async (args: string) => (await toggle($, args)).text
   await boot($)
   await w.clock.advance(1)
   expect(w.watches).toHaveLength(1)
@@ -239,7 +272,7 @@ test('/fyi off stops the watcher and keep-warm, /fyi on and a bare /fyi bring th
 
 test('/fyi on without a lane role answers with usage', async ($, on) => {
   const w = world(on, [], { roleFile: '' })
-  const result = await $.command.run({ command: 'fyi', args: 'on' })
+  const result = await toggle($, 'on')
   expect(result.text).toContain('Usage')
   await w.clock.advance(1)
   expect(w.watches).toEqual([])
@@ -259,11 +292,13 @@ test('a batch whose submit was refused survives /fyi off and on', async ($, on) 
   w.gate.refuse = true
   await boot($)
   await w.clock.advance(1)
-  await $.command.run({ command: 'fyi', args: 'off' })
+  await toggle($, 'off')
+  expect(w.acks).toEqual([])
   w.gate.refuse = false
-  await $.command.run({ command: 'fyi', args: 'on' })
+  await toggle($, 'on')
   await w.clock.advance(1)
   expect(w.prompts).toEqual(['pr:9 merged 1a2b3c4'])
+  expect(w.acks).toEqual(['pm-cc-platform'])
 })
 
 test('a line with reply targets gets refs, and fyi_reply posts to each target and returns the URL', async ($, on) => {

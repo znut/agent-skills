@@ -13,8 +13,8 @@
  *   events/pr-<n>.log       — the PR's timeline, append-only JSONL
  *     {at, type, id?, actor?, body?, kind?, path?, line?, sha?}: merged,
  *     closed, checks-success, checks-failure, checks-cancelled, approved, changes-requested,
- *     commented, ready-stale, conflict. One watcher per PR plus a line cursor sees
- *     every event; transitions are detected against the previous snapshot.
+ *     commented, ready-stale, conflict. The machine watcher routes new entries
+ *     to the role streams after each poll.
  *   events/pr-<n>.merged    — marker, touched once, for watchers that key
  *                             on a path
  *   events/pr-<n>.comments.json — the new comments/reviews since the last
@@ -49,6 +49,7 @@
 import { appendFileSync, existsSync, renameSync, statSync } from "node:fs"
 import { loadavg } from "node:os"
 import { loadAllConfigs, readToken, varDir } from "../lib/config.mjs"
+import { prepareWatcher } from "../watch/route.ts"
 
 const POLL_MS = 40_000
 const PR_WINDOW = 30
@@ -73,7 +74,9 @@ query($owner: String!, $name: String!) {
         isDraft
         merged
         mergedAt
+        closedAt
         headRefName
+        labels(first: 100) { nodes { name } }
         title
         updatedAt
         reviewDecision
@@ -131,7 +134,9 @@ type Pr = {
 	isDraft: boolean
 	merged: boolean
 	mergedAt: string | null
+	closedAt?: string | null
 	headRefName: string
+	labels?: { nodes: Array<{ name: string }> }
 	title: string
 	updatedAt: string
 	reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null
@@ -408,7 +413,7 @@ type TimelineEvent = {
 	at: string
 	// GitHub object id of the comment/review behind a "commented" event —
 	// lets a session skip fires for events it posted itself (self-echo
-	// exclusion; watch-lane matches against the role's posted-ids file).
+	// exclusion; the router matches against the role's posted-ids file).
 	id?: number
 	type: "merged" | "closed" | "checks-success" | "checks-failure" | "checks-cancelled" | "approved" | "changes-requested" | "commented" | "ready-stale" | "conflict"
 	actor?: string
@@ -420,9 +425,7 @@ type TimelineEvent = {
 	sha?: string | null
 }
 
-// Unified per-PR timeline: one append-only JSONL file per PR so a session
-// arms ONE watcher (`find events -name 'pr-*.log' -newer <stamp>`) instead of
-// one loop per marker type, and backfills by reading lines since a stamp.
+// The watcher saves a byte position in each append-only timeline.
 async function appendEvent(eventsDir: string, key: string | number, ev: TimelineEvent): Promise<void> {
 	// key: bare number = PR, string = full prefix e.g. "issue-954"
 	const name = typeof key === "number" ? `pr-${key}` : key
@@ -574,7 +577,7 @@ async function probeBoard(config: RepoConfig, prevUpdatedAt: string | null | und
 	return updatedAt
 }
 
-async function pollRepo(config: RepoConfig): Promise<void> {
+async function pollRepo(config: RepoConfig, token = readToken(config)) {
 	const base = `${varDir(config.name)}/gh-status`
 	const statusDir = `${base}/status`
 	const eventsDir = `${base}/events`
@@ -587,8 +590,6 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 	const prevCursors = prevState?.commentCursors ?? {}
 	let newMerge = false
 
-	// One read per repo per cycle; tokenItem costs one `security` fork (~15 ms).
-	const token = readToken(config)
 	const res = await fetch("https://api.github.com/graphql", {
 		method: "POST",
 		headers: { authorization: `bearer ${token}`, "content-type": "application/json" },
@@ -630,7 +631,10 @@ async function pollRepo(config: RepoConfig): Promise<void> {
 			isDraft: pr.isDraft,
 			merged: pr.merged,
 			mergedAt: pr.mergedAt,
+			mergeSha: pr.mergeCommit?.oid ?? null,
+			closedAt: pr.closedAt,
 			branch: pr.headRefName,
+			labels: pr.labels?.nodes.map(label => label.name) ?? [],
 			title: pr.title,
 			checks: rollup,
 			reviewDecision: pr.reviewDecision, // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | null
@@ -767,10 +771,31 @@ function reapMergedWorktrees(checkout: string): void {
 async function poll(): Promise<void> {
 	const configs = loadAllConfigs() as RepoConfig[]
 	for (const config of configs) {
+		const state = varDir(config.name)
+		let watching = false
 		try {
-			await pollRepo(config)
+			watching = prepareWatcher(state)
+		} catch (error) {
+			console.error(`[${config.name}] watcher setup failed: ${error}`)
+		}
+		let token = ""
+		try {
+			token = readToken(config)
+			await pollRepo(config, token)
 		} catch (e) {
 			console.error(`${new Date().toISOString()} [${config.name}] poll failed: ${e instanceof Error ? e.message : e}`)
+		}
+		// Drain local inboxes even if this GitHub cycle failed. Isolate each
+		// repo's gh identity and finish routing before the next poll.
+		if (!watching) continue
+		try {
+			const child = Bun.spawn([process.execPath, "--config=/dev/null", "--no-env-file", `${import.meta.dir}/../watch/route.ts`, "--once"], {
+				stdin: "ignore", stdout: "inherit", stderr: "inherit",
+				env: { ...process.env, AGENT_STATE_DIR: state, GH_TOKEN: token, GH_REPO: `${config.org}/${config.repo}` },
+			})
+			if (await child.exited !== 0) console.error(`[${config.name}] watcher exited ${child.exitCode}`)
+		} catch (error) {
+			console.error(`[${config.name}] watcher failed: ${error}`)
 		}
 	}
 }

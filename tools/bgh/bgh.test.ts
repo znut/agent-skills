@@ -27,7 +27,7 @@ const run = (args: string[], env: Record<string, string> = {}) => {
 	rmSync(calls, { force: true });
 	const r = spawnSync(join(import.meta.dir, "bgh"), args, {
 		cwd: repo,
-		env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "fixture", GIT_CONFIG_GLOBAL: "/dev/null", CALLS: calls, ...env },
+		env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "fixture", AGENT_RUNTIME_DIR: join(dir, "runtime"), GIT_CONFIG_GLOBAL: "/dev/null", CALLS: calls, ...env },
 		encoding: "utf8",
 	});
 	let log: string[] = [];
@@ -73,3 +73,27 @@ test("a failed auto-merge warns and keeps the command's success", () => {
 	expect(r.log).toContain(merge);
 	expect(r.stderr).toContain("auto-merge not enabled for https://github.com/o/r/pull/7");
 });
+
+test("the path labeler takes over at main even for a worker on an older branch", () => {
+	const git = (...args: string[]) => {
+		const r = spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.test", ...args], { cwd: repo })
+		expect(r.status).toBe(0)
+	}
+	const runtime = join(dir, "runtime")
+	const record = join(runtime, "run-records/task")
+	mkdirSync(record, { recursive: true })
+	writeFileSync(join(record, "cwd"), repo)
+	writeFileSync(join(record, "lane"), "platform")
+	const create = () => run(["pr", "create", "--draft", "--label", "docs"], { AGENT_RUNTIME_DIR: runtime }).log
+	git("commit", "--allow-empty", "--no-gpg-sign", "-m", "base")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	mkdirSync(join(repo, ".github"), { recursive: true })
+	writeFileSync(join(repo, ".github/labeler.yml"), "'lane:platform':\n  - changed-files: []\n")
+	git("add", ".github")
+	git("commit", "--no-gpg-sign", "-m", "path labels")
+	expect(create()).toEqual(["pr create --draft --label docs --label lane:platform"])
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	git("checkout", "--detach", "HEAD~1")
+	expect(create()).toEqual(["pr create --draft --label docs"])
+	expect(readFileSync(join(record, "lane"), "utf8")).toBe("platform")
+})

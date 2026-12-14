@@ -13,7 +13,8 @@ tools/
   config/example.json        example config (copy the pattern; real configs
                               live OUTSIDE this repo, under $AGENT_TOOLS_HOME/config/)
   lib/                        shared config-loading + atomic-write helpers
-  gh-status/poller.ts         multi-repo PR status poller (bun)
+  gh-status/poller.ts         multi-repo GitHub poller and machine watcher (bun)
+  watch/                      role routing and local event readers
   board-snapshot/             board -> $AGENT_TOOLS_HOME/var/<name>/board-snapshot.md
   bgh/                        per-clone-identity gh wrapper; install as gh too
                               (bgh/README.md)
@@ -45,10 +46,11 @@ The state directory comes from `AGENT_STATE_DIR` or, when unset, the
 is `~/.config/agent-tools`. The file uses one `key=value` per line.
 
 Under the shared state directory, `gh-status/` and `board-snapshot.md` hold
-GitHub activity, with `warm-snapshot/`, `gate/`, and `chains/` for sessions.
+GitHub activity, with `warm-snapshot/` and `gate/` for sessions.
 Files keyed by [role](watch/README.md#role-names) survive session restarts:
 `session-bus/<role>-inbox/` (with `archive/`), `self-events/<role>.ids`,
-`comment-cursor/<role>.json`, `notes/<role>.md`, and `rules-read/<role>.stamp`.
+`events/<role>`, `event-cursors/<role>`, `notes/<role>.md`, and `rules-read/<role>.stamp`.
+The [watcher](watch/README.md) and pane share the lane subscriptions seeded at first use.
 Use the paths reported by `boot-report` when resuming a role.
 
 ## Config contract (`$AGENT_TOOLS_HOME/config/<name>.json`)
@@ -80,12 +82,11 @@ shows the shape (fill-me-in placeholders); copy it to
 - `status/pr-<n>.json` (current snapshot per PR), `status/state.json`
 - `events/pr-<n>.log` — the PR's timeline, append-only JSONL: merged, closed,
   checks-success, checks-failure, checks-cancelled, approved, changes-requested, commented,
-  ready-stale, conflict. One watcher per PR sees every event.
+  ready-stale, conflict. The machine watcher routes new events to role readers.
 - `events/ci.log` — repo CI health, JSONL `{at, type, run, branch, workflow,
   minutes?, detail?}`: main-red, ci-queued, ci-slow, host-strain; with `releaseModule`
   set, also the module's release-run, release-promoted, release-red and deploy-live. Past 256 KiB it rotates to
-  `ci.log.1` (replacing any older one) and a fresh `ci.log` starts. A line-cursor consumer sees the
-  shrunk file as a reset; events appended since its last read can be in `ci.log.1`.
+  `ci.log.1` (replacing any older one) and a fresh `ci.log` starts.
 - `events/pr-<n>.merged` — marker, for watchers that key on a path
 - `events/pr-<n>.comments.json`, `events/issue-<n>.log`,
   `events/issue-<n>.comments.json` — the latest comment batch and the issue

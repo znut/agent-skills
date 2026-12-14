@@ -1,0 +1,7 @@
+{
+  "pm-cc-platform": ["platform", "control-plane"],
+  "pm-cc-opd": ["practice", "emr", "portal"],
+  "pm-cd-opd": ["practice", "emr", "portal"],
+  "pm-cc-hrm": ["hrm", "accounting", "inventory", "portal"],
+  "pm-cc-product": ["practice", "emr", "portal"]
+}

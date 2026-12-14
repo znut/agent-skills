@@ -1,0 +1,185 @@
+import { expect, test } from "bun:test"
+import { spawnSync } from "node:child_process"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+
+const PLATFORM = "pm-cc-platform"
+const PRODUCT = "pm-cc-product"
+const OPD = "pm-cd-opd"
+const QA = "pm-cd-qa"
+const roles = [PLATFORM, PRODUCT, OPD, QA]
+const sha = (letter: string) => letter.repeat(40)
+const jsonl = (...rows: object[]) => rows.map(row => JSON.stringify(row) + "\n").join("")
+
+function fixture() {
+	const root = mkdtempSync(join(tmpdir(), "role-routing-"))
+	const state = join(root, "state")
+	const runtime = join(root, "runtime")
+	const status = join(state, "gh-status/status")
+	const logs = join(state, "gh-status/events")
+	const bin = join(root, "bin")
+	for (const dir of [bin, status, logs, join(root, "config"), join(root, "var")]) mkdirSync(dir, { recursive: true })
+	symlinkSync(state, join(root, "var/project"))
+	writeFileSync(join(state, "lane-subscriptions.json"), JSON.stringify({
+		[PLATFORM]: ["platform", "portal"], [OPD]: ["portal", "emr"], [PRODUCT]: ["portal", "practice"], [QA]: ["portal"],
+	}))
+	const env = { ...process.env, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: root, AGENT_STATE_DIR: state,
+		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GH_REPO: "", GH_TOKEN: "", AGENT_WATCH_LANE_BOT_LOGIN: "" }
+	const run = (...args: string[]) => {
+		const r = spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 8000 })
+		if (r.status !== 0 || r.stderr) throw new Error(r.stderr || String(r.error))
+		return r.stdout
+	}
+	const poll = () => run(join(import.meta.dir, "route.ts"), "--once")
+	const owner = (branch: string, role: string, project = state, time = 0) => {
+		const path = join(runtime, "run-records", branch.split("/").at(-1)! + "-" + role)
+		mkdirSync(path, { recursive: true })
+		for (const [name, text] of Object.entries({ role, "dispatch-state": project, "dispatch-branch": branch, "dispatch-ms": String(time), done: "" })) {
+			writeFileSync(join(path, name), text + "\n")
+		}
+	}
+	const lines = (role: string) => {
+		const file = join(state, "events", role)
+		return existsSync(file) ? readFileSync(file, "utf8") : ""
+	}
+	const inbox = (role: string) => {
+		const path = join(state, "session-bus", role + "-inbox")
+		mkdirSync(path, { recursive: true })
+		writeFileSync(join(path, "note.md"), "---\nfrom: pm-pi-hrm\nsubject: Question\n---\n")
+	}
+	const gh = (script: string) => {
+		for (const name of ["gh", "bgh"]) writeFileSync(join(bin, name), `#!/bin/sh
+			printf '%s\\n' "$*" >> "${root}/calls"
+			${script}\n`, { mode: 0o755 })
+	}
+	gh("exit 1")
+	const calls = () => readFileSync(join(root, "calls"), "utf8").trim().split("\n")
+	return { root, state, status, logs, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+test("one launchd poll gives three subscribers the merge, its owner the red, and QA only demo and its inbox", () => {
+	const w = fixture()
+	try {
+		const tokenFile = join(w.root, "token")
+		const releaseModule = join(w.root, "release.mjs")
+		writeFileSync(tokenFile, "fixture")
+		writeFileSync(releaseModule, `export function pollRelease(config, prev) {
+			return { events: prev.deployed ? [] : [
+				{ type: "deploy-live", target: "demo", sha: "${sha("d")}" },
+				{ type: "deploy-live", target: "other", sha: "${sha("e")}" },
+			], state: { deployed: true } }
+		}`)
+		writeFileSync(join(w.root, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", tokenFile, releaseModule }))
+		writeFileSync(join(w.status, "state.json"), '{"ciFired":{}}')
+		writeFileSync(join(w.logs, "ci.log"), jsonl({ type: "main-red", sha: sha("e") }))
+		mkdirSync(join(w.state, "gh-status/watch"))
+		writeFileSync(join(w.state, "gh-status/watch", OPD + ".list"), "issue:11\n")
+		w.owner("feat/chart", OPD)
+		w.owner("feat/chart", PLATFORM, join(w.root, "another-state"))
+		w.inbox(QA)
+		w.inbox(PRODUCT)
+		w.gh(`[ "$GH_TOKEN" = fixture ] || exit 1
+			case "$*" in
+				*"repos/org/app/actions/runs/71/jobs?"*) echo '{"jobs":[{"id":91,"name":"tests","conclusion":"failure"}]}' ;;
+				*"repos/org/app/actions/jobs/91/logs") echo '##[error]FAIL totals' ;;
+				*) exit 1 ;;
+			esac`)
+		const pr = {
+			number: 10, state: "MERGED", headRefName: "feat/chart", merged: true, mergedAt: new Date().toISOString(),
+			mergeCommit: { oid: sha("a") }, labels: { nodes: [{ name: "lane:portal" }, { name: "lane:emr" }] },
+			comments: { nodes: [], totalCount: 0 }, reviews: { nodes: [], totalCount: 0 }, commits: { nodes: [] },
+		}
+		const run = { id: 71, name: "CI", head_sha: sha("a"), head_branch: "main", status: "completed", conclusion: "failure" }
+		const output = w.run("-e", `
+			import { poll } from ${JSON.stringify(join(import.meta.dir, "../gh-status/poller.ts"))}
+			let graphql = 0, actions = 0
+			globalThis.fetch = async url => {
+				if (url.endsWith("/graphql")) {
+					graphql++
+					return Response.json({ data: { viewer: { login: "human" }, repository: { pullRequests: { nodes: [${JSON.stringify(pr)}] } } } })
+				}
+				if (url.includes("/actions/runs?")) {
+					actions++
+					return Response.json({ workflow_runs: [${JSON.stringify(run)}] })
+				}
+				return Response.json([])
+			}
+			await poll()
+			await Bun.write(${JSON.stringify(join(w.logs, "issue-11.log"))}, JSON.stringify({ type: "commented", actor: "human", body: "Hi" }) + "\\n")
+			await poll()
+			console.log(graphql, actions)
+		`)
+		expect(output.trim()).toBe("2 2")
+		expect(w.calls()).toHaveLength(2)
+		expect(roles.flatMap(role => w.lines(role).match(/^main:red .+$/gm) ?? [])).toEqual(['main:red aaaaaaaaa [tests "FAIL totals"]'])
+		expect(w.lines(OPD)).toBe('main:red aaaaaaaaa [tests "FAIL totals"]\npr:10 merged aaaaaaaaa\nissue:11 human comments ["Hi"]\n')
+		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\npr:10 merged aaaaaaaaa\n')
+		expect(w.lines(PLATFORM)).toBe("deploy:demo ddddddddd live\ndeploy:other eeeeeeeee live\npr:10 merged aaaaaaaaa\n")
+		expect(w.lines(QA)).toBe('bus:pm-pi-hrm note.md "Question"\ndeploy:demo ddddddddd live\n')
+	} finally {
+		w.close()
+	}
+})
+
+test("red routing prefers the branch owner, then latest owned merge in the affected lane, with infrastructure overrides", () => {
+	const w = fixture()
+	try {
+		const merged = (number: number, branch: string, mergeSha: string, day: number, lane: string, role?: string) => {
+			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({
+				branch, labels: ["lane:" + lane], state: "MERGED", mergedAt: `2026-12-0${day}T12:00:00Z`, mergeSha,
+			}))
+			if (role) w.owner(branch, role)
+		}
+		merged(5, "fix/first", sha("a"), 1, "portal", OPD)
+		merged(1, "fix/last", sha("b"), 2, "portal", PRODUCT)
+		merged(4, "fix/unrelated", sha("c"), 3, "platform", PLATFORM)
+		merged(8, "fix/manual", sha("d"), 4, "portal")
+		w.owner("fix/first", PLATFORM, w.state, Date.parse("2026-12-05T00:00:00Z"))
+		w.gh(`case "$*" in
+			*"runs/2/jobs?"*) echo '{"jobs":[{"id":22,"name":"Checks","conclusion":"failure"}]}' ;;
+			*"jobs/22/logs") echo '##[error]Process completed with exit code 124.' ;;
+			*) exit 1 ;;
+		esac`)
+		w.poll()
+		appendFileSync(join(w.logs, "ci.log"), jsonl(
+			{ type: "main-red", sha: sha("d") },
+			{ type: "release-run", run: 1, outcome: "regression failed", sha: sha("a") },
+			{ type: "release-red", channel: "rc", sha: sha("d"), reason: "regression" },
+			{ type: "main-red", run: 2, sha: sha("a") },
+			{ type: "release-run", run: 2, outcome: "release failed", sha: sha("a") },
+			{ type: "release-red", channel: "rc", sha: sha("b"), reason: "The self-hosted runner lost communication with the server" },
+		))
+		w.poll()
+		w.poll()
+		expect(w.lines(OPD)).toBe("release:1 regression failed\n")
+		expect(w.lines(PRODUCT)).toBe('main:red ddddddddd\nrelease:rc red ["regression"]\n')
+		expect(w.lines(PLATFORM)).toBe('main:red aaaaaaaaa [Checks "killed at the step time limit (exit 124)"]\nrelease:2 release failed\nrelease:rc red ["The self-hosted runner lost communication with the server"]\n')
+		expect(w.lines(QA)).toBe("")
+		expect(w.calls().filter(call => call.includes("runs/2/jobs"))).toHaveLength(1)
+	} finally {
+		w.close()
+	}
+})
+
+test("labeling one cycle later delivers each PR once, suppressing only a role's own comment", () => {
+	const w = fixture()
+	try {
+		w.poll()
+		mkdirSync(join(w.state, "self-events"))
+		writeFileSync(join(w.state, "self-events", PRODUCT + ".ids"), "11\n")
+		writeFileSync(join(w.logs, "pr-8.log"), jsonl(
+			{ type: "commented", actor: "owner", id: 11, body: "ready" }, { type: "conflict" },
+		))
+		const path = join(w.status, "pr-8.json")
+		writeFileSync(path, '{"state":"OPEN","labels":["role:pm-cc-platform"]}')
+		w.poll()
+		expect(roles.map(w.lines)).toEqual(["", "", "", ""])
+		writeFileSync(path, '{"state":"OPEN","labels":["lane:emr","lane:practice"]}')
+		w.poll()
+		w.poll()
+		expect(roles.map(w.lines)).toEqual(["", "pr:8 conflict\n", 'pr:8 owner comments ["ready"]\npr:8 conflict\n', ""])
+	} finally {
+		w.close()
+	}
+})

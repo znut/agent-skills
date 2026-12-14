@@ -13,7 +13,6 @@ import {
   lines,
   localEnvValue,
   parentDir,
-  chainLinks,
   prMark,
   sortPrs,
   type PrMark,
@@ -59,10 +58,10 @@ type Row = {
   parent?: string
   children: Row[]
 }
-type PrRow = { number: number; title: string; mark: PrMark }
+type PrRow = { number: number; title: string; mark: PrMark; lanes: string[] }
 const MARK_TONES: Record<PrMark, number> = { '✓': TONES.good as number, '⋯': TONES.mid as number, '✗': TONES.bad as number, '⚡': TONES.bad as number }
-type PrFile = { mtimeMs: number; pr: PrRow | null }
-type PrCache = { key: string; files: Map<string, PrFile>; open: Map<number, PrRow> }
+type PrFile = { mtimeMs: number; pr: PrRow | null; merged: { branch: string; at: number } | null }
+type PrCache = { dir: string; key: string; files: Map<string, PrFile>; open: Map<number, PrRow> }
 
 const REFRESH_MS = 3000
 const RECENT_DONE = 5
@@ -72,9 +71,9 @@ const TAIL_BYTES = 262_144
 const ACCENT = '#CBA6F7'
 const isLive = ({ status }: Pick<Run, 'status'>) => status === 'running' || status === 'queued'
 
-let prCache: PrCache = { key: '', files: new Map(), open: new Map() }
-type Board = { key: string; done: Set<number>; titles: Map<number, string> }
-const NO_BOARD: Board = { key: '', done: new Set(), titles: new Map() }
+let prCache: PrCache = { dir: '', key: '', files: new Map(), open: new Map() }
+type Board = { key: string; titles: Map<string, string> }
+const NO_BOARD: Board = { key: '', titles: new Map() }
 let boardCache = NO_BOARD
 
 async function readText($: $, path: string): Promise<string> {
@@ -157,10 +156,10 @@ const DISCOVER_RUNS = String.raw`
 
 async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, sid: string): Promise<Probe | null> {
   const names = new Map(entries.map(entry => [entry.name, entry]))
-  if (!sid || (!names.has('pid') && !names.has('queue-pid')) || !names.has('owner-session')) return null
+  if (!sid || (!names.has('pid') && !names.has('queue-pid') && !names.has('native')) || !names.has('owner-session')) return null
   if (await readText($, `${dir}/owner-session`) !== sid) return null
   const field = (name: string) => (names.has(name) ? readText($, `${dir}/${name}`) : Promise.resolve(''))
-  const [pid, queuePid, provider, model, start, end, exitCode, cwd, agent] = await Promise.all([
+  const [pid, queuePid, provider, model, start, end, exitCode, cwd, agent, ticket, branch, dispatched, startMs] = await Promise.all([
     field('pid'),
     field('queue-pid'),
     field('provider'),
@@ -170,6 +169,10 @@ async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, si
     field('exit-code'),
     field('cwd'),
     field('agent'),
+    field('ticket'),
+    field('dispatch-branch'),
+    field('dispatch-ms'),
+    field('start-ms'),
   ])
   const lastMtime = Math.max(0, ...entries.map(entry => entry.mtimeMs))
   return {
@@ -183,9 +186,14 @@ async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, si
       label: labelOf(dir, isPanel),
       cwd,
       isReviewer: isPanel || agent === 'reviewer',
+      isWorker: names.has('native') || names.has('dispatch-ms') || /^worker(?:-|$)/.test(agent),
+      native: names.has('native') && !pid,
+      ticket: /^\d+$/.test(ticket) ? ticket : null,
+      branch,
+      dispatchedAt: Number(dispatched) || null,
       model: [provider, model].filter(Boolean).join('/'),
       status: 'running',
-      startedAt: epochMs(start),
+      startedAt: Number(startMs) || epochMs(start),
       endedAt: epochMs(end) ?? (lastMtime || null),
     },
   }
@@ -228,7 +236,7 @@ async function scanRuns($: $, options: PluginOptions, now: number, probes: Map<s
     const { startedAt } = one.run
     const pid = startedAt === null ? one.queuePid || one.pid : one.pid
     const recent = startedAt === null || now - startedAt <= LIVE_WINDOW_MS
-    const status = statusOf(one.hasDone, one.exitCode, recent && alive.has(pid), startedAt !== null)
+    const status = statusOf(one.hasDone, one.exitCode, recent && (one.run.native || alive.has(pid)), startedAt !== null)
     const run = { ...one.run, status }
     ;(isLive(run) ? live : done).push(run)
   }
@@ -276,6 +284,7 @@ async function readNativeTail($: $, agentId: string): Promise<Tail> {
 async function refreshPrCache($: $, dir: string): Promise<PrCache> {
   const entries = (await listDir($, `${dir}/status`)).filter(entry => entry.kind === 'file' && /^pr-\d+\.json$/.test(entry.name))
   const key = entries.map(entry => `${entry.name}:${entry.mtimeMs}`).sort().join('|')
+  if (prCache.dir !== dir) prCache = { dir, key: '', files: new Map(), open: new Map() }
   const cache = prCache
   if (cache.key !== key) {
     const current = new Set(entries.map(entry => entry.name))
@@ -283,10 +292,16 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
     const changed = entries.filter(entry => cache.files.get(entry.name)?.mtimeMs !== entry.mtimeMs)
     const parsed = await Promise.all(changed.map(async entry => {
       const value = jsonObject(await readText($, `${dir}/status/${entry.name}`))
+      const lanes = Array.isArray(value?.labels)
+        ? value.labels.flatMap((label: unknown) => typeof label === 'string' && label.startsWith('lane:') ? [label.slice(5)] : [])
+        : []
       const pr = value?.state === 'OPEN' && value.isDraft === false && typeof value.number === 'number'
-        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks) }
+        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks), lanes }
         : null
-      return [entry.name, { mtimeMs: entry.mtimeMs, pr }] as const
+      const merged = value?.state === 'MERGED' && typeof value.branch === 'string'
+        ? { branch: value.branch, at: Date.parse(String(value.mergedAt ?? value.updatedAt)) }
+        : null
+      return [entry.name, { mtimeMs: entry.mtimeMs, pr, merged }] as const
     }))
     for (const [name, file] of parsed) cache.files.set(name, file)
     cache.open = new Map([...cache.files.values()].flatMap(file => file.pr ? [[file.pr.number, file.pr] as const] : []))
@@ -297,10 +312,16 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
 
 async function readReadyPrs($: $): Promise<PrRow[]> {
   if (!await repoRoot($)) return []
-  const state = await resolveStateDir($)
+  const [state, role] = await Promise.all([resolveStateDir($), sessionRole($)])
   if (!state) return []
-  const cache = await refreshPrCache($, `${state}/gh-status`)
-  return sortPrs([...cache.open.values()])
+  const [cache, subscriptions] = await Promise.all([
+    refreshPrCache($, `${state}/gh-status`),
+    readText($, `${state}/lane-subscriptions.json`),
+  ])
+  const lanes = jsonObject(subscriptions)?.[role]
+  return sortPrs([...cache.open.values()].filter(pr =>
+    !pr.lanes.length || (Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))),
+  ))
 }
 
 // Repo panels: the list re-read when its file changes; each panel's last good output and last
@@ -518,7 +539,7 @@ async function resolveStateDir($: $): Promise<string | null> {
   })
 }
 
-// board-snapshot.md's issue rows, cached on its mtime and size: the Done set and each title (a
+// Board issue titles, cached on mtime and size (a
 // `\|` in a cell is a literal pipe; the Status cell has five cells after it).
 async function readBoard($: $): Promise<Board> {
   const state = await resolveStateDir($)
@@ -526,26 +547,15 @@ async function readBoard($: $): Promise<Board> {
   if (!state || !stat) return NO_BOARD
   const key = `${state}|${stat.mtimeMs}:${stat.size}`
   if (boardCache.key !== key) {
-    const board: Board = { key, done: new Set(), titles: new Map() }
+    const board: Board = { key, titles: new Map() }
     for (const line of (await readText($, `${state}/board-snapshot.md`)).split('\n')) {
       const row = /^\| #(\d+) \| (.*) \| ([^|]*) \|(?:[^|]*\|){5}$/.exec(line)
       if (!row) continue
-      board.titles.set(Number(row[1]), (row[2] ?? '').replaceAll('\\|', '|').trim())
-      if (row[3]?.trim() === 'Done') board.done.add(Number(row[1]))
+      board.titles.set(row[1]!, (row[2] ?? '').replaceAll('\\|', '|').trim())
     }
     boardCache = board
   }
   return boardCache
-}
-
-// `<state>/chains/<session-id>`: one chain a line, issue numbers in dispatch order.
-async function readChains($: $): Promise<number[][]> {
-  const [state, sid] = await Promise.all([resolveStateDir($), $.session.id()])
-  if (!state || !sid) return []
-  return (await readText($, `${state}/chains/${sid}`))
-    .split('\n')
-    .map(line => line.split(/\s+/).flatMap(token => (/^#?\d+$/.test(token) ? [Number(token.replace('#', ''))] : [])))
-    .filter(chain => chain.length > 0)
 }
 
 function jsonObject(text: string): Record<string, unknown> | null {
@@ -555,10 +565,6 @@ function jsonObject(text: string): Record<string, unknown> | null {
   } catch {
     return null
   }
-}
-
-function issueNumber(text: string): string | null {
-  return /#(\d+)/.exec(text)?.[1] ?? /\/issues\/(\d+)/.exec(text)?.[1] ?? /\/pull\/(\d+)/.exec(text)?.[1] ?? null
 }
 
 function safeHref(href: string): string | null {
@@ -657,12 +663,15 @@ const ROLE_DIR = '/tmp/cc-session-roles'
 const ROLE_WAIT_TICKS = 60
 let roleTicksLeft = 0
 
+async function sessionRole($: $): Promise<string> {
+  const sid = await $.session.id()
+  return sid && !/[/]|\.\./.test(sid) ? readText($, `${ROLE_DIR}/${sid}`) : ''
+}
+
 async function openForManager($: $): Promise<void> {
   if (roleTicksLeft <= 0) return
   roleTicksLeft--
-  const sid = await $.session.id()
-  if (!sid || /[/]|\.\./.test(sid)) return
-  if (!MANAGER_ROLE.test(await readText($, `${ROLE_DIR}/${sid}`))) return
+  if (!MANAGER_ROLE.test(await sessionRole($))) return
   roleTicksLeft = 0
   await $.ui.open({ id: PANE, title: 'Workers' })
 }
@@ -692,7 +701,7 @@ let runs: Run[] = []
 let rows: Row[] = []
 let prs: PrRow[] = []
 let repo: string | null = null
-let chains: ReturnType<typeof chainLinks>[] = []
+let chain: Run[] = []
 let board = NO_BOARD
 let selectedTail: { key: string; tail: Tail } | null = null
 let refreshTimer: Timer | null = null
@@ -709,8 +718,8 @@ const paneKey = (open: string[], chosen: string | null) => {
     visibleRows(rows, open).map(({ row, isChild }) =>
       [row.key, isChild, row.kind, row.label, row.status, row.avatar, row.model, row.duration, row.children.length]),
     shown && [shown.key, shown.label, shown.status, selectedTail?.key === shown.key ? selectedTail.tail : null],
-    prs, prs.length > 0 || chains.length > 0 ? repo : null,
-    chains.map(chain => chain.map(issue => [issue, board.titles.get(issue.n)])),
+    prs, prs.length > 0 || chain.length > 0 ? repo : null,
+    chain.map(run => [run, run.ticket && board.titles.get(run.ticket)]),
     panelListKey,
   ])
 }
@@ -727,35 +736,39 @@ async function refresh($: $, options: PluginOptions): Promise<void> {
     const now = await $.clock.now()
     const scope = JSON.stringify(await Promise.all([$.session.root(), $.session.id()]))
     if (scope !== probeScope) {
+      prCache = { dir: '', key: '', files: new Map(), open: new Map() }
       probeScope = scope
       probes.clear()
       diskTail = null
       runs = []
     }
-    const [scanned, agents, nextPrs, nextRepo, chainFile, root] = await Promise.all([
+    const [scanned, agents, nextPrs, nextRepo, root] = await Promise.all([
       scanRuns($, options, now, probes), $.agent.list().catch(() => []), readReadyPrs($),
-      resolveRepo($), readChains($), repoRoot($),
+      resolveRepo($), repoRoot($),
     ])
+    runs = scanned ?? runs
+    const merged = new Map<string, number>()
+    for (const { merged: pr } of prCache.files.values()) {
+      if (pr && Number.isFinite(pr.at)) merged.set(pr.branch, Math.max(merged.get(pr.branch) ?? 0, pr.at))
+    }
+    const nextChain = runs.filter(run => isLive(run) && run.isWorker &&
+      !(run.branch && (merged.get(run.branch) ?? 0) + 999 >= (Math.max(run.startedAt ?? 0, run.dispatchedAt ?? 0) || Infinity)))
+      .sort((a, b) => (a.startedAt ?? a.dispatchedAt ?? a.endedAt ?? 0) - (b.startedAt ?? b.dispatchedAt ?? b.endedAt ?? 0))
     const [nextBoard, specs, chosen] = await Promise.all([
-      chainFile.length > 0 ? readBoard($) : NO_BOARD,
+      nextChain.some(run => run.ticket) ? readBoard($) : NO_BOARD,
       root ? readPanelSpecs($, root) : [],
       read($, selectedRun),
     ])
-    runs = scanned ?? runs
-    const nextRows = rowsFor(runs, agents, now)
+    const nextRows = rowsFor(runs.filter(run => !run.native), agents, now)
     const shown = selectedRow(nextRows, chosen)
     const tail = shown ? await tailOf($, shown) : null
     const [open, currentChoice, refreshedAt] = await Promise.all([read($, expanded), read($, selectedRun), $.clock.now()])
-    const active = new Set(allRows(nextRows).flatMap(row => {
-      const n = row.status === 'running' ? issueNumber(row.label) : null
-      return n ? [Number(n)] : []
-    }))
     lastRefreshAt = refreshedAt
     rows = nextRows
     prs = nextPrs
     repo = nextRepo
     board = nextBoard
-    chains = chainFile.map(chain => chainLinks(chain, board.done, active)).filter(chain => chain.length > 0)
+    chain = nextChain
     if (chosen === currentChoice) selectedTail = shown && tail ? { key: shown.key, tail } : null
     panelListKey = panelTitles(specs)
     if (root) schedulePanels($, root, specs, now)
@@ -820,8 +833,7 @@ export const register: Register = (on, options) => {
     syncFrames($)
     // a card's top counts pane rows: the panels are the first rows of the pane
     const panels = root ? panelViews(root, specs, openPanels, tabPicks, filterPicks, 0, e.props.bodyColumns, e.props.scroll.offset + e.props.scroll.bodyRows) : []
-    // chain row i sits below the panels (one line each: head, error, chips, columns, rows, no
-    // data, note) and the Needs you list (title, one line per PR, a blank line)
+    // The dispatch row sits below the repo panels and Needs you.
     const panelLines = panels.reduce(
       (sum, view) => sum + 1 + (view.error ? 1 : 0) + view.chipRows.length + (view.header.length > 0 ? 1 : 0) + view.rows.length + (view.noData ? 1 : 0) + (view.tab?.note ? 1 : 0),
       0,
@@ -919,24 +931,19 @@ export const register: Register = (on, options) => {
             })}
           </Box>
         )}
-        {chains.length > 0 && (
-          <Box key="chains" flexDirection="column" marginBottom={1}>
-            {chains.map((chain, i) => (
-              <Box key={`chain:${i}`} flexDirection="row">
-                {chain.map(({ n, mark }, k) => {
-                  const href = repo ? safeHref(`https://github.com/${repo}/issues/${n}`) : null
-                  return (
-                    <Box key={`chain-issue:${i}:${k}`} flexDirection="row" flexShrink={0} hover={{ scope: `chain:${i}:${n}`, backgroundColor: COLUMN_LIT }}>
-                      {k > 0 && <Text dimColor>{' → '}</Text>}
-                      <Text color={mark === 'merged' ? 'green' : mark === 'active' ? ACCENT : undefined} dimColor={mark === 'merged'}>
-                        {href ? <Link href={href} label={`#${n}`} /> : `#${n}`}
-                        {mark === 'merged' ? ' ✓' : ''}
-                      </Text>
-                    </Box>
-                  )
-                })}
-              </Box>
-            ))}
+        {chain.length > 0 && (
+          <Box key="chains" flexDirection="row" marginBottom={1}>
+            {chain.map((run, i) => {
+              const { ticket } = run
+              const label = ticket ? `#${ticket}` : run.label
+              const href = repo && ticket ? safeHref(`https://github.com/${repo}/issues/${ticket}`) : null
+              return (
+                <Box key={run.dir} flexDirection="row" flexShrink={0} hover={{ scope: `chain:${i}`, backgroundColor: COLUMN_LIT }}>
+                  {i > 0 && <Text dimColor>{' → '}</Text>}
+                  <Text color={run.status === 'running' ? ACCENT : undefined}>{href ? <Link href={href} label={label} /> : label}</Text>
+                </Box>
+              )
+            })}
           </Box>
         )}
         <Text bold>Workers</Text>
@@ -1002,22 +1009,20 @@ export const register: Register = (on, options) => {
           ),
         )}
         {/* a hovered #N reveals a card of its board title, below its chain row or else above it */}
-        {chains.flatMap((chain, i) =>
-          chain.flatMap(({ n, mark }, k) => {
-            const title = board.titles.get(n)
-            if (title === undefined) return []
-            const head = `#${n}${mark === 'merged' ? ' ✓' : ''} · `
-            const width = Math.min(e.props.bodyColumns, head.length + title.length + 4)
-            return [
-              <Box key={`chain-card:${i}:${k}`} {...CARD} top={placeBeside(chainTop + i, 1, 3, paneRows).x} left={0} width={width} hover={{ display: 'flex', scope: `chain:${i}:${n}` }}>
-                <Box key="chain-card-line" flexDirection="row" flexWrap="nowrap">
-                  <Text color={mark === 'merged' ? 'green' : mark === 'active' ? ACCENT : CARD_TEXT}>{head}</Text>
-                  <Text color={CARD_TEXT} wrap="truncate-end">{title}</Text>
-                </Box>
-              </Box>,
-            ]
-          }),
-        )}
+        {chain.flatMap((run, i) => {
+          const title = run.ticket && board.titles.get(run.ticket)
+          if (!title) return []
+          const head = `#${run.ticket} · `
+          const width = Math.min(e.props.bodyColumns, head.length + title.length + 4)
+          return [
+            <Box key={`chain-card:${i}`} {...CARD} top={placeBeside(chainTop, 1, 3, paneRows).x} left={0} width={width} hover={{ display: 'flex', scope: `chain:${i}` }}>
+              <Box key="chain-card-line" flexDirection="row" flexWrap="nowrap">
+                <Text color={run.status === 'running' ? ACCENT : CARD_TEXT}>{head}</Text>
+                <Text color={CARD_TEXT} wrap="truncate-end">{title}</Text>
+              </Box>
+            </Box>,
+          ]
+        })}
       </Box>
     )
   })

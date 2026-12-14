@@ -99,15 +99,6 @@ export function localEnvValue(text: string, key: string, home: string): string |
   return value || null
 }
 
-// A chain from its newest merged issue on: the last merged one before the first open one stays,
-// the merged ones before it go.
-export type ChainLink = { n: number; mark: 'merged' | 'active' | 'next' }
-
-// Merged tickets drop out, so a chain shows only its open work and a finished chain disappears.
-export function chainLinks(chain: number[], merged: Set<number>, active: Set<number>): ChainLink[] {
-  return chain.filter(n => !merged.has(n)).map(n => ({ n, mark: active.has(n) ? 'active' : 'next' }))
-}
-
 // A PR's mark from its gh-status file: a conflict wins, then red, green, and running for the rest.
 export type PrMark = '⚡' | '✗' | '✓' | '⋯'
 

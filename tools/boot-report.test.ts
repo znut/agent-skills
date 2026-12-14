@@ -24,7 +24,7 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 		writeFileSync(gh, `#!/bin/sh
 case "$1 $2" in
 	"api user") printf '%s\n' test-bot ;;
-	"pr list") printf '%s\n' '[{"number":17,"labels":[{"name":"lane:platform"}]},{"number":18,"labels":[{"name":"lane:product"}]},{"number":19,"labels":[{"name":"lane:platform"},{"name":"role:pm-cc-platform"}]}]' ;;
+	"pr list") exit 1 ;;
 esac
 `);
 		chmodSync(gh, 0o755);
@@ -49,6 +49,7 @@ esac
 		expect(fromFile.status).toBe(0);
 		expect(fromFile.stdout).toContain(join(import.meta.dir, "watch/README.md"));
 		expect(fromFile.stdout).toContain("Configured handoff");
+		expect(fromFile.stdout).toContain("Watched lanes: platform control-plane");
 		expect(fromFile.stdout).toContain("identity: test-bot (via gh)\n");
 		const shim = join(dir, "shim");
 		mkdirSync(shim);
@@ -56,23 +57,30 @@ esac
 		const viaBgh = run("", "pm-cc-platform", shim);
 		expect(viaBgh.stdout).toContain("identity: test-bot (via bgh)\n");
 		expect(viaBgh.stdout).not.toContain("gh-wrapper");
-		mkdirSync(join(overridden, "comment-cursor"), { recursive: true });
-		mkdirSync(join(overridden, "gh-status/events"), { recursive: true });
-		writeFileSync(join(overridden, "comment-cursor/pm-cc-platform.json"), '{"last_seen":"2026-01-01T00:00:00.000Z"}');
-		for (const [number, day, body] of [[17, "02", "lane comment"], [19, "03", "owned comment"]]) {
-			writeFileSync(join(overridden, `gh-status/events/pr-${number}.log`), JSON.stringify({
-				at: `2026-01-${day}T00:00:00.000Z`, type: "commented", actor: "fixture", body,
-			}) + "\n");
+		const status = join(overridden, "gh-status/status");
+		mkdirSync(status, { recursive: true });
+		for (const [number, labels] of [[17, ["lane:platform"]], [18, ["lane:portal"]], [19, ["lane:platform", "role:pm-cc-platform"]]]) {
+			writeFileSync(join(status, `pr-${number}.json`), JSON.stringify({ number, labels, state: "OPEN" }) + "\n");
 		}
+		mkdirSync(join(overridden, "gh-status/events"));
+		writeFileSync(join(overridden, "gh-status/events/issue-2.log"), '{"type":"commented","body":"unrouted comment"}\n');
+		writeFileSync(join(status, "state.json"), "{}");
 		const fromEnv = run(overridden);
 		expect(fromEnv.status).toBe(0);
 		expect(fromEnv.stdout).toContain("Override handoff");
 		expect(fromEnv.stdout).not.toContain("Hidden line");
-		const open = fromEnv.stdout.split("## Open PRs")[1].split("## Comment-cursor delta")[0];
-		expect(open).toMatch(/#19[^\n]*\n#17/);
-		expect(fromEnv.stdout).toMatch(/owned comment *\n[^\n]*lane comment/);
+		const open = fromEnv.stdout.split("## Open PRs")[1].split("## Board Ready")[0];
+		expect(open).toContain("#17");
+		expect(open).toContain("#19");
+		expect(open).not.toContain("#18");
+		expect(fromEnv.stdout).not.toContain("unrouted comment");
+		const qa = run(overridden, "pm-cd-qa");
+		expect(qa.stdout).toContain("watch-lane pm-cd-qa --mcp-server");
+		expect(qa.stdout).not.toContain("#17");
+		writeFileSync(join(overridden, "lane-subscriptions.json"), '{"pm-cc-product":["portal","emr"]}');
 		const product = run(overridden, "pm-cc-product");
 		expect(product.status).toBe(0);
+		expect(product.stdout).toContain("Watched lanes: portal emr");
 		expect(product.stdout).toContain("#18");
 		expect(product.stdout).not.toContain("#17");
 		expect(run(overridden, "tl-platform").status).toBe(2);

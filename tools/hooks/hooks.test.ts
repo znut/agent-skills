@@ -20,8 +20,7 @@ function fixture() {
 		CODEX_HOME: join(home, ".codex"), PI_CODING_AGENT_DIR: join(home, ".pi/agent"),
 		AGENT_OWNER_SESSION: "", BIN_DIR: bin,
 		AGENT_DAILY_REPO_DIR: repo, AGENT_DAILY_OUTPUT_DIR: "", AGENT_MAILROOM_ISSUER: "",
-		AGENT_LAUNCHD_PREFIX: "", AGENT_LAUNCH_AGENTS_DIR: "", AGENT_WATCH_LANE_CURSOR_DIR: "",
-		AGENT_WATCH_LANE_CC_PLUGIN: "",
+		AGENT_LAUNCHD_PREFIX: "", AGENT_LAUNCH_AGENTS_DIR: "", GH_REPO: "",
 		CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", PI_SESSION_ID: "",
 		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`,
 	}
@@ -35,20 +34,9 @@ function fixture() {
 	}
 	const fake = (name: string, body: string) =>
 		writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
-	const completeWorker = (task: string, provider: string, status: string, exitCode: number) => {
-		const record = join(runtime, "run-records", task)
-		mkdirSync(record, { recursive: true })
-		writeFileSync(join(record, "lane"), "platform\n")
-		writeFileSync(join(record, "agent"), "worker\n")
-		writeFileSync(join(record, "provider"), provider + "\n")
-		if (provider === "claude") writeFileSync(join(record, "native"), "{}")
-		writeFileSync(join(record, "last-message"), `status: ${status}\n`)
-		writeFileSync(join(record, "exit-code"), String(exitCode))
-		writeFileSync(join(record, "done"), "")
-	}
 	git("init", "-b", "main")
 	git("-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "--allow-empty", "--no-gpg-sign", "-m", "base")
-	return { root, repo, home, machine, state, runtime, bin, env, run, git, fake, completeWorker }
+	return { root, repo, home, machine, state, runtime, bin, env, run, git, fake }
 }
 
 test("user installer previews and merges harness settings, preserves existing keys, and installs a working guard", () => {
@@ -106,7 +94,7 @@ test("user installer previews and merges harness settings, preserves existing ke
 			}), cwd)
 		expect(invoke("worker-bg-guard", "bun test", w.repo).status).toBe(0)
 		expect(invoke("worker-bg-guard", "bun test", worktree).status).toBe(2)
-		expect(invoke("worker-bg-guard", "watch-lane pm-cc-platform 21", worktree).status).toBe(0)
+		expect(invoke("worker-bg-guard", "watch-lane pm-cc-platform", worktree).status).toBe(0)
 		expect(existsSync(preloadMarker)).toBe(false)
 		expect(invoke("monitor-loop-guard", "while true; do watch-lane pm-cc-platform; done", w.repo).status).toBe(2)
 		expect(invoke("force-push-guard", "git push --force origin main", w.repo).status).toBe(2)
@@ -165,7 +153,7 @@ test("force-push guard refuses only a git push whose own arguments force it", ()
 	expect(allowed.filter(command => guard(command) !== 0)).toEqual([])
 })
 
-test("installed watch-lane consumes a PR timeline event once and pane commands run from the checkout", () => {
+test("installed watch-lane consumes only complete lines from its role file and pane commands run from the checkout", () => {
 	const w = fixture()
 	try {
 		w.fake("bgh", 'case "$1" in pr) printf "[]\\n" ;; esac')
@@ -187,16 +175,23 @@ test("installed watch-lane consumes a PR timeline event once and pane commands r
 		w.git("add", "example.ts")
 		w.git("-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "--no-gpg-sign", "-m", "binary")
 		expect(w.run([join(w.bin, "binary-source-guard"), "HEAD~1", "HEAD"]).status).toBe(2)
-		const events = join(w.state, "gh-status/events")
-		const cursors = join(w.state, "watch-lane-cursors/pm-cc-platform")
-		for (const dir of [events, cursors, join(w.state, "session-bus/pm-cc-platform-inbox")]) mkdirSync(dir, { recursive: true })
-		writeFileSync(join(cursors, ".initialized"), "1\n")
-		writeFileSync(join(cursors, "pr-21"), "0\n")
-		writeFileSync(join(events, "pr-21.log"), JSON.stringify({ type: "conflict", actor: "fixture" }) + "\n")
-		const run = w.run([join(w.bin, "watch-lane"), "pm-cc-platform", "21"])
-		expect(run.status).toBe(0)
-		expect(run.stdout).toBe("pr:21 conflict\n")
-		expect(readFileSync(join(cursors, "pr-21"), "utf8")).toBe("1\n")
+		const events = join(w.state, "events")
+		mkdirSync(events, { recursive: true })
+		const file = join(events, "pm-cc-platform")
+		writeFileSync(file, 'pr:21 reviewer comments ["สวัสดี"]\npr:22 mer')
+		writeFileSync(join(events, "pm-cc-product"), "pr:3 closed\n")
+		w.fake("bgh", `touch "${w.root}/called"; exit 1`)
+		const read = (role = "pm-cc-platform") => w.run([join(w.bin, "watch-lane"), role])
+		const peek = () => JSON.parse(w.run([join(w.bin, "watch-lane"), "pm-cc-platform", "--peek"]).stdout)
+		const first = peek()
+		expect(first.text).toBe('pr:21 reviewer comments ["สวัสดี"]\n')
+		expect(peek()).toEqual(first)
+		appendFileSync(file, "ged abcdef123\n")
+		expect(w.run([join(w.bin, "watch-lane"), "pm-cc-platform", "--ack", first.position]).status).toBe(0)
+		expect(read().stdout).toBe("pr:22 merged abcdef123\n")
+		expect(read("pm-cc-product").stdout).toBe("pr:3 closed\n")
+		expect(read("../wrong").status).toBe(2)
+		expect(existsSync(join(w.root, "called"))).toBe(false)
 		for (const pane of ["agent-draw-pane", "agent-runs-pane"]) {
 			const result = w.run([join(w.bin, pane)])
 			expect(result.stderr).toBe("")
@@ -209,72 +204,45 @@ test("installed watch-lane consumes a PR timeline event once and pane commands r
 	}
 })
 
-test("watch-lane delivers activity and merges only to the role or an explicit PR watch", () => {
-	const w = fixture()
-	try {
-		w.env.AGENT_WATCH_LANE_MAX_WAIT = "1"
-		w.fake("bgh", `case "$1 $2" in
-			"pr list") printf '%s\\n' '[{"number":21,"labels":[{"name":"lane:platform"},{"name":"role:pm-cc-platform"}]}]' ;;
-			"api --paginate") printf '%s\\n' '[{"number":22,"pull_request":{"merged_at":"now"},"labels":[{"name":"role:pm-cc-platform"}]}]' ;;
-		esac`)
-		const events = join(w.state, "gh-status/events")
-		mkdirSync(events, { recursive: true })
-		for (const role of ["pm-cc-platform", "pm-pi-platform"]) {
-			mkdirSync(join(w.state, "session-bus", `${role}-inbox`), { recursive: true })
-			const cursors = join(w.state, "watch-lane-cursors", role)
-			mkdirSync(cursors, { recursive: true })
-			writeFileSync(join(cursors, ".initialized"), "1\n")
-			const watch = join(w.state, "gh-status/watch")
-			mkdirSync(join(watch, "merged-seen"), { recursive: true })
-			writeFileSync(join(watch, "merged-seen", `${role}.baseline`), "")
-			writeFileSync(join(watch, `${role}.labels`), "open:21\nmerged:22\n")
-		}
-
-		writeFileSync(join(events, "pr-21.log"), '{"type":"commented","actor":"fixture","body":"owner event"}\n')
-		const watch = (role: string, ...prs: string[]) =>
-			w.run(["bash", join(tools, "watch/watch-lane.sh"), role, ...prs])
-		const comment = 'pr:21 fixture comments ["owner event"]\n'
-		expect(watch("pm-cc-platform").stdout).toBe(comment)
-		expect(watch("pm-pi-platform").stdout).toContain("timeout:")
-		expect(watch("pm-pi-platform", "21").stdout).toBe(comment)
-		writeFileSync(join(events, "pr-22.log"), JSON.stringify({ type: "merged", sha: "6c217d2d1".padEnd(40, "0") }) + "\n")
-		writeFileSync(join(events, "pr-22.merged"), "")
-		expect(watch("pm-cc-platform").stdout).toBe("pr:22 merged 6c217d2d1\n")
-		expect(watch("pm-pi-platform").stdout).toContain("timeout:")
-		expect(watch("pm-pi-platform", "22").stdout).toBe("pr:22 merged 6c217d2d1\n")
-	} finally {
-		rmSync(w.root, { recursive: true, force: true })
-	}
-})
-
 function laneFixture(roles = ["pm-cc-platform"]) {
 	const w = fixture()
-	w.env.AGENT_WATCH_LANE_MAX_WAIT = "1"
 	w.env.AGENT_WATCH_LANE_BOT_LOGIN = "agent-bot"
 	const events = join(w.state, "gh-status/events")
 	const status = join(w.state, "gh-status/status")
+	const cursors = join(w.state, "watch-cursors")
+	const subscriptions = Object.fromEntries(roles.map(role => [role, [role.split("-").at(-1)]]))
 	for (const dir of [events, status]) mkdirSync(dir, { recursive: true })
-	for (const role of roles) {
-		const cursors = join(w.state, "watch-lane-cursors", role)
-		for (const dir of [cursors, join(w.state, "session-bus", `${role}-inbox`)]) mkdirSync(dir, { recursive: true })
-		writeFileSync(join(cursors, ".initialized"), "1\n")
-		writeFileSync(join(cursors, "worker-baseline"), "")
-		expect(w.run(["touch", "-t", "200001010000", join(cursors, "worker-baseline")]).status).toBe(0)
-	}
+	for (const role of roles) mkdirSync(join(w.state, "session-bus", `${role}-inbox`), { recursive: true })
+	writeFileSync(join(w.state, "lane-subscriptions.json"), JSON.stringify(subscriptions))
+	writeFileSync(join(status, "pr-21.json"), JSON.stringify({ labels: ["lane:platform"] }))
 	const replies = join(w.root, "replies")
 	mkdirSync(replies)
-	w.fake("bgh", `case "$1 $2" in
-		"pr list") printf '%s\\n' '[{"number":21,"labels":[{"name":"role:pm-cc-platform"}]}]' ;;
-		"api --paginate") printf '[]\\n' ;;
-		api\\ *) for path; do :; done; key=$(printf '%s' "$path" | tr -c 'A-Za-z0-9\\n' _); [ -f "${replies}/$key" ] || exit 1; cat "${replies}/$key" ;;
-	esac`)
+	w.fake("bgh", `for path; do :; done
+		printf '%s\\n' "$path" >> "${w.root}/calls"
+		key=$(printf '%s' "$path" | tr -c 'A-Za-z0-9\\n' _)
+		[ -f "${replies}/$key" ] || exit 1
+		cat "${replies}/$key"`)
 	const reply = (path: string, body: unknown) =>
 		writeFileSync(join(replies, path.replace(/[^A-Za-z0-9]/g, "_")), typeof body === "string" ? body : JSON.stringify(body))
-	const watch = (role = "pm-cc-platform") => w.run(["bash", join(tools, "watch/watch-lane.sh"), role])
-	return { ...w, events, status, reply, watch }
+	const poll = () => {
+		const r = w.run([process.execPath, join(tools, "watch/route.ts"), "--once"])
+		if (r.status !== 0 || r.stderr) throw new Error(r.stderr || String(r.error))
+	}
+	poll()
+	rmSync(join(cursors, "codex-poll"))
+	const lines = (role: string) => {
+		const path = join(w.state, "events", role)
+		return existsSync(path) ? readFileSync(path, "utf8") : ""
+	}
+	const watch = (role = "pm-cc-platform") => {
+		const before = lines(role)
+		poll()
+		return lines(role).slice(before.length)
+	}
+	return { ...w, events, status, reply, watch, poll, lines, cursors }
 }
 
-test("watch-lane drops checks and ready-stale lines, prints whole comments, review threads and Codex findings", () => {
+test("the watcher drops checks and ready-stale lines, prints whole comments, review threads and Codex findings", () => {
 	const w = laneFixture()
 	try {
 		const long = "x".repeat(600)
@@ -296,8 +264,7 @@ test("watch-lane drops checks and ready-stale lines, prints whole comments, revi
 			{ type: "changes-requested", actor: "reviewer", body: "Split it" },
 		].map(event => JSON.stringify(event)).join("\n") + "\n")
 		const run = w.watch()
-		expect(run.stderr).toBe("")
-		expect(run.stdout.trimEnd().split("\n")).toEqual([
+		expect(run.replace(/\t.*$/gm, "").trimEnd().split("\n")).toEqual([
 			'pr:21 reviewer comments ["First line\\n\\nSecond paragraph"]',
 			'pr:21 reviewer comments ["Looks right"]',
 			'pr:21 reviewer comments [apps/a.ts:L3:"fix this", apps/b.ts:L9:"and this"]',
@@ -305,13 +272,13 @@ test("watch-lane drops checks and ready-stale lines, prints whole comments, revi
 			`pr:21 reviewer comments ["${"x".repeat(499)}…"]`,
 			"pr:21 +1 more",
 		])
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
 })
 
-test("watch-lane tells the PM of red CI only on a ready PR's live head that no live worker owns", () => {
+test("the watcher tells the PM of red CI only on a ready PR's live head that no live worker owns", () => {
 	const w = laneFixture()
 	try {
 		const head = "abcdef0123".padEnd(40, "0")
@@ -324,32 +291,32 @@ test("watch-lane tells the PM of red CI only on a ready PR's live head that no l
 
 		w.reply("repos/{owner}/{repo}/pulls/21", { state: "open", draft: true, head: { sha: head, ref: "chore/21-x" } })
 		fail(head)
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 
 		w.reply("repos/{owner}/{repo}/pulls/21", { state: "open", draft: false, head: { sha: head, ref: "chore/21-x" } })
 		const record = join(w.runtime, "run-records", "21-x")
 		mkdirSync(record, { recursive: true })
 		writeFileSync(join(record, "pid"), `${process.pid}\n`)
 		fail(head)
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 
 		writeFileSync(join(record, "done"), "")
 		fail("0".repeat(40))
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 		fail(head)
-		expect(w.watch().stdout).toBe('pr:21 checks failed abcdef012 [Checks@ZM1 #1 "Process completed with exit code 124."]\n')
+		expect(w.watch()).toBe('pr:21 checks failed abcdef012 [Checks@ZM1 #1 "killed at the step time limit (exit 124)"]\n')
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
 })
 
-test("watch-lane binds a Codex thumbs-up to the live head pushed before it, once, and a reply marks only its head", () => {
+test("the watcher binds a Codex thumbs-up to the live head pushed before it, once, and a reply marks only its head", () => {
 	const w = laneFixture()
 	try {
 		const old = "0123456789".padEnd(40, "0")
 		const head = "abcdef0123".padEnd(40, "0")
-		const cursors = join(w.state, "watch-lane-cursors/pm-cc-platform")
-		writeFileSync(join(w.status, "pr-21.json"), JSON.stringify({ state: "OPEN", isDraft: false, headOid: old }))
+		const cursors = w.cursors
+		writeFileSync(join(w.status, "pr-21.json"), JSON.stringify({ state: "OPEN", labels: ["lane:platform"], isDraft: false, headOid: old }))
 		w.reply("repos/{owner}/{repo}/pulls/21", { state: "open", draft: false, head: { sha: head, ref: "feat/x" } })
 		w.reply("repos/{owner}/{repo}/activity?ref=refs%2Fheads%2Ffeat%2Fx&per_page=100", [
 			{ after: head, timestamp: "2026-12-05T00:00:00Z" }, { after: old, timestamp: "2026-12-04T22:00:00Z" },
@@ -361,33 +328,29 @@ test("watch-lane binds a Codex thumbs-up to the live head pushed before it, once
 			body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${old}","has_any_findings":true,"has_unresolved_findings":true,"status":"completed"}} -->`,
 		}) + "\n")
 		reactions("chatgpt-codex-connector[bot]", "2026-12-04T23:00:00Z")
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 		expect(readFileSync(join(cursors, "codex-21"), "utf8")).toBe(`${old}\n`)
 		reactions("project-codex-helper", "2026-12-05T00:05:00Z")
 		rmSync(join(cursors, "codex-poll"))
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 		reactions("chatgpt-codex-connector[bot]", "2026-12-05T00:05:00Z")
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 		rmSync(join(cursors, "codex-poll"))
-		expect(w.watch().stdout).toBe("pr:21 codex approved abcdef012\n")
+		expect(w.watch()).toBe("pr:21 codex approved abcdef012\n")
 		writeFileSync(join(w.events, "pr-21.log"), readFileSync(join(w.events, "pr-21.log"), "utf8") + JSON.stringify({
 			type: "commented", actor: "chatgpt-codex-connector[bot]", kind: "review",
 			body: "<!-- codex-review-receipt:v1 -->\n**Reviewed commit:** `0123456789`",
 		}) + "\n")
 		rmSync(join(cursors, "codex-poll"))
-		expect(w.watch().stdout).toStartWith("timeout:")
-		const split = w.run([process.execPath, join(tools, "watch/event-lines.ts"), "timeline", "pr", "21"], JSON.stringify({
-			type: "commented", actor: "reviewer", kind: "review-thread", path: "apps/a\nb.ts", line: 1, body: "x",
-		}))
-		expect(split.stdout).toBe('pr:21 reviewer comments [apps/a b.ts:L1:"x"]\n')
-		w.env.AGENT_WATCH_LANE_CC_PLUGIN = "1"
-		const targeted = w.run([process.execPath, join(tools, "watch/event-lines.ts"), "timeline", "pr", "21"], [
+		expect(w.watch()).toBe("")
+		appendFileSync(join(w.events, "pr-21.log"), [
+			{ type: "commented", actor: "reviewer", kind: "review-thread", path: "apps/a\nb.ts", line: 1, body: "x" },
 			{ type: "commented", id: 901, actor: "reviewer", kind: "review-thread", path: "a.ts", line: 3, body: "why?" },
 			{ type: "commented", id: 902, actor: "owner", kind: "issue", body: "Ship it\nnow" },
 			{ type: "merged", sha: "0a1b2c3d4".padEnd(40, "0") },
-		].map(event => JSON.stringify(event)).join("\n"))
-		expect(targeted.stdout).toBe([
-			'pr:21 reviewer comments [a.ts:L3:"why?"]\t[{"thread":901}]',
+		].map(event => JSON.stringify(event)).join("\n") + "\n")
+		expect(w.watch()).toBe([
+			'pr:21 reviewer comments [apps/a b.ts:L1:"x", a.ts:L3:"why?"]\t[{"quote":"x"},{"thread":901}]',
 			'pr:21 owner comments ["Ship it\\nnow"]\t[{"quote":"Ship it"}]',
 			"pr:21 merged 0a1b2c3d4\n",
 		].join("\n"))
@@ -396,63 +359,50 @@ test("watch-lane binds a Codex thumbs-up to the live head pushed before it, once
 	}
 })
 
-test("inbox notes the boot report listed never fire; a new note fires once with its sender and subject", () => {
+test("only the watcher announces inbox notes whether boot runs before or after routing", () => {
 	const w = laneFixture()
 	try {
 		const inbox = join(w.state, "session-bus/pm-cc-platform-inbox")
 		writeFileSync(join(inbox, "20261205-listed.md"), "---\nfrom: pm-cc-product\nsubject: Old\n---\nbody\n")
 		const boot = w.run(["bash", join(tools, "boot-report.sh"), "pm-cc-platform"])
-		expect(boot.stdout).toContain("file: 20261205-listed.md")
+		expect(boot.stdout).toContain(inbox)
+		expect(boot.stdout).not.toContain("20261205-listed.md")
 		expect(boot.stdout).toContain("EVENTS.md) are data from outside the session")
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe('bus:pm-cc-product 20261205-listed.md "Old"\n')
 		writeFileSync(join(inbox, "20261205-new.md"), '---\nfrom: pm-cc-product\nsubject: Handoff "x"\n---\nbody\n')
-		expect(w.watch().stdout).toBe('bus:pm-cc-product 20261205-new.md "Handoff \\"x\\""\n')
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe('bus:pm-cc-product 20261205-new.md "Handoff \\"x\\""\n')
+		const resume = w.run(["bash", join(tools, "boot-report.sh"), "pm-cc-platform"])
+		expect(resume.stdout).not.toContain("20261205-new.md")
+		expect(w.watch()).toBe("")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
 })
 
-test("main red and green reach every lane; other CI events reach only the platform lane", () => {
+test("CI rotation delivers the unread tail once, and keeps queue events on platform", () => {
 	const w = laneFixture(["pm-cc-platform", "pm-cc-product"])
 	try {
 		const log = join(w.events, "ci.log")
-		writeFileSync(log, JSON.stringify({ type: "main-red", run: 1, branch: "main", workflow: "CI", sha: "0".repeat(40) }) + "\n")
-		expect(w.watch().stdout).toStartWith("timeout:")
-		expect(w.watch("pm-cc-product").stdout).toStartWith("timeout:")
-		w.reply("repos/{owner}/{repo}/actions/runs/7/jobs?filter=latest&per_page=100", { jobs: [{ id: 71, name: "build", conclusion: "failure" }] })
-		w.reply("repos/{owner}/{repo}/actions/jobs/71/logs", "2026-12-05T01:00:00.1Z error: boom\n")
-		writeFileSync(log, readFileSync(log, "utf8") + [
-			{ type: "main-red", run: 7, branch: "main", workflow: "CI", sha: "87f1abfe0".padEnd(40, "1") },
-			{ type: "ci-slow", run: 8, branch: "feat/x", workflow: "CI", minutes: 12 },
-			{ type: "host-strain", run: 8, branch: "feat/x", workflow: "CI" },
-		].map(event => JSON.stringify(event)).join("\n") + "\n")
-		expect(w.watch().stdout).toBe('main:red 87f1abfe0 [build "error: boom"]\nci:ci-slow feat/x run 8\n')
-		expect(w.watch("pm-cc-product").stdout).toBe('main:red 87f1abfe0 [build "error: boom"]\n')
-		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-green", run: 9, branch: "main", workflow: "CI", sha: "9a8b7c6d5".padEnd(40, "2") }) + "\n")
-		expect(w.watch("pm-cc-product").stdout).toBe("main:green 9a8b7c6d5\n")
-		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-red", run: 10, branch: "main", workflow: "CI", sha: "a".repeat(40) }) + "\n")
-		renameSync(log, `${log}.1`)
-		writeFileSync(log, JSON.stringify({ type: "main-green", run: 11, branch: "main", workflow: "CI", sha: "b".repeat(40) }) + "\n")
-		expect(w.watch("pm-cc-product").stdout).toBe('main:red aaaaaaaaa ["CI"]\nmain:green bbbbbbbbb\n')
-		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-red", run: 12, branch: "main", workflow: "CI", sha: "c".repeat(40) }) + "\n")
-		renameSync(log, `${log}.1`)
-		writeFileSync(log, JSON.stringify({ type: "main-green", run: 13, branch: "main", workflow: "CI", sha: "d".repeat(40) }) + "\n")
-		expect(w.watch("pm-cc-product").stdout).toBe('main:red ccccccccc ["CI"]\nmain:green ddddddddd\n')
-		writeFileSync(log, readFileSync(log, "utf8") + JSON.stringify({ type: "main-red", run: 14, branch: "main", workflow: "Release", event: "workflow_dispatch", sha: "e".repeat(40) }) + "\n")
-		expect(w.watch("pm-cc-product").stdout).toStartWith("timeout:")
-		expect(w.watch().stdout).toContain('main:red eeeeeeeee ["Release"]')
+		writeFileSync(log, '{"type":"ci-slow","branch":"feat/x","run":8}\n{"type":"host-strain"}\n')
+		w.poll()
+		appendFileSync(log, '{"type":"main-red","workflow":"CI","sha":"aaaaaaaaa"}\n')
+		renameSync(log, log + ".1")
+		writeFileSync(log, '{"type":"main-green","sha":"bbbbbbbbb"}\n')
+		w.poll()
+		w.poll()
+		expect(w.lines("pm-cc-platform")).toBe('ci:ci-slow feat/x run 8\nmain:red aaaaaaaaa ["CI"]\nmain:green bbbbbbbbb\n')
+		expect(w.lines("pm-cc-product")).toBe("main:green bbbbbbbbb\n")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
 })
 
-test("release and deploy lines reach only the platform lane", () => {
+test("platform gets release and deploy activity and QA gets demo", () => {
 	const w = laneFixture(["pm-cc-platform", "pm-cc-product"])
 	try {
 		const log = join(w.events, "ci.log")
 		writeFileSync(log, "")
-		for (const role of ["pm-cc-platform", "pm-cc-product"]) expect(w.watch(role).stdout).toStartWith("timeout:")
+		for (const role of ["pm-cc-platform", "pm-cc-product"]) expect(w.watch(role)).toBe("")
 		writeFileSync(log, [
 			{ type: "release-run", run: 47477810385, sha: "7044e9ad9".padEnd(40, "0"), outcome: "published", built: ["api", "web"], skipped: ["docs"] },
 			{ type: "release-run", run: 47303279593, sha: "95e52e6ef".padEnd(40, "0"), outcome: "regression failed", reason: "DIFF orders list: [200]" },
@@ -460,14 +410,15 @@ test("release and deploy lines reach only the platform lane", () => {
 			{ type: "release-red", channel: "rc", reason: "new error fingerprint(s): b44bc381" },
 			{ type: "deploy-live", target: "demo", sha: "ad8687405".padEnd(40, "0") },
 		].map(event => JSON.stringify(event)).join("\n") + "\n")
-		expect(w.watch().stdout).toBe([
+		expect(w.watch()).toBe([
 			"release:47477810385 published 7044e9ad9 [built: api,web skipped: docs]",
 			'release:47303279593 regression failed ["DIFF orders list: [200]"]',
 			"release:alpha promoted 0fa634055",
 			'release:rc red ["new error fingerprint(s): b44bc381"]',
 			"deploy:demo ad8687405 live",
 		].join("\n") + "\n")
-		expect(w.watch("pm-cc-product").stdout).toStartWith("timeout:")
+		expect(w.lines("pm-cc-product")).toBe("")
+		expect(w.lines("pm-cd-qa")).toBe("deploy:demo ad8687405 live\n")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
@@ -476,7 +427,6 @@ test("release and deploy lines reach only the platform lane", () => {
 test("worker lines report results, questions, waits, quota, no-start and stalls once each", () => {
 	const w = laneFixture()
 	try {
-		w.env.AGENT_WATCH_LANE_CC_PLUGIN = "1"
 		const old = (path: string, minutes: number) => {
 			const at = new Date(Date.now() - minutes * 60_000 - 30_000)
 			utimesSync(path, at, at)
@@ -516,8 +466,7 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 		w.reply("repos/o/r/actions/runs/47461244063", { status: "in_progress", conclusion: null })
 
 		const first = w.watch()
-		expect(first.stderr).toBe("")
-		expect(first.stdout.trimEnd().split("\n")).toEqual([
+		expect(first.trimEnd().split("\n")).toEqual([
 			'worker:w-ask needs-help ["Which account?"]',
 			'worker:w-asks needs-help ["Which account?","Which owner?"]',
 			'worker:w-asks-flow needs-help ["Which account?","Which owner?"]',
@@ -533,18 +482,18 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 			"worker:w-wait waiting run 47461244063",
 			"worker:w-wait-id waiting run 47461244064",
 		])
-		expect(w.watch().stdout).toStartWith("timeout:")
+		expect(w.watch()).toBe("")
 		w.reply("repos/o/r/actions/runs/47461244063", { status: "completed", conclusion: "success" })
 		w.reply("repos/o/other/actions/runs/47461244064", { status: "completed", conclusion: "failure" })
-		rmSync(join(w.state, "watch-lane-cursors/pm-cc-platform/worker-wait-poll"))
-		expect(w.watch().stdout).toBe("worker:w-wait waiting-done run 47461244063 success\nworker:w-wait-id waiting-done run 47461244064 failure\n")
-		expect(w.watch().stdout).toStartWith("timeout:")
+		rmSync(join(w.cursors, "worker-wait-poll"))
+		expect(w.watch()).toBe("worker:w-wait waiting-done run 47461244063 success\nworker:w-wait-id waiting-done run 47461244064 failure\n")
+		expect(w.watch()).toBe("")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
 })
 
-test("Codex watcher delivers through MCP and the Stop hook checks the role marker", () => {
+test("Codex reads its role via MCP and the Stop hook recognizes the live reader", async () => {
 	const w = fixture()
 	try {
 		w.fake("bgh", 'case "$1" in pr) printf "[]\\n" ;; esac')
@@ -565,12 +514,10 @@ test("Codex watcher delivers through MCP and the Stop hook checks the role marke
 		expect(JSON.parse(stop(false).stdout)).toMatchObject({ decision: "block" })
 		expect(JSON.parse(stop(true).stdout)).toMatchObject({ systemMessage: expect.stringContaining("Missing monitor") })
 
-		const events = join(w.state, "gh-status/events")
-		const cursors = join(w.state, "codex-watch", `${thread}.cursors`)
-		for (const dir of [events, cursors, join(w.state, "session-bus/pm-cc-platform-inbox")]) mkdirSync(dir, { recursive: true })
-		writeFileSync(join(cursors, ".initialized"), "1\n")
-		writeFileSync(join(cursors, "pr-21"), "0\n")
-		writeFileSync(join(events, "pr-21.log"), JSON.stringify({ type: "conflict", actor: "fixture" }) + "\n")
+		mkdirSync(join(w.state, "events"), { recursive: true })
+		const events = join(w.state, "events/pm-cd-opd")
+		writeFileSync(join(marker, thread), "pm-cd-opd")
+		writeFileSync(events, "pr:21 conflict\n")
 		const server = join(w.root, "mcp.mjs")
 		writeFileSync(server, `
 			import { appendFileSync } from "node:fs"
@@ -583,29 +530,32 @@ test("Codex watcher delivers through MCP and the Stop hook checks the role marke
 				console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }))
 			}
 		`)
-		const delivered = w.run([process.execPath, join(w.bin, "codex-watch-lane"), "pm-cc-platform", "21", "--mcp-server", server])
+		const cmd = [join(w.bin, "watch-lane"), "pm-cd-opd", "--mcp-server", server]
+		expect(w.run([cmd[0], "pm-cc-platform", "--mcp-server", server]).status).not.toBe(0)
+		const delivered = w.run(cmd)
 		expect(delivered.stderr).toBe("")
 		expect(delivered.status).toBe(0)
-		expect(delivered.stdout).toContain("notified=pr:21 conflict")
-		expect(JSON.parse(readFileSync(join(w.root, "sent"), "utf8")).arguments).toMatchObject({
-			threadId: thread, prompt: expect.stringContaining("pr:21 conflict"),
-		})
-		expect(existsSync(join(w.state, "codex-watch", `${thread}.pending.json`))).toBe(false)
-
-		w.env.AGENT_WATCH_LANE_MAX_WAIT = "1"
-		w.completeWorker("passing-worker", "openai", "pass", 0)
-		const completion = w.run([process.execPath, join(w.bin, "codex-watch-lane"), "pm-cc-platform", "21", "--mcp-server", server])
-		expect(completion.status).toBe(0)
-		expect(completion.stdout).toContain("notified=worker:passing-worker done")
-		const sent = readFileSync(join(w.root, "sent"), "utf8").trim().split("\n")
-		expect(JSON.parse(sent.at(-1)!).arguments.prompt).toContain("worker:passing-worker done")
-		writeFileSync(join(w.state, "codex-watch", `${thread}.pending.json`), JSON.stringify({ role: "pm-cc-platform", event: "activity:21 fixture commented" }))
-		const legacy = w.run([process.execPath, join(w.bin, "codex-watch-lane"), "pm-cc-platform", "21", "--mcp-server", server])
-		expect(legacy.stdout).toContain("notified=activity:21 fixture commented")
+		const sent = () => readFileSync(join(w.root, "sent"), "utf8").trim().split("\n").map(row => JSON.parse(row).arguments)
+		expect(sent()).toEqual([{ threadId: thread, prompt: "pr:21 conflict" }])
+		const reader = Bun.spawn(cmd, { env: w.env, cwd: w.repo, stderr: "pipe" })
+		try {
+			const lock = join(w.runtime, "codex-watch", thread + ".pid")
+			for (let i = 0; i < 100 && !existsSync(lock); i++) await Bun.sleep(20)
+			expect(JSON.parse(stop(false).stdout)).toEqual({})
+			appendFileSync(events, "pr:22 merged aaaaaaaab\n")
+			expect(await reader.exited).toBe(0)
+			expect(sent().at(-1)).toEqual({ threadId: thread, prompt: "pr:22 merged aaaaaaaab" })
+		} finally {
+			if (reader.exitCode === null) reader.kill()
+		}
+		appendFileSync(events, "worker:passing-worker done\n")
+		expect(w.run([...cmd.slice(0, -1), "/missing/server.mjs"]).status).not.toBe(0)
+		expect(w.run(cmd).status).toBe(0)
+		expect(sent().at(-1)).toEqual({ threadId: thread, prompt: "worker:passing-worker done" })
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}
-})
+}, 15_000)
 
 test("native hook matches the exact launcher prompt and writes one linked run with the sibling repo", async () => {
 	const w = fixture()
@@ -676,6 +626,12 @@ test("SessionEnd marks only the ending session's started native records done and
 	const w = fixture()
 	try {
 		const records = join(w.runtime, "run-records")
+		const sessions = join(w.home, ".claude/sessions")
+		mkdirSync(sessions, { recursive: true })
+		const procStart = w.run(["env", "TZ=UTC", "ps", "-o", "lstart=", "-p", String(process.pid)]).stdout.trimEnd()
+		for (const sessionId of ["ending", "other"]) {
+			writeFileSync(join(sessions, sessionId + ".json"), JSON.stringify({ sessionId, pid: process.pid, procStart }))
+		}
 		const native = (task: string, owner: string, started: boolean) => {
 			const record = join(records, task)
 			mkdirSync(record, { recursive: true })

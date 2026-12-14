@@ -163,6 +163,35 @@ worker_capacity() {
 	fi
 }
 
+# Dependencies capture the earlier dispatch, even if its worker exits before its PR closes.
+worker_dependency() {
+	local out="$1" task branch dispatched record started
+	[[ -s "$out/dependencies" ]] || return 0
+	while read -r task branch dispatched; do
+		record="$RUN_RECORD_DIR/$task"
+		started="$dispatched"
+		if [[ "$(cat "$record/dispatch-ms" 2>/dev/null || true)" == "$dispatched" ]]; then
+			if [[ -f "$record/queue-pid" && ! -f "$record/done" ]]; then
+				busy="waiting for $task PR to merge or close"
+				return
+			fi
+			if [[ -s "$record/start-epoch" ]]; then
+				started="$(cat "$record/start-epoch")000"
+				[[ "$started" =~ ^[0-9]+$ ]] && (( started >= dispatched )) || started="$dispatched"
+			fi
+		fi
+		if ! jq -e -n --arg branch "$branch" --argjson started "$started" '
+			any(inputs; .branch == $branch and (.state == "MERGED" or .state == "CLOSED")
+				and (((.mergedAt // .closedAt // .updatedAt) | fromdateiso8601? // 0) * 1000 + 999 >= $started))
+		' "$AGENT_GH_STATUS_DIR"/status/pr-*.json >/dev/null 2>&1; then
+			busy="waiting for $task PR to merge or close"
+			return
+		fi
+	done < "$out/dependencies"
+	# Keep dependencies while capacity also blocks the run. A reopened PR must
+	# still be closed when the worker is admitted.
+}
+
 worker_queued() { echo "$busy, queued" >&2; }
 
 worker_started() {
@@ -188,10 +217,26 @@ admit_native() {
 }
 
 require_free_record() {
+	if [[ -f "$1/queue-pid" && ! -f "$1/done" ]] && ! process_matches "$1"; then
+		echo 137 > "$1/exit-code"
+		touch "$1/done"
+	fi
 	[[ -f "$1/done" || ( ! -f "$1/native" && ! -f "$1/pid" ) ]] || {
 		echo "worker already running or queued in $1" >&2
 		return 1
 	}
+}
+
+child_dispatch_admission() {
+	local out="$1"
+	if [[ -n "${WORKER_DISPATCH_PID:-}" && -f "$out/queue-pid" &&
+		"$(cat "$out/queue-pid")" == "$WORKER_DISPATCH_PID" ]]; then
+		[[ ! -f "$out/done" ]] || return 1
+		worker_dependency "$out"
+	else
+		require_free_record "$out" || return 1
+		rm -f "$out"/{dependencies,dispatch-ms,dispatch-state,dispatch-branch,ticket}
+	fi
 }
 
 reap_dead_queued_child() {
@@ -257,6 +302,7 @@ queued_child_main() {
 			release_draw_lock
 			return 1
 		}
+		worker_dependency "$CHILD_OUT"
 		if [[ -z "$busy" ]]; then
 			worker_started "$2" 2> "$CHILD_OUT/admission"
 			start_child_process "$1" _child

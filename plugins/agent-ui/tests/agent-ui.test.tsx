@@ -581,74 +581,66 @@ describe('agent.env', () => {
 
 })
 
-describe('chain row', () => {
-  const CHAINS = `${STATE}/chains/${SID}`
-  const board = (...rows: [number, string, string][]) => ({
-    [`${STATE}/board-snapshot.md`]: ['| # | Title | Status | Service | Tier | Week | Milestone | Blocked-by |', ...rows.map(([n, title, status]) => `| #${n} | ${title} | ${status} | Web | Free | Week 16 | M7 | — |`)].join('\n'),
-  })
-  type Drawn = { type?: string; props?: Record<string, unknown>; hover?: { scope?: string; display?: string }; children?: unknown[] }
-  const walk = (node: unknown, out: Drawn[] = []): Drawn[] => {
-    if (typeof node !== 'object' || node === null) return out
-    out.push(node as Drawn)
-    for (const child of (node as Drawn).children ?? []) walk(child, out)
-    return out
-  }
-  const textOf = (node: unknown): string =>
-    typeof node === 'string' ? node : typeof node === 'object' && node !== null ? ((node as Drawn).children ?? []).map(textOf).join('') : ''
-  const chainFiles = (chains: string) => ({
+test('Needs you matches any watched lane and includes unlabeled ready PRs', async ($, on) => {
+  const pr = (number: number, labels: string[], extra = {}) => [
+    `${STATE}/gh-status/status/pr-${number}.json`,
+    JSON.stringify({ number, state: 'OPEN', isDraft: false, labels, ...extra }),
+  ]
+  const subscriptions = `${STATE}/lane-subscriptions.json`
+  const w = world(on, {
     ...RUN_FILES,
-    [CHAINS]: chains,
-    ...board([4545, 'first', 'Done'], [4549, 'second \\| part', 'Done'], [4552, 'third', 'In progress'], [4560, 'fourth', 'Ready'], [4570, 'other', 'Ready']),
+    [`/tmp/cc-session-roles/${SID}`]: 'pm-cc-platform',
+    [subscriptions]: JSON.stringify({ 'pm-cc-platform': ['platform', 'control-plane'] }),
+    ...Object.fromEntries([
+      pr(1, ['lane:portal', 'lane:control-plane']),
+      pr(2, ['role:pm-cc-platform', 'lane:portal']),
+      pr(3, ['role:pm-cc-product']),
+      pr(4, ['lane:platform'], { state: 'CLOSED' }),
+      pr(5, ['lane:platform'], { isDraft: true }),
+    ]),
   })
-  const agents = [{ id: 'agent-1', description: 'worker #4552 build it', type: 'worker-high', status: 'running' }]
+  const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+  const visiblePrs = async () => (await ui.findAll({})).flatMap(node => node.key?.startsWith('pr:') ? [node.key] : [])
+  expect(await visiblePrs()).toEqual(['pr:1', 'pr:3'])
+  w.files[subscriptions] = JSON.stringify({ 'pm-cc-platform': ['portal'] })
+  await w.clock.advance(3000)
+  expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3'])
+  await ui.unmount()
+})
 
-  test('one line per chain: the newest merged issue with its tick, the running one lit, the rest plain', async ($, on) => {
-    const w = world(on, chainFiles('4545 4549 4552 4560\n\n#4570\n'), undefined, { agents })
-    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    // the line as drawn: its #N cells, the hidden titles left out
-    const line = async (i: number) => (await ui.findAll({})).filter(node => node.key?.startsWith(`chain-issue:${i}:`)).map(node => node.text).join('')
-    expect(await line(0)).toBe('#4549 ✓ → #4552 → #4560')
-    expect(await line(1)).toBe('#4570')
-    const colorOf = async (i: number, k: number) => walk(walk(await ui.drawn()).find(node => node.props?.key === `chain-issue:${i}:${k}`)).filter(node => node.type === 'Text').at(-1)?.props
-    expect(await colorOf(0, 0)).toMatchObject({ color: 'green', dimColor: true })
-    expect((await colorOf(0, 1))?.color).toBe('#CBA6F7')
-    expect((await colorOf(0, 2))?.color).toBeUndefined()
-    const all = walk(await ui.drawn())
-    const at = (key: string) => all.findIndex(node => node.props?.key === key)
-    expect(at('chains')).toBeLessThan(all.findIndex(node => node.type === 'Text' && textOf(node) === 'Workers'))
-    await ui.unmount()
+test('chain follows owned queued and running records in order and drops merged and done work', async ($, on) => {
+  const native = `${KIDS}/native`
+  const running = `${KIDS}/running`
+  const queued = `${KIDS}/queued-task`
+  const board = '| # | Title | Status | Service | Tier | Week | Milestone | Blocked-by |\n' +
+    '| #4552 | third | In progress | Web | Free | Week 16 | M7 | — |'
+  const w = world(on, {
+    ...RUN_FILES,
+    ...under(native, { native: '{}', 'owner-session': SID, 'start-epoch': epoch(10), ticket: '4552' }),
+    ...under(running, { ...run('openai', '201'), agent: 'worker-low', ticket: '4557',
+      'dispatch-branch': 'feat/running', 'dispatch-ms': String(NOW - 310_000) }),
+    ...under(queued, { 'queue-pid': '202', 'owner-session': SID, 'dispatch-ms': String(NOW - 100) }),
+    ...under(`${KIDS}/foreign`, { ...run('openai', '203', 'other-session'), agent: 'worker-low', ticket: '4999' }),
+    [`${STATE}/board-snapshot.md`]: board,
+  }, ['101', '201', '202', '203'])
+  const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+  const ordered = async () => (await ui.findAll({})).flatMap(node =>
+    node.key && [native, running, queued].includes(node.key) ? [node.key] : [],
+  )
+  expect(await ordered()).toEqual([native, running, queued])
+  expect((await ui.find({ type: 'Link', text: '#4552' }))?.props.href).toBe('https://github.com/acme/widgets/issues/4552')
+  expect(await ui.find({ type: 'Link', text: '#4999' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'third' })).toBeDefined()
+  w.files[`${native}/done`] = ''
+  w.files[`${STATE}/gh-status/status/pr-1.json`] = JSON.stringify({
+    number: 1, state: 'MERGED', branch: 'feat/running', updatedAt: new Date(NOW).toISOString(),
   })
-
-  test('each #N links its issue; hovering it reveals a card of its board title', async ($, on) => {
-    const w = world(on, chainFiles('4545 4549 4552\n'), undefined, { agents })
-    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    expect((await ui.find({ type: 'Link', text: '#4552' }))?.props.href).toBe('https://github.com/acme/widgets/issues/4552')
-    const all = walk(await ui.drawn())
-    expect(all.find(node => node.props?.key === 'chain-issue:0:0')?.hover?.scope).toBe('chain:0:4549')
-    expect(all.find(node => node.props?.key === 'chain-issue:0:0')?.props?.flexShrink).toBe(0)
-    expect(all.some(node => String(node.props?.key ?? '').startsWith('chain-title:'))).toBe(false)
-    const card = all.find(node => node.props?.key === 'chain-card:0:0')
-    expect(card?.props).toMatchObject({ position: 'absolute', display: 'none' })
-    expect(card?.hover).toMatchObject({ display: 'flex', scope: 'chain:0:4549' })
-    expect(textOf(card)).toBe('#4549 ✓ · second | part')
-    // drawn after the rest of the pane, just below its row (the pane's first line here)
-    expect(all.indexOf(card as Drawn)).toBeGreaterThan(all.findIndex(node => node.props?.key === 'chains'))
-    expect(all.findLastIndex(node => node.props?.key != null && !String(node.props.key).startsWith('chain-card'))).toBeLessThan(all.indexOf(card as Drawn))
-    expect(card?.props?.top).toBe(1)
-    await ui.unmount()
-  })
-
-  for (const [name, text] of [['a missing', undefined], ['an empty', '\n']] as const) {
-    test(`${name} chains file draws no chain row`, async ($, on) => {
-      const files: Record<string, string> = chainFiles('')
-      if (text === undefined) delete files[CHAINS]
-      else files[CHAINS] = text
-      const w = world(on, files)
-      const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-      expect(await ui.find({ key: 'chains' })).toBeUndefined()
-      await ui.unmount()
-    })
-  }
+  await w.clock.advance(3000)
+  expect(await ordered()).toEqual([queued])
+  w.files[`${queued}/done`] = ''
+  await w.clock.advance(3000)
+  expect(await ui.find({ key: 'chains' })).toBeUndefined()
+  await ui.unmount()
 })
 
 describe('pane auto-open', () => {

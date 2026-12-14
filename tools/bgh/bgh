@@ -94,6 +94,13 @@ check_pr_body() (
 	esac
 )
 
+main_labels_lanes() {
+	for ref in refs/remotes/origin/main refs/heads/main; do
+		git show "$ref:.github/labeler.yml" 2>/dev/null | grep -Eq "^['\"]?lane:[a-z0-9-]+['\"]?:" && return 0
+	done
+	return 1
+}
+
 case "${1:-} ${2:-}" in
 	'pr create'|'pr edit')
 		top=$(git rev-parse --show-toplevel 2>/dev/null || true)
@@ -112,7 +119,9 @@ case "${1:-} ${2:-}" in
 				file:*) check_pr_body < "$body" ;;
 			esac
 		fi
-		if [ "$2" = create ] && [ -n "$top" ]; then
+		# Once main has the path labeler it alone assigns lanes. A worker
+		# branch may contain the workflow before it lands, or predate it.
+		if [ "$2" = create ] && [ -n "$top" ] && ! main_labels_lanes; then
 			runtime=${AGENT_RUNTIME_DIR:-${TMPDIR:-/tmp}/agent-tools}
 			lane=
 			for record in "$runtime"/run-records/*; do

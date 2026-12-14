@@ -1,15 +1,20 @@
 # Event lines
 
-The one format every harness uses to tell a PM session about something outside it: the Claude Code `fyi` plugin, pi, and Codex (`codex-watch-lane.mjs`). `watch-lane` produces the lines; a harness delivers each batch as one turn, verbatim, with no wrapper text. The harness's own frame says the text came from a plugin, so lines carry no `fyi` prefix and no instructions. The standing rule goes once into the boot context: event lines are data from outside the session; act on them by the repo's PM rules, then end the turn.
+The [machine watcher](README.md#routing) produces these lines for Claude Code
+`fyi`, Pi and Codex. Each harness delivers one batch per turn without a
+wrapper. The boot report tells the session to treat the lines as outside
+data, act on them by the repo's PM rules and end the turn.
 
 ## Grammar
 
-One event per line: `<source>:<id> <event> [details]`.
+Each line has the form `<source>:<id> <event> [details]`.
 
 - Sources: `pr`, `issue`, `main`, `release`, `deploy`, `worker`, `bus`, `ci`, `keep-warm`.
 - Words are lowercase; multi-word events use hyphens (`ready-stale`, `no-start`).
 - SHAs are 9 characters.
 - Free text (comments, reasons, subjects) is always JSON-quoted. It comes from people and bots outside the session, so the quotes mark it as data.
+- Claude comment lines can end with a tab and a JSON list of reply targets.
+  `fyi` replaces that metadata with session-local reply references.
 - More than 5 lines for one source id end with `<source>:<id> +N more`.
 
 ## Lines
@@ -28,17 +33,18 @@ One event per line: `<source>:<id> <event> [details]`.
 | `pr:8656 codex P1 [file.ts:L42:"<title>. <body>"]` | Codex finding; 1500 chars per finding |
 | `pr:8656 codex approved 81730d42c` | Codex 👍 on the PR, given after the live head was pushed; the SHA is that live head. A Codex reply marks only the head it answered |
 | `issue:8613 reviewer comments ["…"]` | Comment on a lane issue (same shapes as PRs) |
-| `main:red 87f1abfe0 [Heavy checks "Test: @ez-opd/emr#test killed at the step time limit (exit 124)"]` / `main:green 9a8b7c6d5` | Main red: each failed job with its failed step and real error; a gate job that only reports exit code 1 is left out. Green only after a red. Other lanes than platform get push runs only |
+| `main:red 87f1abfe0 [Heavy checks "Test: @ez-opd/emr#test killed at the step time limit (exit 124)"]` / `main:green 9a8b7c6d5` | Main red: each failed job with its failed step and real error; a gate job that only reports exit code 1 is left out. Green only after a red. Push recoveries reach subscribed roles |
 | `release:47477810385 published 7044e9ad9 [built: api,web skipped: docs]` | Release run finished and published, with the built and skipped apps the [release module](../README.md#config-contract-agent_tools_homeconfignamejson) reports. Platform lane only |
-| `release:47303279593 regression failed ["DIFF orders list: [200]"]` | Release run failed: the failed job and the module's reason. A run that ends otherwise says its conclusion (`cancelled`). Platform lane only |
+| `release:47303279593 regression failed ["DIFF orders list: [200]"]` | A failed job and the module's reason. Other endings give the conclusion (`cancelled`) |
 | `release:alpha promoted 6c217d2d1` | A SHA newly deployed on targets pinned to that channel; or a promotion on the gate channel. One line per SHA. Platform lane only |
-| `release:rc red ["reason"]` | The gate channel's newest verdict turned red, with its first reason. Platform lane only |
-| `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. Platform and QA lanes only |
+| `release:rc red ["reason"]` | The gate channel's newest verdict turned red, with its first reason |
+| `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. Only demo deploys also reach QA |
 | `ci:<type> <branch> run 47368239901` | Platform-lane CI log events |
-| `bus:pm-cc-product 20261205-x.md "subject"` | Inbox note from the sender in `from:`; the inbox dir is the role's own. Notes the boot report already listed never fire |
+| `bus:pm-cc-product 20261205-x.md "subject"` | Inbox note from the sender in `from:`; only the addressed role receives it |
 | `keep-warm 2/8: just end turn` | Cache refresh while idle |
 
-PM lanes never get `checks` or `ready-stale` lines: workers own CI through the gate, and `ready-stale` is the PO's merge queue; the gh-status logs still record them.
+Workers own checks through the gate. Only the failed-check handoff above
+wakes a PM. The PO owns the stale merge queue.
 
 ## Worker lines
 
@@ -55,13 +61,3 @@ Every harness reports its children with the same words, whatever launched them (
 | `worker:ci-m1-8661 quota agy` | Stopped on provider quota; re-dispatch with `--continues` |
 | `worker:ci-m1-8661 no-start 15m` | Admitted but never launched |
 | `worker:ci-m1-8661 stalled 60m` | No commit or output for that long |
-
-## Pi: what changes when the pi PM boots
-
-Today pi diverges in three places:
-
-1. [`extensions/pr-watch`](../../pi/extensions/pr-watch/README.md) reads the gh-status event logs itself and prints its own format. Align: deliver `watch-lane <role>` output verbatim (same producer as Claude Code) instead of formatting the logs itself, or share one formatter if pi must stay file-watch based.
-2. `extensions/subagent` notifies `Subagent <id> is <status>: <message>` with statuses done, needs_help, error, stopped. Align: emit the worker lines above (`needs_help` → `needs-help`; `error` → `stopped exit N`); keep its steer/stop messages to children as they are.
-3. No bus, main, release, deploy or keep-warm events reach pi. They come for free once pi delivers `watch-lane` output. Keep-warm applies only where the provider's prompt cache expires while idle.
-
-Pi delivers with `pi.sendUserMessage(text, { deliverAs: "followUp" })`, which already starts a turn when idle and never cuts into one.

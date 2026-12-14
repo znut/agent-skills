@@ -47,10 +47,10 @@ the local branch, or from the PR itself for `pr edit <number|url>`. The comparis
 `origin/main`). Run body edits from the PR's head branch with its base
 configured locally.
 
-On `pr create`, the run record for the checkout supplies the `lane:<lane>`
-label. A checkout without a matching run record takes the lane from the
-session's role marker (`/tmp/cc-session-roles/<session id>`, `pm-<harness>-<lane>`);
-with neither, the PR gets no automatic label.
+Once main contains the path labeler, it assigns PR lanes from the changed
+files. The worker lane stays in the run record. Until then, the wrapper
+uses the run record or the dispatching session’s role to supply the lane.
+Explicit labels pass through in either case.
 
 ## Ready check
 
