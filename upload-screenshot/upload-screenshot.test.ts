@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const script = join(import.meta.dir, "upload-screenshot.sh");
+const bun = process.execPath;
 let dir: string;
 let checkout: string;
 let calls: string;
@@ -39,7 +40,7 @@ beforeEach(() => {
 	mkdirSync(checkout);
 	mkdirSync(bin);
 	mkdirSync(join(dir, ".config", "test-repo"), { recursive: true });
-	env = { HOME: dir, PATH: `${bin}:${process.env.PATH}`, UPLOAD_CALLS: calls };
+	env = { HOME: dir, PATH: `${bin}:${process.env.PATH}`, UPLOAD_CALLS: calls, REAL_BUN: bun };
 	git("init", "-q");
 	git("remote", "add", "origin", "git@github.com:test-owner/test-repo.git");
 	writeFileSync(join(checkout, "before.png"), "before");
@@ -48,8 +49,10 @@ beforeEach(() => {
 	writeFileSync(join(bin, "bun"), `#!/usr/bin/env bash
 if [[ $# == 2 ]]; then
 	printf '%s\\n' 'test-uuid'
+elif [[ "$3" == "--" ]]; then
+	exec "$REAL_BUN" "$@"
 else
-	printf '%s %s %s %s\\n' "$3" "$4" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" >> "$UPLOAD_CALLS"
+	printf '%s %s %s %s %s\\n' "$3" "$4" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$5" >> "$UPLOAD_CALLS"
 fi
 `, { mode: 0o755 });
 });
@@ -62,7 +65,7 @@ test("uses all five environment values without a GitHub remote or local config",
 	expect(result.exitCode).toBe(0);
 	expect(result.stdout.toString()).toContain("![PR #30 screenshot](https://config.example/pr-30/test-uuid.webp)");
 	expect(readFileSync(calls, "utf8")).toBe(
-		"https://config-account.r2.cloudflarestorage.com config-bucket config-key config-secret\n",
+		"https://config-account.r2.cloudflarestorage.com config-bucket config-key config-secret pr-30/test-uuid.webp\n",
 	);
 });
 
@@ -76,7 +79,7 @@ test("takes missing values from the GitHub repository config and keeps environme
 	expect(result.exitCode).toBe(0);
 	expect(result.stdout.toString()).toContain("![Example Label](https://env.example/pr-42/test-uuid-example-label.webp)");
 	expect(readFileSync(calls, "utf8")).toBe(
-		"https://env-account.r2.cloudflarestorage.com config-bucket config-key config-secret\n",
+		"https://env-account.r2.cloudflarestorage.com config-bucket config-key config-secret pr-42/test-uuid-example-label.webp\n",
 	);
 });
 
@@ -87,6 +90,28 @@ test("publishes before and after URLs using the repository config", () => {
 	expect(result.stdout.toString()).toContain("![Example-before](https://config.example/pr-42/test-uuid-example-before.webp)");
 	expect(result.stdout.toString()).toContain("![Example-after](https://config.example/pr-42/test-uuid-example-after.webp)");
 	expect(readFileSync(calls, "utf8").trimEnd().split("\n")).toHaveLength(2);
+});
+
+test("publishes a branch screenshot in a checkout with no remote", () => {
+	git("remote", "remove", "origin");
+	const branch = "fix/ui#(header)";
+	git("symbolic-ref", "HEAD", `refs/heads/${branch}`);
+	const key = `branch-${Buffer.from(branch).toString("base64url")}/test-uuid.webp`;
+	const result = run([branch, "after.png"], settings);
+	expect(result.exitCode).toBe(0);
+	expect(result.stdout.toString()).toContain(`![Branch screenshot](https://config.example/${key})`);
+	expect(readFileSync(calls, "utf8").trimEnd().split(" ").at(-1)).toBe(key);
+});
+
+test("publishes a pair under an explicitly named branch that looks like a PR", () => {
+	const result = run(["--pair", "refs/heads/pr-42", "before.png", "after.png"], settings);
+	const prefix = `branch-${Buffer.from("pr-42").toString("base64url")}`;
+	expect(result.exitCode).toBe(0);
+	for (const label of ["before", "after"]) {
+		const key = `${prefix}/test-uuid-${label}.webp`;
+		expect(result.stdout.toString()).toContain(`![${label}](https://config.example/${key})`);
+		expect(readFileSync(calls, "utf8")).toContain(` ${key}\n`);
+	}
 });
 
 test("requires the repository config when only the legacy file is present", () => {

@@ -3,10 +3,16 @@ set -euo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
+usage() {
+	die "usage: $0 <pr-number-or-branch> <image-file> [label]
+       $0 --pair <pr-number-or-branch> <before-image> <after-image> [label-prefix]
+       PR numbers accept digits or pr-<digits>. Use refs/heads/<branch> for a branch with either spelling."
+}
+
 if [ "${1:-}" = "--pair" ]; then
 	shift
-	[ $# -ge 3 ] || die "usage: $0 --pair <pr-number> <before-image> <after-image> [label-prefix]"
-	PPR="$1"; PBEFORE="$2"; PAFTER="$3"; PLABEL="${4:-}"
+	[ $# -ge 3 ] || usage
+	PTARGET="$1"; PBEFORE="$2"; PAFTER="$3"; PLABEL="${4:-}"
 	[ -f "$PBEFORE" ] || die "before image not found: $PBEFORE"
 	[ -f "$PAFTER" ] || die "after image not found: $PAFTER"
 	if command -v md5 >/dev/null; then
@@ -15,20 +21,30 @@ if [ "${1:-}" = "--pair" ]; then
 		H1=$(md5sum "$PBEFORE" | cut -d' ' -f1); H2=$(md5sum "$PAFTER" | cut -d' ' -f1)
 	fi
 	[ "$H1" != "$H2" ] || die "before/after are BYTE-IDENTICAL ($H1) — fix ineffective or capture harness broken (unloaded-styles class). Investigate and report; do not paper over."
-	bash "$0" "$PPR" "$PBEFORE" "${PLABEL:+$PLABEL-}before"
-	bash "$0" "$PPR" "$PAFTER" "${PLABEL:+$PLABEL-}after"
+	bash "$0" "$PTARGET" "$PBEFORE" "${PLABEL:+$PLABEL-}before"
+	bash "$0" "$PTARGET" "$PAFTER" "${PLABEL:+$PLABEL-}after"
 	exit 0
 fi
 
-[ $# -ge 2 ] || die "usage: $0 <pr-number> <image-file> [label]  (or: $0 --pair <pr> <before> <after> [label-prefix])"
-PR="$1"
+[ $# -ge 2 ] || usage
+TARGET="$1"
 SRC="$2"
 LABEL="${3:-}"
 
-[[ "$PR" =~ ^pr-([0-9]+)$ ]] && PR="${BASH_REMATCH[1]}"
-[[ "$PR" =~ ^[0-9]+$ ]] || die "pr-number must be numeric (optionally pr-<digits>), got: $PR"
 [ -f "$SRC" ] || die "image not found: $SRC"
 command -v bun >/dev/null || die "Bun not found"
+
+if [[ "$TARGET" =~ ^(pr-)?([0-9]+)$ ]]; then
+	PR="${BASH_REMATCH[2]}"
+	KEY_PREFIX="pr-$PR"
+	DEFAULT_ALT="PR #$PR screenshot"
+else
+	BRANCH="${TARGET#refs/heads/}"
+	git check-ref-format "refs/heads/$BRANCH" || die "invalid branch name: $BRANCH"
+	ENCODED_BRANCH="$(bun -e 'console.log(Buffer.from(process.argv[1]).toString("base64url"))' -- "$BRANCH")"
+	KEY_PREFIX="branch-$ENCODED_BRANCH"
+	DEFAULT_ALT="Branch screenshot"
+fi
 
 config_value() {
 	[ -f "$CONFIG" ] || return 0
@@ -90,7 +106,7 @@ fi
 UUID="$(bun -e 'console.log(crypto.randomUUID())')"
 SLUG=""
 [ -n "$LABEL" ] && SLUG="-$(printf '%s' "$LABEL" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
-KEY="pr-${PR}/${UUID}${SLUG}.${EXT}"
+KEY="${KEY_PREFIX}/${UUID}${SLUG}.${EXT}"
 
 AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
 AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
@@ -115,7 +131,7 @@ AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
 		|| die "R2 screenshot upload failed"
 
 URL="https://${R2_PUBLIC_HOST}/${KEY}"
-ALT="${LABEL:-PR #$PR screenshot}"
+ALT="${LABEL:-$DEFAULT_ALT}"
 SIZE="$(du -h "$OUT" | cut -f1)"
 
 printf '\n✅ uploaded (%s, %s)\n' "$EXT" "$SIZE"
