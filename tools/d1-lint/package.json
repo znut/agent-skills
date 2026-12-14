@@ -1,6 +1,6 @@
 {
 	"name": "d1-lint",
-	"version": "0.1.0",
+	"version": "0.0.0",
 	"license": "MIT",
 	"type": "module",
 	"description": "Zero-dependency static lint rules (ESLint & Oxlint) and runtime EXPLAIN QUERY PLAN ratchet for Cloudflare Workers + D1.",

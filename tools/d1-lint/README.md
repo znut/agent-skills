@@ -14,6 +14,7 @@ Works with raw `env.DB.prepare(...)` as well as query builders (Drizzle, Kysely,
 | `d1/no-unbounded-like` | `error` | Inline `LIKE`/`GLOB` pattern — D1 caps patterns at **50 UTF-8 bytes** (local SQLite does not). |
 | `d1/no-sql-raw` | `error` | Unparameterized interpolation in `db.prepare(...)` or `sql.raw(...)`. |
 | `d1/no-query-in-loop` | `error` | `await`ed D1 query inside a loop or `.map`/`.forEach` callback (N+1 round trips). |
+| `d1/no-filter-after-limit` | `error` | Calling `.filter(...)` in JS on the result of a SQL `LIMIT` query (silently drops matching rows past the limit). |
 | `d1/batch-queries` | `warn` | Consecutive independent `await`ed reads or writes that belong in one atomic `db.batch([...])`. |
 | `d1/first-row-needs-limit` | `warn` | `.first()` / `.get()` / `const [row] =` without `LIMIT 1` (D1 bills every matched row). |
 | `d1/no-unfiltered-select` | `warn` | `SELECT ... FROM t` without `WHERE` or `LIMIT` (full-table read billing). |
@@ -36,7 +37,7 @@ Intercepts `D1Database.prepare()` during tests (Miniflare / `@cloudflare/vitest-
 ### Install (zero auth, public GitHub release tarball)
 
 ```sh
-bun add -d https://github.com/znut/agent-skills/releases/download/d1-lint-v0.1.0/d1-lint-0.1.0.tgz
+bun add -d https://github.com/znut/agent-skills/releases/download/d1-lint-v<version>/d1-lint-<version>.tgz
 ```
 
 ### ESLint (flat config)

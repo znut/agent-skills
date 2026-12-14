@@ -327,3 +327,90 @@ export const noOffset = rule(
 		}
 	},
 )
+
+function isLimitedSelect(node, dbNames) {
+	const n = unwrap(node)
+	if (!n) return false
+	const target = n.type === "AwaitExpression" ? unwrap(n.argument) : n
+	const query = queryOf(target, dbNames)
+	if (!query || !isSelect(query)) return false
+	return query.raw ? SQL_LIMIT_RE.test(query.sql) : query.methods.includes("limit")
+}
+
+function unwrapFilterReceiver(node) {
+	let n = unwrap(node)
+	if (
+		n?.type === "MemberExpression" &&
+		!n.computed &&
+		n.property.type === "Identifier" &&
+		n.property.name === "results"
+	) {
+		n = unwrap(n.object)
+	}
+	return n
+}
+
+export const noFilterAfterLimit = rule(
+	"Disallow filtering query results in JS after a SQL LIMIT, which silently drops matching rows beyond the limit.",
+	{
+		filterAfterLimit:
+			"Filtering in JS after a SQL `LIMIT` silently drops matching rows past the limit. Move the condition into SQL `WHERE` before `LIMIT`, or paginate.",
+	},
+	(context) => {
+		const dbNames = new Set(context.options[0]?.dbNames ?? DEFAULT_DB_NAMES)
+		const limitedVars = []
+		const enterScope = () => limitedVars.push(new Set())
+		const exitScope = () => limitedVars.pop()
+		const isLimitedVar = (name) => {
+			for (let i = limitedVars.length - 1; i >= 0; i--) {
+				if (limitedVars[i].has(name)) return true
+			}
+			return false
+		}
+		return {
+			Program: enterScope,
+			"Program:exit": exitScope,
+			BlockStatement: enterScope,
+			"BlockStatement:exit": exitScope,
+			VariableDeclarator(node) {
+				if (!node.init || !isLimitedSelect(node.init, dbNames)) return
+				const current = limitedVars[limitedVars.length - 1]
+				if (!current) return
+				if (node.id.type === "Identifier") {
+					current.add(node.id.name)
+				} else if (node.id.type === "ObjectPattern") {
+					for (const prop of node.id.properties) {
+						if (
+							prop.type === "Property" &&
+							!prop.computed &&
+							prop.key.type === "Identifier" &&
+							prop.key.name === "results" &&
+							prop.value.type === "Identifier"
+						) {
+							current.add(prop.value.name)
+						}
+					}
+				}
+			},
+			CallExpression(node) {
+				if (
+					node.callee.type !== "MemberExpression" ||
+					node.callee.computed ||
+					node.callee.property.type !== "Identifier" ||
+					node.callee.property.name !== "filter"
+				) {
+					return
+				}
+				const receiver = unwrapFilterReceiver(node.callee.object)
+				if (!receiver) return
+				if (isLimitedSelect(receiver, dbNames)) {
+					context.report({ node, messageId: "filterAfterLimit" })
+					return
+				}
+				if (receiver.type === "Identifier" && isLimitedVar(receiver.name)) {
+					context.report({ node, messageId: "filterAfterLimit" })
+				}
+			},
+		}
+	},
+)

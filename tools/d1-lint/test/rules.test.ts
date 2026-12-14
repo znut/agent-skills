@@ -25,6 +25,7 @@ function runRule(rule, ast, options = []) {
 				walk(child, node)
 			}
 		}
+		listeners[`${node.type}:exit`]?.(node)
 	}
 	walk(ast)
 	return reports
@@ -49,7 +50,7 @@ const constDecl = (name, init) => ({
 
 describe("d1-lint static rules (ORM-agnostic raw D1 + query builders)", () => {
 	it("exports plugin with recommended and strict configs", () => {
-		expect(Object.keys(rules).length).toBe(9)
+		expect(Object.keys(rules).length).toBe(10)
 		expect(plugin.configs.recommended.plugins.d1).toBe(plugin)
 		expect(plugin.configs.strict.rules["d1/no-offset"]).toBe("error")
 	})
@@ -146,5 +147,31 @@ describe("d1-lint static rules (ORM-agnostic raw D1 + query builders)", () => {
 
 		const offset = call(mem(id("db"), "prepare"), [lit("SELECT * FROM users LIMIT 20 OFFSET 40")])
 		expect(runRule(rules["no-offset"], offset).map((r) => r.messageId)).toEqual(["offset"])
+	})
+
+	it("no-filter-after-limit flags .filter() on limited D1 query results and allows unlimited", () => {
+		const badBlock = {
+			type: "BlockStatement",
+			body: [
+				constDecl(
+					"rows",
+					awaitExpr(call(mem(call(mem(id("db"), "prepare"), [lit("SELECT * FROM payees LIMIT 50")]), "all"))),
+				),
+				exprStmt(call(mem(mem(id("rows"), "results"), "filter"), [id("fn")])),
+			],
+		}
+		expect(runRule(rules["no-filter-after-limit"], badBlock).map((r) => r.messageId)).toEqual(["filterAfterLimit"])
+
+		const okBlock = {
+			type: "BlockStatement",
+			body: [
+				constDecl(
+					"rows",
+					awaitExpr(call(mem(call(mem(id("db"), "prepare"), [lit("SELECT * FROM payees WHERE active = 1")]), "all"))),
+				),
+				exprStmt(call(mem(mem(id("rows"), "results"), "filter"), [id("fn")])),
+			],
+		}
+		expect(runRule(rules["no-filter-after-limit"], okBlock)).toEqual([])
 	})
 })

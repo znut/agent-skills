@@ -4,6 +4,10 @@ on:
   push:
     tags: ["d1-lint-v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.2.0)"
+        required: true
 
 permissions:
   contents: write
@@ -18,14 +22,26 @@ jobs:
       - name: Run d1-lint tests
         run: bun test tools/d1-lint/
 
-      - name: Pack tarball and verify version matches tag
+      - name: Stamp version from tag and pack tarball
         working-directory: tools/d1-lint
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          version=$(bun -e 'console.log(require("./package.json").version)')
-          if [[ "${GITHUB_REF_NAME}" == d1-lint-v* && "${GITHUB_REF_NAME}" != "d1-lint-v${version}" ]]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+          if [[ "${GITHUB_REF_NAME}" == d1-lint-v* ]]; then
+            version="${GITHUB_REF_NAME#d1-lint-v}"
+          else
+            version="${INPUT_VERSION#v}"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release version: ${version}"
             exit 1
           fi
+          bun -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = process.argv[1];
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, "\t") + "\n");
+          ' "$version"
           bun pm pack --destination /tmp/d1-lint-dist
           echo "TAG=d1-lint-v${version}" >> "$GITHUB_ENV"
           echo "TARBALL=/tmp/d1-lint-dist/d1-lint-${version}.tgz" >> "$GITHUB_ENV"
