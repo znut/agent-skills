@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { agentStateDir } from "../lib/config.mjs"
 import { writeAtomic } from "../lib/fs-util.mjs"
 import { capSources, ciLine, codexApproval, ghJson, handedOverFailure, timelineLines, workerLines, type CiLogEvent, type Failure, type TimelineEvent } from "./event-lines"
@@ -8,7 +9,6 @@ import { rolePattern } from "./read-events.mjs"
 
 const PLATFORM = "pm-cc-platform"
 const QA = "pm-cd-qa"
-const subscriptions = "lane-subscriptions.json"
 type Lanes = Record<string, string[]>
 type Position = { ino: number; offset: number }
 type Snapshot = {
@@ -37,16 +37,9 @@ function jsonLines<T>(text: string): T[] {
 // Start at the ends of pre-install logs. Do this before polling so the first
 // cycle's new events are delivered, even if the service is then restarted.
 export function prepareWatcher(state: string) {
-	const path = join(state, subscriptions)
-	if (!existsSync(path)) {
-		const configured = agentStateDir()
-		if (!configured || !sameState(configured, state)) return false
-		mkdirSync(state, { recursive: true })
-		writeFileSync(path, readFileSync(join(import.meta.dir, "..", subscriptions)), { flag: "wx" })
-	}
 	const dir = join(state, "watch-cursors")
 	const positions = join(dir, "positions.json")
-	if (existsSync(positions)) return true
+	if (existsSync(positions)) return
 	mkdirSync(dir, { recursive: true })
 	const logs = join(state, "gh-status/events")
 	const initial: Record<string, Position> = {}
@@ -56,7 +49,6 @@ export function prepareWatcher(state: string) {
 	}
 	writeFileSync(join(dir, "worker-baseline"), "")
 	writeAtomic(positions, JSON.stringify(initial))
-	return true
 }
 
 function inboxes(state: string, emit: (role: string, line: string) => void) {
@@ -183,8 +175,40 @@ function routeCi(
 	for (const [role, lines] of batches) emit(role, ...capSources(lines))
 }
 
+// launchd runs in the tools checkout. Older configs only identify the
+// repository by its GitHub name and keep its clone beside the shared state.
+function checkoutRoot(state: string) {
+	const checkout = process.env.AGENT_WATCH_CHECKOUT
+	if (checkout === "") {
+		const parent = dirname(realpathSync(state))
+		const matches = files(parent).filter(name => {
+			const config = join(parent, name, ".git/config")
+			if (!existsSync(config)) return false
+			const origin = spawnSync("git", ["config", "--file", config, "--get", "remote.origin.url"], { encoding: "utf8" })
+			const repo = origin.stdout?.trim().replace(/\.git$/, "").split(/[:/]/).slice(-2).join("/")
+			return repo?.toLowerCase() === process.env.GH_REPO?.toLowerCase()
+		})
+		return matches.length === 1 ? join(parent, matches[0]) : undefined
+	}
+	const cwd = checkout ?? process.cwd()
+	const git = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8" })
+	return git.status === 0 ? dirname(git.stdout.trim()) : cwd
+}
+
+function knownRoles(state: string): Lanes {
+	const roles = [
+		...files(join(state, "events")),
+		...files(join(state, "session-bus")).filter(name => name.endsWith("-inbox")).map(name => name.slice(0, -6)),
+		...files(join(state, "gh-status/watch")).filter(name => name.endsWith(".list")).map(name => name.slice(0, -5)),
+	]
+	return Object.fromEntries(roles.map(role => [role, []]))
+}
+
 function route(state: string) {
-	const watching: Lanes = JSON.parse(read(join(state, subscriptions)))
+	const root = checkoutRoot(state)
+	const path = root && join(root, ".agent/lane-subscriptions.json")
+	const filtered = !!path && existsSync(path)
+	const watching: Lanes = filtered ? JSON.parse(readFileSync(path, "utf8")) : knownRoles(state)
 	for (const role of Object.keys(watching)) {
 		if (role === QA || !rolePattern.test(role) || !Array.isArray(watching[role])) delete watching[role]
 	}
@@ -233,7 +257,7 @@ function route(state: string) {
 		return batch
 	}
 
-	const subscribers = (pr: Snapshot) => roles.filter(role => lanes(pr).some(lane => watching[role].includes(lane)))
+	const subscribers = (pr: Snapshot) => !filtered ? roles : roles.filter(role => lanes(pr).some(lane => watching[role].includes(lane)))
 	const issues = new Map(roles.map(role => [role, new Set(read(join(gh, "watch", role + ".list")).split(/\s+/))]))
 	const bot = process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? ""
 	for (const file of files(join(gh, "events")).filter(isLog)) {
@@ -244,7 +268,7 @@ function route(state: string) {
 		const [kind, number] = file.slice(0, -4).split("-")
 		const pr = prs.get(number)
 		// The path labeler can finish one cycle after GitHub first reports the PR.
-		if (kind === "pr" && (!pr || !lanes(pr).length)) continue
+		if (kind === "pr" && (!pr || (filtered && !lanes(pr).length))) continue
 		const targets = kind === "pr" ? subscribers(pr!) : roles.filter(role => issues.get(role)?.has(`issue:${number}`))
 		const rows = jsonLines<TimelineEvent>(take(file))
 		if (!targets.length || !rows.length) continue
@@ -281,10 +305,14 @@ if (import.meta.main) {
 		console.error(`usage: bun route.ts --once
 Process one gh-status batch and role inboxes for the launchd poller.
 AGENT_STATE_DIR or state_dir in agent.env selects the state directory.
-Reads lane-subscriptions.json and gh-status, saves watch-cursors and appends events/<role>.
+Reads .agent/lane-subscriptions.json from the main checkout and gh-status from state.
+AGENT_WATCH_CHECKOUT selects the checkout (default cwd). launchd passes config.checkout
+or an empty value to find a unique GH_REPO clone beside the resolved state directory.
+Routing saves watch-cursors and appends events/<role>.
 AGENT_RUNTIME_DIR selects worker records. AGENT_WATCH_LANE_BOT_LOGIN filters bot comments.
 Use GH_REPO and GH_TOKEN outside a checkout, or run with bgh inside the target checkout.`)
 		process.exit(2)
 	}
-	if (prepareWatcher(state)) route(state)
+	prepareWatcher(state)
+	route(state)
 }

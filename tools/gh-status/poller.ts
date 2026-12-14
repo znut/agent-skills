@@ -774,7 +774,8 @@ async function poll(): Promise<void> {
 		const state = varDir(config.name)
 		let watching = false
 		try {
-			watching = prepareWatcher(state)
+			prepareWatcher(state)
+			watching = true
 		} catch (error) {
 			console.error(`[${config.name}] watcher setup failed: ${error}`)
 		}
@@ -791,7 +792,7 @@ async function poll(): Promise<void> {
 		try {
 			const child = Bun.spawn([process.execPath, "--config=/dev/null", "--no-env-file", `${import.meta.dir}/../watch/route.ts`, "--once"], {
 				stdin: "ignore", stdout: "inherit", stderr: "inherit",
-				env: { ...process.env, AGENT_STATE_DIR: state, GH_TOKEN: token, GH_REPO: `${config.org}/${config.repo}` },
+				env: { ...process.env, AGENT_STATE_DIR: state, AGENT_WATCH_CHECKOUT: config.checkout ?? "", GH_TOKEN: token, GH_REPO: `${config.org}/${config.repo}` },
 			})
 			if (await child.exited !== 0) console.error(`[${config.name}] watcher exited ${child.exitCode}`)
 		} catch (error) {

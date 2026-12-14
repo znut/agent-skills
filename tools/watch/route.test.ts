@@ -21,7 +21,8 @@ function fixture() {
 	const bin = join(root, "bin")
 	for (const dir of [bin, status, logs, join(root, "config"), join(root, "var")]) mkdirSync(dir, { recursive: true })
 	symlinkSync(state, join(root, "var/project"))
-	writeFileSync(join(state, "lane-subscriptions.json"), JSON.stringify({
+	mkdirSync(join(root, ".agent"))
+	writeFileSync(join(root, ".agent/lane-subscriptions.json"), JSON.stringify({
 		[PLATFORM]: ["platform", "portal"], [OPD]: ["portal", "emr"], [PRODUCT]: ["portal", "practice"], [QA]: ["portal"],
 	}))
 	const env = { ...process.env, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: root, AGENT_STATE_DIR: state,
@@ -55,12 +56,17 @@ function fixture() {
 	}
 	gh("exit 1")
 	const calls = () => readFileSync(join(root, "calls"), "utf8").trim().split("\n")
-	return { root, state, status, logs, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
+	return { root, state, status, logs, env, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
 }
 
 test("one launchd poll gives three subscribers the merge, its owner the red, and QA only demo and its inbox", () => {
 	const w = fixture()
 	try {
+		const checkout = join(w.root, "checkout")
+		mkdirSync(join(checkout, ".agent"), { recursive: true })
+		const table = ".agent/lane-subscriptions.json"
+		writeFileSync(join(checkout, table), readFileSync(join(w.root, table)))
+		writeFileSync(join(w.root, table), "{}")
 		const tokenFile = join(w.root, "token")
 		const releaseModule = join(w.root, "release.mjs")
 		writeFileSync(tokenFile, "fixture")
@@ -70,7 +76,7 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 				{ type: "deploy-live", target: "other", sha: "${sha("e")}" },
 			], state: { deployed: true } }
 		}`)
-		writeFileSync(join(w.root, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", tokenFile, releaseModule }))
+		writeFileSync(join(w.root, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", checkout, tokenFile, releaseModule }))
 		writeFileSync(join(w.status, "state.json"), '{"ciFired":{}}')
 		writeFileSync(join(w.logs, "ci.log"), jsonl({ type: "main-red", sha: sha("e") }))
 		mkdirSync(join(w.state, "gh-status/watch"))
@@ -179,6 +185,46 @@ test("labeling one cycle later delivers each PR once, suppressing only a role's 
 		w.poll()
 		w.poll()
 		expect(roles.map(w.lines)).toEqual(["", "pr:8 conflict\n", 'pr:8 owner comments ["ready"]\npr:8 conflict\n', ""])
+	} finally {
+		w.close()
+	}
+})
+
+test("without a repo table, known PMs receive labeled and unlabeled PRs once, ignoring stale state", () => {
+	const w = fixture()
+	try {
+		rmSync(join(w.root, ".agent/lane-subscriptions.json"))
+		writeFileSync(join(w.state, "lane-subscriptions.json"), "{}")
+		for (const role of [PRODUCT, OPD, "pm-pi-other", QA]) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
+		w.poll()
+		for (const [number, labels] of [[1, []], [2, ["lane:other"]]]) {
+			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({ state: "OPEN", labels }))
+			writeFileSync(join(w.logs, `pr-${number}.log`), jsonl({ type: "conflict" }))
+		}
+		w.poll()
+		w.poll()
+		for (const role of [PRODUCT, OPD, "pm-pi-other"]) expect(w.lines(role)).toBe("pr:1 conflict\npr:2 conflict\n")
+		expect(w.lines(QA)).toBe("")
+	} finally {
+		w.close()
+	}
+})
+
+test("launchd without checkout finds the matching origin beside the resolved state", () => {
+	const w = fixture()
+	try {
+		const checkout = join(w.root, "clone")
+		mkdirSync(join(checkout, ".git"), { recursive: true })
+		mkdirSync(join(checkout, ".agent"))
+		writeFileSync(join(checkout, ".git/config"), '[remote "origin"]\nurl = git@github.com:org/app.git\n')
+		writeFileSync(join(checkout, ".agent/lane-subscriptions.json"), JSON.stringify({ [OPD]: ["other"] }))
+		Object.assign(w.env, { AGENT_WATCH_CHECKOUT: "", GH_REPO: "org/app", AGENT_STATE_DIR: join(w.root, "var/project") })
+		w.poll()
+		writeFileSync(join(w.status, "pr-7.json"), '{"state":"OPEN","labels":["lane:other"]}')
+		writeFileSync(join(w.logs, "pr-7.log"), jsonl({ type: "conflict" }))
+		w.poll()
+		expect(w.lines(OPD)).toBe("pr:7 conflict\n")
+		expect(existsSync(join(w.state, "lane-subscriptions.json"))).toBe(false)
 	} finally {
 		w.close()
 	}

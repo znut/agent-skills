@@ -39,6 +39,14 @@ tools/
 `boot-report <role>` reads the [state directory](#state-directory)
 for the board snapshot, session inbox, and poller files.
 
+A repo names the lanes each PM role watches in `.agent/lane-subscriptions.json`
+at the main checkout's root. For example, `{"pm-cc-app": ["web", "mobile"]}`
+subscribes the app PM to two lanes.
+`boot-report` and the agent-ui pane then list the open PRs labeled
+`lane:<name>` for the role's lanes (the pane also lists unlabeled PRs). With no
+file, both list every open PR. The [watcher](watch/README.md#routing) uses
+the same table for all harnesses.
+
 ## State directory
 
 The state directory comes from `AGENT_STATE_DIR` or, when unset, the

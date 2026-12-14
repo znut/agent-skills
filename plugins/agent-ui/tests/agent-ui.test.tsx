@@ -581,12 +581,12 @@ describe('agent.env', () => {
 
 })
 
-test('Needs you matches any watched lane and includes unlabeled ready PRs', async ($, on) => {
+test('Needs you matches any watched lane in the repo file and includes unlabeled ready PRs; no file lists every PR', async ($, on) => {
   const pr = (number: number, labels: string[], extra = {}) => [
     `${STATE}/gh-status/status/pr-${number}.json`,
     JSON.stringify({ number, state: 'OPEN', isDraft: false, labels, ...extra }),
   ]
-  const subscriptions = `${STATE}/lane-subscriptions.json`
+  const subscriptions = '/fx/repo/.agent/lane-subscriptions.json'
   const w = world(on, {
     ...RUN_FILES,
     [`/tmp/cc-session-roles/${SID}`]: 'pm-cc-platform',
@@ -595,6 +595,7 @@ test('Needs you matches any watched lane and includes unlabeled ready PRs', asyn
       pr(1, ['lane:portal', 'lane:control-plane']),
       pr(2, ['role:pm-cc-platform', 'lane:portal']),
       pr(3, ['role:pm-cc-product']),
+      pr(6, ['lane:emr']),
       pr(4, ['lane:platform'], { state: 'CLOSED' }),
       pr(5, ['lane:platform'], { isDraft: true }),
     ]),
@@ -605,6 +606,9 @@ test('Needs you matches any watched lane and includes unlabeled ready PRs', asyn
   w.files[subscriptions] = JSON.stringify({ 'pm-cc-platform': ['portal'] })
   await w.clock.advance(3000)
   expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3'])
+  delete w.files[subscriptions]
+  await w.clock.advance(3000)
+  expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3', 'pr:6'])
   await ui.unmount()
 })
 

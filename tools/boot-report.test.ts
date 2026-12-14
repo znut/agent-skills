@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,6 +45,9 @@ esac
 			},
 			encoding: "utf8",
 		});
+		mkdirSync(join(checkout, ".agent"));
+		const subscriptions = join(checkout, ".agent/lane-subscriptions.json");
+		writeFileSync(subscriptions, '{"pm-cc-platform":["platform","control-plane"]}');
 		const fromFile = run("");
 		expect(fromFile.status).toBe(0);
 		expect(fromFile.stdout).toContain(join(import.meta.dir, "watch/README.md"));
@@ -77,7 +80,14 @@ esac
 		const qa = run(overridden, "pm-cd-qa");
 		expect(qa.stdout).toContain("watch-lane pm-cd-qa --mcp-server");
 		expect(qa.stdout).not.toContain("#17");
-		writeFileSync(join(overridden, "lane-subscriptions.json"), '{"pm-cc-product":["portal","emr"]}');
+		expect(existsSync(join(configured, "lane-subscriptions.json"))).toBe(false);
+		writeFileSync(join(overridden, "lane-subscriptions.json"), '{}');
+		rmSync(subscriptions);
+		const all = run(overridden);
+		expect(all.stdout).toContain("Watched lanes: all");
+		expect(all.stdout).toContain("#17");
+		expect(all.stdout).toContain("#18");
+		writeFileSync(subscriptions, '{"pm-cc-product":["portal","emr"]}');
 		const product = run(overridden, "pm-cc-product");
 		expect(product.status).toBe(0);
 		expect(product.stdout).toContain("Watched lanes: portal emr");

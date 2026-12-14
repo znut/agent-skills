@@ -311,16 +311,17 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
 }
 
 async function readReadyPrs($: $): Promise<PrRow[]> {
-  if (!await repoRoot($)) return []
+  const root = await repoRoot($)
+  if (!root) return []
   const [state, role] = await Promise.all([resolveStateDir($), sessionRole($)])
   if (!state) return []
   const [cache, subscriptions] = await Promise.all([
     refreshPrCache($, `${state}/gh-status`),
-    readText($, `${state}/lane-subscriptions.json`),
+    readText($, `${root}/.agent/lane-subscriptions.json`),
   ])
   const lanes = jsonObject(subscriptions)?.[role]
   return sortPrs([...cache.open.values()].filter(pr =>
-    !pr.lanes.length || (Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))),
+    !subscriptions || !pr.lanes.length || (Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))),
   ))
 }
 
