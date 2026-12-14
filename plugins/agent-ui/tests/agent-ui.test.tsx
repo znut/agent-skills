@@ -241,6 +241,26 @@ describe('workers pane', () => {
     await reopened.unmount()
   })
 
+  test('a native agent whose run record is done drops off with its subagents, even while the harness lists it', async ($, on) => {
+    const record = (task: string, agentId: string, done: boolean) => under(`/fx/runtime/run-records/${task}`, { 'agent-id': agentId, ...(done ? { done: '' } : {}) })
+    const w = world(on, {
+      ...record('finished-worker', 'agent-1', true),
+      ...record('live-worker', 'agent-2', false),
+    }, [], {
+      agents: [
+        { id: 'agent-1', description: 'finished worker', type: 'Explore', status: 'running' },
+        { id: 'review-1', description: 'verdict written', type: 'reviewer', status: 'running', parentId: 'agent-1' },
+        { id: 'agent-2', description: 'live worker', type: 'Explore', status: 'running' },
+      ],
+      transcripts: {},
+      env: { AGENT_RUNTIME_DIR: '/fx/runtime' },
+    })
+    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+    const keys = (await ui.findAll({})).map(node => node.key ?? '').filter(key => key.startsWith('native:'))
+    expect(keys).toEqual(['native:agent-2'])
+    await ui.unmount()
+  })
+
   test('native agents use their transcript for detail and omit unknown model and time', async ($, on) => {
     const w = world(on, {}, [], {
       agents: [{ id: 'agent-1', description: 'inspect sidebar', type: 'Explore', status: 'running' }, { id: 'agent-2', description: 'finished inspect', type: 'Explore', status: 'completed' }],
@@ -637,17 +657,17 @@ test('Needs you shows lane matches and owned branches while hiding other rolesâ€
   })
   const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
   const visiblePrs = async () => (await ui.findAll({})).flatMap(node => node.key?.startsWith('pr:') ? [node.key] : [])
-  expect(await visiblePrs()).toEqual(['pr:1', 'pr:3', 'pr:8'])
+  expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3', 'pr:8'])
   w.files[config] = JSON.stringify({ ...project, lanes: { 'pm-cc-platform': ['portal'] } })
   await w.clock.advance(3000)
   expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3', 'pr:8'])
   w.files[config] = JSON.stringify(project)
   await w.clock.advance(3000)
-  expect(await visiblePrs()).toEqual(['pr:3', 'pr:8'])
+  expect(await visiblePrs()).toEqual(['pr:2', 'pr:3', 'pr:8'])
   w.files[roleMarker] = 'pm-cc-hrm'
   w.files[config] = JSON.stringify({ ...project, lanes })
   await w.clock.advance(3000)
-  expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:6', 'pr:7', 'pr:8'])
+  expect(await visiblePrs()).toEqual(['pr:1', 'pr:6', 'pr:7'])
   await ui.unmount()
 })
 

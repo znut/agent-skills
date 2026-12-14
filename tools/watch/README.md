@@ -24,10 +24,12 @@ Name PM sessions `pm-<harness>-<lane>`. Use the short harness name
 
 ## Routing
 
-A PR event reaches only the PM whose worker run record owns the branch.
-Without a matching record, the event reaches the roles subscribed to any
-of its lane labels. The watcher logs an event when both a branch owner and
-lane labels are absent.
+A PR event reaches only its owner: the PM whose worker run record dispatched
+the branch, else the PM that ran `bgh pr create` for the PR, else the PM named
+by its `role:` label. Without an owner, the event reaches the roles subscribed
+to any of its lane labels. The watcher logs an event when no owner and no lane
+label exist. The agent-ui pane's Needs you uses the same owner order
+([`owners.ts`](../../plugins/agent-ui/hooks/owners.ts)).
 The watcher skips a role’s own recent [bgh](../bgh/README.md) writes on
 that PR or a watched issue. A shared GitHub login does not identify a role.
 Workers report to the dispatching PM. A main or release failure goes to
@@ -37,7 +39,7 @@ Ties without any merge history use role name order. Platform takes
 unmatched failures, step time limits with exit 124 and runner faults.
 
 Platform receives deploys. The QA role `pm-cd-qa` receives only demo
-deploys and its own inbox, regardless of its lane subscriptions.
+deploys, promoted releases and its own inbox, regardless of its lane subscriptions.
 
 ## Role inboxes
 

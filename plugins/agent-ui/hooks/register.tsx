@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, FsEntry, PluginOptions, Register, Timer } from 'claude-code'
 
 import type { Run } from '../types'
+import { type Owner, creatorsOf, ownersOf, prOwner } from './owners'
 import { type Avatar, SPRITE_COLS, avatarOf, avatarPicture } from './sprites'
 import {
   TAIL_LINES,
@@ -58,7 +59,7 @@ type Row = {
   parent?: string
   children: Row[]
 }
-type PrRow = { number: number; title: string; mark: PrMark; branch: string; lanes: string[] }
+type PrRow = { number: number; title: string; mark: PrMark; branch: string; lanes: string[]; labels: string[] }
 const MARK_TONES: Record<PrMark, number> = { '✓': TONES.good as number, '⋯': TONES.mid as number, '✗': TONES.bad as number, '⚡': TONES.bad as number }
 type PrFile = { mtimeMs: number; pr: PrRow | null; merged: { branch: string; at: number } | null }
 type PrCache = { dir: string; key: string; files: Map<string, PrFile>; open: Map<number, PrRow> }
@@ -296,7 +297,7 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
         ? value.labels.flatMap((label: unknown) => typeof label === 'string' && label.startsWith('lane:') ? [label.slice(5)] : [])
         : []
       const pr = value?.state === 'OPEN' && value.isDraft === false && typeof value.number === 'number'
-        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks), branch: typeof value.branch === 'string' ? value.branch : '', lanes }
+        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks), branch: typeof value.branch === 'string' ? value.branch : '', lanes, labels: Array.isArray(value.labels) ? value.labels.filter((label: unknown): label is string => typeof label === 'string') : [] }
         : null
       const merged = value?.state === 'MERGED' && typeof value.branch === 'string'
         ? { branch: value.branch, at: Date.parse(String(value.mergedAt ?? value.updatedAt)) }
@@ -315,16 +316,16 @@ async function realpath($: $, path: string): Promise<string | null> {
   return ran?.exitCode === 0 ? ran.stdout.trim() : null
 }
 
-async function readPrOwners($: $, state: string, branches: Set<string>): Promise<Map<string, string>> {
-  const owners = new Map<string, string>()
-  if (!branches.size) return owners
-  const [runtime, tmp, statePath] = await Promise.all([
-    $.env.get('AGENT_RUNTIME_DIR'), $.env.get('TMPDIR'), realpath($, state),
-  ])
+async function runRecordsDir($: $): Promise<string> {
+  const [runtime, tmp] = await Promise.all([$.env.get('AGENT_RUNTIME_DIR'), $.env.get('TMPDIR')])
   const base = runtime || `${(tmp || '/tmp').replace(/\/+$/, '')}/agent-tools`
-  const dir = `${base.replace(/\/+$/, '')}/${RUN_RECORDS}`
+  return `${base.replace(/\/+$/, '')}/${RUN_RECORDS}`
+}
+
+async function readPrOwners($: $, state: string, branches: Set<string>): Promise<Map<string, Owner[]>> {
+  if (!branches.size) return new Map()
+  const [dir, statePath] = await Promise.all([runRecordsDir($), realpath($, state)])
   const entries = (await listDir($, dir)).filter(entry => /^[a-z0-9-]+$/.test(entry.name))
-    .sort((a, b) => a.name.localeCompare(b.name))
   const records = await Promise.all(entries.map(async entry => {
     const path = `${dir}/${entry.name}`
     const branch = await readText($, `${path}/dispatch-branch`)
@@ -332,14 +333,59 @@ async function readPrOwners($: $, state: string, branches: Set<string>): Promise
     const [role, project, time] = await Promise.all([
       readText($, `${path}/role`), readText($, `${path}/dispatch-state`), readText($, `${path}/dispatch-ms`),
     ])
-    if (!MANAGER_ROLE.test(role) || role === 'pm-cd-qa') return null
     if (project && project !== state && (!statePath || await realpath($, project) !== statePath)) return null
-    return { branch, role, time: Number(time) }
+    return { role, branch, time: Number(time) }
   }))
-  for (const record of records.filter(record => record !== null).sort((a, b) => b.time - a.time)) {
-    if (!owners.has(record.branch)) owners.set(record.branch, record.role)
-  }
-  return owners
+  return ownersOf(records.filter(record => record !== null))
+}
+
+type RecordAgent = { mtimeMs: number; agentId: string; done: boolean }
+let recordAgents = new Map<string, RecordAgent>()
+async function finishedAgentIds($: $): Promise<Set<string>> {
+  const dir = await runRecordsDir($)
+  const next = new Map<string, RecordAgent>()
+  await Promise.all((await listDir($, dir)).filter(entry => /^[a-z0-9-]+$/.test(entry.name)).map(async entry => {
+    const path = `${dir}/${entry.name}`
+    const cached = recordAgents.get(path)
+    if (cached && cached.mtimeMs === entry.mtimeMs) {
+      next.set(path, cached)
+      return
+    }
+    const names = new Set((await listDir($, path)).map(file => file.name))
+    const agentId = names.has('agent-id') ? await readText($, `${path}/agent-id`) : ''
+    next.set(path, { mtimeMs: entry.mtimeMs, agentId, done: names.has('done') })
+  }))
+  recordAgents = next
+  return new Set([...next.values()].flatMap(record => record.done && record.agentId ? [record.agentId] : []))
+}
+
+function unfinishedAgents(agents: AgentInfo[], finished: Set<string>): AgentInfo[] {
+  const byId = new Map(agents.map(agent => [agent.id, agent]))
+  return agents.filter(agent => {
+    for (let at: AgentInfo | undefined = agent, hops = 0; at && hops < 16; hops++) {
+      if (finished.has(at.id)) return false
+      at = at.parentId ? byId.get(at.parentId) : undefined
+    }
+    return true
+  })
+}
+
+async function readCreators($: $, state: string, repo: string | null): Promise<Map<string, string>> {
+  const dir = `${state}/self-events`
+  const files = (await listDir($, dir)).filter(entry => entry.kind === 'file' && entry.name.endsWith('.writes'))
+  const writes = await Promise.all(files.map(async entry => {
+    const role = entry.name.slice(0, -'.writes'.length)
+    const rows = (await readText($, `${dir}/${entry.name}`)).split('\n').flatMap(line => {
+      try {
+        const row = JSON.parse(line)
+        return row && typeof row === 'object' ? [{ ...row, role }] : []
+      } catch {
+        return []
+      }
+    })
+    return rows
+  }))
+  return creatorsOf(writes.flat(), repo ?? '')
 }
 
 async function readReadyPrs($: $): Promise<PrRow[]> {
@@ -347,16 +393,21 @@ async function readReadyPrs($: $): Promise<PrRow[]> {
   if (!root) return []
   const [state, role] = await Promise.all([resolveStateDir($), sessionRole($)])
   if (!state) return []
-  const [cache, subscriptions] = await Promise.all([
+  const [cache, subscriptions, repo] = await Promise.all([
     refreshPrCache($, `${state}/gh-status`),
     readLaneSubscriptions($, state),
+    resolveRepo($),
   ])
   const lanes = subscriptions?.[role]
   const prs = [...cache.open.values()]
-  const owners = await readPrOwners($, state, new Set(prs.map(pr => pr.branch).filter(Boolean)))
-  return sortPrs(prs.filter(pr =>
-    owners.get(pr.branch) === role || (Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))),
-  ))
+  const [owners, creators] = await Promise.all([
+    readPrOwners($, state, new Set(prs.map(pr => pr.branch).filter(Boolean))),
+    readCreators($, state, repo),
+  ])
+  return sortPrs(prs.filter(pr => {
+    const owner = prOwner(pr.branch, pr.labels, owners, creators.get(String(pr.number)))
+    return owner ? owner === role : Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))
+  }))
 }
 
 // Repo panels: the list re-read when its file changes; each panel's last good output and last
@@ -798,9 +849,9 @@ async function refresh($: $, options: PluginOptions): Promise<void> {
       diskTail = null
       runs = []
     }
-    const [scanned, agents, nextPrs, nextRepo, root] = await Promise.all([
+    const [scanned, agents, nextPrs, nextRepo, root, finished] = await Promise.all([
       scanRuns($, options, now, probes), $.agent.list().catch(() => []), readReadyPrs($),
-      resolveRepo($), repoRoot($),
+      resolveRepo($), repoRoot($), finishedAgentIds($),
     ])
     runs = scanned ?? runs
     const merged = new Map<string, number>()
@@ -815,7 +866,7 @@ async function refresh($: $, options: PluginOptions): Promise<void> {
       root ? readPanelSpecs($, root) : [],
       read($, selectedRun),
     ])
-    const nextRows = rowsFor(runs.filter(run => !run.native), agents, now)
+    const nextRows = rowsFor(runs.filter(run => !run.native), unfinishedAgents(agents, finished), now)
     const shown = selectedRow(nextRows, chosen)
     const tail = shown ? await tailOf($, shown) : null
     const [open, currentChoice, refreshedAt] = await Promise.all([read($, expanded), read($, selectedRun), $.clock.now()])

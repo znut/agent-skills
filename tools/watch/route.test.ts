@@ -206,6 +206,80 @@ test("a platform worker's HRM-labeled PR sends events only to platform", () => {
 	}
 })
 
+test("a PR with no run record goes to its role: label owner only, not its lane subscribers", () => {
+	const w = fixture()
+	try {
+		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { ...w.project.lanes, [HRM]: ["emr"], [OPD]: ["emr"] } }))
+		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
+		w.gh("exit 1")
+		w.poll()
+		writeFileSync(join(w.status, "pr-10127.json"), JSON.stringify({ branch: "feat/9831-payee-manage", labels: ["role:pm-cc-hrm", "lane:emr"], state: "OPEN" }))
+		writeFileSync(join(w.logs, "pr-10127.log"), jsonl({ type: "commented", actor: "reviewer", body: "Check payee" }))
+		w.poll()
+		expect(w.lines(HRM)).toBe('pr:10127 reviewer comments ["Check payee"]\t[{"quote":"Check payee"}]\n')
+		expect(w.lines(OPD)).toBe("")
+	} finally {
+		w.close()
+	}
+})
+
+test("a bgh-created PR goes to its creator even outside the lane table; QA creations are ignored", () => {
+	const w = fixture()
+	try {
+		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { [PLATFORM]: ["emr"] } }))
+		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
+		w.gh("exit 1")
+		w.poll()
+		mkdirSync(join(w.state, "self-events"))
+		writeFileSync(join(w.state, "self-events", "pm-pi-platform.writes"), jsonl({ at: Date.now(), target: "pr:10300", type: "create", repo: "org/app" }))
+		writeFileSync(join(w.state, "self-events", QA + ".writes"), jsonl({ at: Date.now(), target: "pr:10301", type: "create", repo: "org/app" }))
+		appendFileSync(join(w.state, "self-events", "pm-pi-platform.writes"), jsonl({ at: Date.now(), target: "pr:10300", type: "comment", repo: "org/app" }))
+		writeFileSync(join(w.status, "pr-10300.json"), JSON.stringify({ branch: "chore/a", labels: ["lane:emr"], state: "OPEN" }))
+		writeFileSync(join(w.status, "pr-10301.json"), JSON.stringify({ branch: "chore/b", labels: ["lane:emr"], state: "OPEN" }))
+		writeFileSync(join(w.logs, "pr-10300.log"), jsonl({ type: "commented", actor: "reviewer", body: "Pin" }))
+		writeFileSync(join(w.logs, "pr-10301.log"), jsonl({ type: "commented", actor: "reviewer", body: "Qa" }))
+		w.poll()
+		expect(w.lines("pm-pi-platform")).toBe("")
+		expect(w.lines(PLATFORM)).toBe('pr:10301 reviewer comments ["Qa"]\t[{"quote":"Qa"}]\n')
+	} finally {
+		w.close()
+	}
+})
+
+test("a PR the PM created with bgh goes to that PM before lane subscribers, and a role: label is only a fallback", () => {
+	const w = fixture()
+	try {
+		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { ...w.project.lanes, [OPD]: ["emr"] } }))
+		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
+		w.gh("exit 1")
+		w.poll()
+		mkdirSync(join(w.state, "self-events"))
+		writeFileSync(join(w.state, "self-events", PLATFORM + ".writes"), jsonl({ at: Date.now(), target: "pr:10125", type: "create", repo: "org/app" }))
+		writeFileSync(join(w.status, "pr-10125.json"), JSON.stringify({ branch: "chore/ci-pin", labels: ["role:pm-cc-hrm", "lane:emr"], state: "OPEN" }))
+		writeFileSync(join(w.logs, "pr-10125.log"), jsonl({ type: "commented", actor: "reviewer", body: "Pin it" }))
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe('pr:10125 reviewer comments ["Pin it"]\t[{"quote":"Pin it"}]\n')
+		expect([OPD, HRM].map(w.lines)).toEqual(["", ""])
+	} finally {
+		w.close()
+	}
+})
+
+test("a promoted release goes to platform and QA", () => {
+	const w = fixture()
+	try {
+		w.gh("exit 1")
+		w.poll()
+		writeFileSync(join(w.logs, "ci.log"), jsonl({ type: "release-promoted", channel: "alpha", sha: sha("3") }))
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("release:alpha promoted 333333333\n")
+		expect(w.lines(QA)).toBe("release:alpha promoted 333333333\n")
+		expect([PRODUCT, OPD, HRM].map(w.lines)).toEqual(["", "", ""])
+	} finally {
+		w.close()
+	}
+})
+
 test("shared-only and accounting PRs reach their owners without broadcasting", () => {
 	const w = fixture()
 	const hrm = "pm-cc-hrm"

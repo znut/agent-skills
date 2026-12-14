@@ -401,7 +401,7 @@ test("CI rotation delivers the unread tail once, and keeps queue events on platf
 	}
 })
 
-test("platform gets release and deploy activity and QA gets demo", () => {
+test("platform gets release and deploy activity and QA gets demo and promoted releases", () => {
 	const w = laneFixture(["pm-cc-platform", "pm-cc-product"])
 	try {
 		const log = join(w.events, "ci.log")
@@ -422,7 +422,7 @@ test("platform gets release and deploy activity and QA gets demo", () => {
 			"deploy:demo ad8687405 live",
 		].join("\n") + "\n")
 		expect(w.lines("pm-cc-product")).toBe("")
-		expect(w.lines("pm-cd-qa")).toBe("deploy:demo ad8687405 live\n")
+		expect(w.lines("pm-cd-qa")).toBe("release:alpha promoted 0fa634055\ndeploy:demo ad8687405 live\n")
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}

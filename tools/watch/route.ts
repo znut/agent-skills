@@ -7,6 +7,7 @@ import { writeAtomic } from "../lib/fs-util.mjs"
 import { repoLanes } from "../lib/lanes.mjs"
 import { capSources, ciLine, codexApproval, ghJson, handedOverFailure, timelineLines, workerLines, type CiLogEvent, type Failure, type TimelineEvent } from "./event-lines"
 import { rolePattern } from "./read-events.mjs"
+import { type Dispatch, creatorsOf, ownersOf, prOwner, type Owner } from "../../plugins/agent-ui/hooks/owners"
 
 const PLATFORM = "pm-cc-platform"
 const QA = "pm-cd-qa"
@@ -16,7 +17,6 @@ type Snapshot = {
 	branch: string; labels?: string[]; state: string; isDraft?: boolean; headOid?: string
 	mergedAt?: string; mergeSha?: string
 }
-type Owner = { role: string; time: number }
 const files = (dir: string) => existsSync(dir) ? readdirSync(dir).sort() : []
 const read = (path: string) => existsSync(path) ? readFileSync(path, "utf8") : ""
 const lanes = (pr: Snapshot) => (pr.labels ?? []).filter(label => label.startsWith("lane:")).map(label => label.slice(5))
@@ -112,7 +112,7 @@ function failureOwner(sha: string, prs: Map<string, Snapshot>, owners: Map<strin
 }
 
 function dispatches(state: string, records: string, roles: string[]) {
-	const owners = new Map<string, Owner[]>()
+	const dispatched: Dispatch[] = []
 	const tasks = new Map<string, string>()
 	for (const task of files(records)) {
 		if (!/^[a-z0-9-]+$/.test(task)) continue
@@ -136,12 +136,9 @@ function dispatches(state: string, records: string, roles: string[]) {
 		tasks.set(task, role)
 		const branch = read(join(record, "dispatch-branch")).trim()
 		const time = Number(read(join(record, "dispatch-ms")))
-		if (!branch) continue
-		if (!owners.has(branch)) owners.set(branch, [])
-		owners.get(branch)!.push({ role, time })
+		dispatched.push({ role, branch, time })
 	}
-	for (const history of owners.values()) history.sort((a, b) => b.time - a.time)
-	return { owners, tasks }
+	return { owners: ownersOf(dispatched), tasks }
 }
 
 function routeCi(
@@ -170,7 +167,7 @@ function routeCi(
 			for (const role of Object.keys(watching)) add(role, line)
 		} else {
 			add(PLATFORM, line)
-			if (event.type === "deploy-live" && event.target === "demo") add(QA, line)
+			if ((event.type === "deploy-live" && event.target === "demo") || event.type === "release-promoted") add(QA, line)
 		}
 	}
 	for (const [role, lines] of batches) emit(role, ...capSources(lines))
@@ -285,14 +282,16 @@ function route(state: string) {
 		return batch
 	}
 
-	function prRecipients(pr: Snapshot) {
-		const author = owners.get(pr.branch)?.[0]?.role
-		if (author) return [author]
+	const creators = creatorsOf(files(join(state, "self-events")).filter(name => name.endsWith(".writes")).flatMap(name => jsonLines<Write>(read(join(state, "self-events", name))).map(write => ({ ...write, role: name.slice(0, -".writes".length) }))), process.env.GH_REPO ?? "")
+	function prRecipients(number: string, pr: Snapshot) {
+		const owner = prOwner(pr.branch, pr.labels ?? [], owners, creators.get(number))
+		if (owner) return [owner]
 		const labels = lanes(pr)
 		return roles.filter(role => watching[role].some(lane => labels.includes(lane)))
 	}
 	const issues = new Map(roles.map(role => [role, new Set(read(join(gh, "watch", role + ".list")).split(/\s+/))]))
-	const actorRole = selfEvents(state, [...new Set([...roles, ...tasks.values()])])
+	const selfRoles = files(join(state, "self-events")).flatMap(name => /\.(?:ids|writes)$/.test(name) ? [name.replace(/\.(?:ids|writes)$/, "")] : [])
+	const actorRole = selfEvents(state, [...new Set([...roles, ...tasks.values(), ...selfRoles])])
 	for (const file of files(join(gh, "events")).filter(isLog)) {
 		if (file === "ci.log") {
 			routeCi(jsonLines<CiLogEvent>(take(file)), prs, owners, watching, emit)
@@ -302,7 +301,7 @@ function route(state: string) {
 		const pr = kind === "pr" ? prs.get(number) : undefined
 		// Wait for the snapshot so branch and lane information is available.
 		if (kind === "pr" && !pr) continue
-		const targets = kind === "pr" ? prRecipients(pr!) : roles.filter(role => issues.get(role)?.has(`issue:${number}`))
+		const targets = kind === "pr" ? prRecipients(number, pr!) : roles.filter(role => issues.get(role)?.has(`issue:${number}`))
 		const rows = jsonLines<TimelineEvent>(take(file))
 		if (!rows.length) continue
 		if (!targets.length) {
@@ -328,7 +327,7 @@ function route(state: string) {
 	if (Date.now() - Number(read(stamp)) < 60_000) return
 	for (const [number, pr] of prs) {
 		if (pr.state !== "OPEN" || pr.isDraft !== false || !pr.headOid) continue
-		const targets = prRecipients(pr)
+		const targets = prRecipients(number, pr)
 		if (!targets.length) continue
 		const lines = codexApproval(number, join(cursors, "codex-" + number))
 		for (const role of targets) emit(role, ...lines)

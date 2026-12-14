@@ -245,7 +245,7 @@ run_gh() {
 	if [ -n "${CLAUDE_CODE_SESSION_ID:-}${PI_SESSION_ID:-}${CODEX_THREAD_ID:-}${BGH_SELF_LOG:-}" ]; then
 		case "${1:-} ${2:-}" in
 			'pr close'|'pr reopen'|'pr ready'|'pr draft'|'pr merge'|'pr edit') log=write ;;
-			'pr comment'|'issue comment'|'pr review') log=post ;;
+			'pr create'|'pr comment'|'issue comment'|'pr review') log=post ;;
 			'api '*)
 				case " $* " in
 					*" --method POST "*|*" -X POST "*|*" --method PATCH "*|*" -X PATCH "*)
