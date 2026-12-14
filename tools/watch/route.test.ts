@@ -129,6 +129,35 @@ test("one launchd poll sends the merge and main red to the owner and QA only dem
 	}
 })
 
+test("platform sees the tenants in each promotion cycle, including repeated SHAs", () => {
+	const w = fixture()
+	try {
+		const log = join(w.logs, "ci.log")
+		const promotion = { type: "release-promoted", channel: "alpha", sha: "37a7b4a95" + "a".repeat(31) }
+		w.poll()
+		appendFileSync(log, jsonl({ ...promotion, tenants: ["smilescape"] }))
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("release:alpha promoted 37a7b4a95 [smilescape]\n")
+
+		appendFileSync(log, jsonl({ ...promotion, tenants: ["arunroj"] }))
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("release:alpha promoted 37a7b4a95 [smilescape]\nrelease:alpha promoted 37a7b4a95 [arunroj]\n")
+
+		appendFileSync(log, jsonl(
+			{ ...promotion, sha: sha("d"), tenants: ["arunroj", "smilescape"] },
+			{ ...promotion, channel: "rc" },
+		))
+		w.poll()
+		expect(w.lines(PLATFORM).trim().split("\n").slice(2)).toEqual([
+			"release:alpha promoted ddddddddd [arunroj,smilescape]",
+			"release:rc promoted 37a7b4a95",
+		])
+		expect([PRODUCT, OPD, QA].map(w.lines)).toEqual(["", "", ""])
+	} finally {
+		w.close()
+	}
+})
+
 test("red routing prefers the branch owner, then latest owned merge in the affected lane, with infrastructure overrides", () => {
 	const w = fixture()
 	try {

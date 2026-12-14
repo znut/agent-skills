@@ -36,7 +36,7 @@ Each line has the form `<source>:<id> <event> [details]`.
 | `main:red 87f1abfe0 [Heavy checks "Test: @ez-opd/emr#test killed at the step time limit (exit 124)"]` / `main:green 9a8b7c6d5` | Main red: each failed job with its failed step and real error; a gate job that only reports exit code 1 is left out. Green only after a red. Push recoveries reach subscribed roles |
 | `release:47477810385 published 7044e9ad9 [built: api,web skipped: docs]` | Release run finished and published, with the built and skipped apps the [release module](../README.md#config-contract-agent_tools_homeconfignamejson) reports. Platform lane only |
 | `release:47303279593 regression failed ["DIFF orders list: [200]"]` | A failed job and the module's reason. Other endings give the conclusion (`cancelled`) |
-| `release:alpha promoted 6c217d2d1` | A SHA newly deployed on targets pinned to that channel; or a promotion on the gate channel. One line per SHA. Platform lane only |
+| `release:alpha promoted 37a7b4a95 [smilescape]` | A SHA newly deployed to the listed tenants pinned to that channel. Each poll groups tenants promoted to the same SHA. Gate promotions omit the tenant list. Platform lane only |
 | `release:rc red ["reason"]` | The gate channel's newest verdict turned red, with its first reason |
 | `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. Only demo deploys also reach QA |
 | `ci:<type> <branch> run 47368239901` | Platform-lane CI log events |

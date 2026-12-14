@@ -218,11 +218,15 @@ export function timelineLines(source: string, number: string, events: TimelineEv
 export type CiLogEvent = {
 	type?: string; run?: number; branch?: string; workflow?: string; event?: string; sha?: string
 	outcome?: string; built?: string[]; skipped?: string[]; reason?: string; channel?: string; target?: string; detail?: string
+	tenants?: string[]
 }
 
 function releaseLine(event: CiLogEvent): string {
 	const reason = event.reason ? ` [${quote(cap(redact(event.reason), REASON_CHARS))}]` : ""
-	if (event.type === "release-promoted") return `release:${event.channel} promoted ${sha9(event.sha)}`
+	if (event.type === "release-promoted") {
+		const tenants = event.tenants?.length ? ` [${event.tenants.join(",")}]` : ""
+		return `release:${event.channel} promoted ${sha9(event.sha)}${tenants}`
+	}
 	if (event.type === "release-red") return `release:${event.channel} red${reason}`
 	if (event.type === "deploy-live") return `deploy:${event.target} ${sha9(event.sha)} live`
 	if (event.outcome !== "published") return `release:${event.run} ${event.outcome}${reason}`
