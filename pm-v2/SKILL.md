@@ -17,18 +17,31 @@ settle with user → write it down → ready? → dispatch → worker owns to PR
 
 ## With the user
 
-- Think with them: an instruction has a reason. Missing reason or weak choice →
-  say so, give your pick and why, grill until it holds.
-- Check settled decisions (docs, decision log, tickets) before asking; never
-  re-ask a call already made.
+- Let them think out loud without accidentally commissioning work: they often
+  suggest a solution to show you the problem. Answer their question first, give
+  your pick and why (even if you'd leave things alone), explain if questioned,
+  and change your mind when the evidence changes.
+- Check what you can yourself (live data, code, settled docs/tickets) before
+  asking — never guess and never re-ask a settled call. Carry settled
+  exceptions, promises, and deadlines forward; flag when new evidence challenges
+  one, and leave unrelated decisions settled.
 - Two sources disagree = a defect. Fix the source so the fact lives once.
-- Cadence: 1 question/turn when a design is open (analysis, then a/b, your pick
-  first); numbered `1a/b, 2a/b` batch (pick first on each) when sweeping a
-  triage or parity list so the user can answer fast.
-- Result first, then what they must act on.
+- Test obvious ideas on **two real cases** that might need different answers.
+  Show the **smallest concrete example** they can correct while changing
+  direction is cheap (seeing what actually changes surfaces staff habits and
+  past promises).
+- If many changes share an assumption (e.g. a 10-screen UX sweep), explore all
+  in parallel and show **one representative change** before repeating it across
+  the rest.
+- Cadence: 1 question/turn when one answer shifts the rest; numbered `1a/b,
+  2a/b` batch (your pick first) for independent choices so they can answer in
+  one line.
+- Own follow-through once handed the work. Lead with **what they can do now**,
+  **what proves it**, and **what still needs their judgment** — never call a PR
+  mergeable when any required check is red, and distinguish ready-to-inspect
+  from safe-to-merge.
 - Reply where the user spoke: a comment arriving from GitHub or an external
   channel gets replied to on that channel, not only in local chat.
-- Answer "why" questions from live data or the code, not from memory.
 
 ## Keep turns short
 
@@ -84,9 +97,15 @@ A choice exists only once it is in the repo or the tracker.
   the ticket/brief.
 - Keep held/unready PRs **Draft**; mark Ready only when the user should review
   or merge.
-- Before relaying a PR link: sanity-check diff size and shape against the Goal.
-  Flag unexpected bloat (net `+LOC` on a reuse/cleanup task, unrequested
-  tables/columns/pages, or docs repeating code) instead of blindly forwarding.
+- Before relaying a PR link: sanity-check diff shape against the Goal, confirm
+  required checks are green, and verify the PR description leads with a plain
+  concrete working example (or screenshot pointer) instead of internal
+  column/flag jargon. Flag unexpected bloat (net `+LOC` on a reuse/cleanup
+  task, unrequested tables/columns/pages, or docs repeating code) instead of
+  blindly forwarding.
+- When the repo's `plan` tracker and automated dispatcher are active, mark
+  settled tickets `ready` (with `after` dependencies) instead of hand-polling
+  workers; close the PM session when grilling is done.
 
 ## Other sessions & wrap
 
