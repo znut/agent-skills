@@ -28,12 +28,13 @@ function fixture() {
 	writeFileSync(config, JSON.stringify(project))
 	const env = { ...process.env, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: root, AGENT_STATE_DIR: state,
 		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GH_REPO: "", GH_TOKEN: "", AGENT_WATCH_LANE_BOT_LOGIN: "" }
-	const run = (...args: string[]) => {
+	const run = (args: string[], stderr = "") => {
 		const r = spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 8000 })
-		if (r.status !== 0 || r.stderr) throw new Error(r.stderr || String(r.error))
+		if (r.status !== 0) throw new Error(r.stderr || String(r.error))
+		expect(r.stderr).toBe(stderr)
 		return r.stdout
 	}
-	const poll = () => run(join(import.meta.dir, "route.ts"), "--once")
+	const poll = (stderr = "") => run([join(import.meta.dir, "route.ts"), "--once"], stderr)
 	const owner = (branch: string, role: string, project = state, time = 0) => {
 		const path = join(runtime, "run-records", branch.split("/").at(-1)! + "-" + role)
 		mkdirSync(path, { recursive: true })
@@ -93,7 +94,7 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 			comments: { nodes: [], totalCount: 0 }, reviews: { nodes: [], totalCount: 0 }, commits: { nodes: [] },
 		}
 		const run = { id: 71, name: "CI", head_sha: sha("a"), head_branch: "main", status: "completed", conclusion: "failure" }
-		const output = w.run("-e", `
+		const output = w.run(["-e", `
 			import { poll } from ${JSON.stringify(join(import.meta.dir, "../gh-status/poller.ts"))}
 			let graphql = 0, actions = 0
 			globalThis.fetch = async url => {
@@ -111,7 +112,7 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 			await Bun.write(${JSON.stringify(join(w.logs, "issue-11.log"))}, JSON.stringify({ type: "commented", actor: "human", body: "Hi" }) + "\\n")
 			await poll()
 			console.log(graphql, actions)
-		`)
+		`])
 		expect(output.trim()).toBe("2 2")
 		expect(w.calls()).toHaveLength(2)
 		expect(roles.flatMap(role => w.lines(role).match(/^main:red .+$/gm) ?? [])).toEqual(['main:red aaaaaaaaa [tests "FAIL totals"]'])
@@ -164,7 +165,7 @@ test("red routing prefers the branch owner, then latest owned merge in the affec
 	}
 })
 
-test("labeling one cycle later delivers each PR once, suppressing only a role's own comment", () => {
+test("routes to both lane subscribers and the author once, suppressing only a role's own comment", () => {
 	const w = fixture()
 	try {
 		w.poll()
@@ -174,35 +175,37 @@ test("labeling one cycle later delivers each PR once, suppressing only a role's 
 			{ type: "commented", actor: "owner", id: 11, body: "ready" }, { type: "conflict" },
 		))
 		const path = join(w.status, "pr-8.json")
-		writeFileSync(path, '{"state":"OPEN","labels":["role:pm-cc-platform"]}')
-		w.poll()
-		expect(roles.map(w.lines)).toEqual(["", "", "", ""])
-		writeFileSync(path, '{"state":"OPEN","labels":["lane:emr","lane:practice"]}')
+		w.owner("feat/author", PLATFORM)
+		writeFileSync(path, '{"branch":"feat/author","state":"OPEN","labels":["lane:emr","lane:practice"]}')
 		w.poll()
 		w.poll()
-		expect(roles.map(w.lines)).toEqual(["", "pr:8 conflict\n", 'pr:8 owner comments ["ready"]\npr:8 conflict\n', ""])
+		expect(roles.map(w.lines)).toEqual(['pr:8 owner comments ["ready"]\t[{"quote":"ready"}]\npr:8 conflict\n', "pr:8 conflict\n", 'pr:8 owner comments ["ready"]\npr:8 conflict\n', ""])
 	} finally {
 		w.close()
 	}
 })
 
-test("without lanes in machine config, known PMs receive labeled and unlabeled PRs once", () => {
+test("shared-only and accounting PRs reach their owners without broadcasting", () => {
 	const w = fixture()
+	const hrm = "pm-cc-hrm"
 	try {
-		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: undefined }))
-		mkdirSync(join(w.root, ".agent"))
-		writeFileSync(join(w.root, ".agent/lane-subscriptions.json"), "{}")
-		writeFileSync(join(w.state, "lane-subscriptions.json"), "{}")
-		for (const role of [PRODUCT, OPD, "pm-pi-other", QA]) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
+		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { ...w.project.lanes, [hrm]: ["accounting"] } }))
 		w.poll()
-		for (const [number, labels] of [[1, []], [2, ["lane:other"]]]) {
-			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({ state: "OPEN", labels }))
+		w.owner("feat/shared", PLATFORM)
+		w.owner("feat/accounting-and-scripts", hrm)
+		w.owner("feat/foreign", PLATFORM, w.root)
+		for (const [number, branch, labels] of [
+			[1, "feat/shared", []],
+			[2, "feat/accounting-and-scripts", ["lane:accounting"]],
+			[3, "feat/foreign", []],
+		]) {
+			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({ state: "OPEN", branch, labels }))
 			writeFileSync(join(w.logs, `pr-${number}.log`), jsonl({ type: "conflict" }))
 		}
+		w.poll("pr:3 has no lane label or branch owner\n")
 		w.poll()
-		w.poll()
-		for (const role of [PRODUCT, OPD, "pm-pi-other"]) expect(w.lines(role)).toBe("pr:1 conflict\npr:2 conflict\n")
-		expect(w.lines(QA)).toBe("")
+		expect(roles.map(w.lines)).toEqual(["pr:1 conflict\n", "", "", ""])
+		expect(w.lines(hrm)).toBe("pr:2 conflict\n")
 	} finally {
 		w.close()
 	}

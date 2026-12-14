@@ -58,7 +58,7 @@ type Row = {
   parent?: string
   children: Row[]
 }
-type PrRow = { number: number; title: string; mark: PrMark; lanes: string[] }
+type PrRow = { number: number; title: string; mark: PrMark; branch: string; lanes: string[] }
 const MARK_TONES: Record<PrMark, number> = { '✓': TONES.good as number, '⋯': TONES.mid as number, '✗': TONES.bad as number, '⚡': TONES.bad as number }
 type PrFile = { mtimeMs: number; pr: PrRow | null; merged: { branch: string; at: number } | null }
 type PrCache = { dir: string; key: string; files: Map<string, PrFile>; open: Map<number, PrRow> }
@@ -296,7 +296,7 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
         ? value.labels.flatMap((label: unknown) => typeof label === 'string' && label.startsWith('lane:') ? [label.slice(5)] : [])
         : []
       const pr = value?.state === 'OPEN' && value.isDraft === false && typeof value.number === 'number'
-        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks), lanes }
+        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks), branch: typeof value.branch === 'string' ? value.branch : '', lanes }
         : null
       const merged = value?.state === 'MERGED' && typeof value.branch === 'string'
         ? { branch: value.branch, at: Date.parse(String(value.mergedAt ?? value.updatedAt)) }
@@ -310,6 +310,38 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
   return cache
 }
 
+async function realpath($: $, path: string): Promise<string | null> {
+  const ran = await $.process.run(['realpath', path]).catch(() => null)
+  return ran?.exitCode === 0 ? ran.stdout.trim() : null
+}
+
+async function readPrOwners($: $, state: string, branches: Set<string>): Promise<Map<string, string>> {
+  const owners = new Map<string, string>()
+  if (!branches.size) return owners
+  const [runtime, tmp, statePath] = await Promise.all([
+    $.env.get('AGENT_RUNTIME_DIR'), $.env.get('TMPDIR'), realpath($, state),
+  ])
+  const base = runtime || `${(tmp || '/tmp').replace(/\/+$/, '')}/agent-tools`
+  const dir = `${base.replace(/\/+$/, '')}/${RUN_RECORDS}`
+  const entries = (await listDir($, dir)).filter(entry => /^[a-z0-9-]+$/.test(entry.name))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const records = await Promise.all(entries.map(async entry => {
+    const path = `${dir}/${entry.name}`
+    const branch = await readText($, `${path}/dispatch-branch`)
+    if (!branches.has(branch)) return null
+    const [role, project, time] = await Promise.all([
+      readText($, `${path}/role`), readText($, `${path}/dispatch-state`), readText($, `${path}/dispatch-ms`),
+    ])
+    if (!MANAGER_ROLE.test(role) || role === 'pm-cd-qa') return null
+    if (project && project !== state && (!statePath || await realpath($, project) !== statePath)) return null
+    return { branch, role, time: Number(time) }
+  }))
+  for (const record of records.filter(record => record !== null).sort((a, b) => b.time - a.time)) {
+    if (!owners.has(record.branch)) owners.set(record.branch, record.role)
+  }
+  return owners
+}
+
 async function readReadyPrs($: $): Promise<PrRow[]> {
   const root = await repoRoot($)
   if (!root) return []
@@ -320,8 +352,10 @@ async function readReadyPrs($: $): Promise<PrRow[]> {
     readLaneSubscriptions($, state),
   ])
   const lanes = subscriptions?.[role]
-  return sortPrs([...cache.open.values()].filter(pr =>
-    !subscriptions || !pr.lanes.length || (Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))),
+  const prs = [...cache.open.values()]
+  const owners = await readPrOwners($, state, new Set(prs.map(pr => pr.branch).filter(Boolean)))
+  return sortPrs(prs.filter(pr =>
+    owners.get(pr.branch) === role || (Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))),
   ))
 }
 
@@ -548,15 +582,11 @@ async function readLaneSubscriptions($: $, state: string): Promise<Record<string
   const entries = (await listDir($, dir)).filter(entry => entry.name.endsWith('.json'))
   if (entries.length === 0) return null
   const configs = await Promise.all(entries.map(async entry => jsonObject(await readText($, `${dir}/${entry.name}`))))
-  const realpath = async (path: string) => {
-    const ran = await $.process.run(['realpath', path]).catch(() => null)
-    return ran?.exitCode === 0 ? ran.stdout.trim() : null
-  }
-  const statePath = await realpath(state)
+  const statePath = await realpath($, state)
   const matches = await Promise.all(configs.map(async config => {
     if (typeof config?.name !== 'string') return null
     const path = `${base}/var/${config.name}`
-    return path === state || (statePath && await realpath(path) === statePath) ? config : null
+    return path === state || (statePath && await realpath($, path) === statePath) ? config : null
   }))
   const byState = matches.filter(Boolean)
   const byRepo = repo ? configs.filter(config => `${config?.org}/${config?.repo}`.toLowerCase() === repo.toLowerCase()) : []

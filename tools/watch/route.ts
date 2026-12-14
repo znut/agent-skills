@@ -186,7 +186,6 @@ function knownRoles(state: string): Lanes {
 
 function route(state: string) {
 	const subscriptions = repoLanes(state, process.env.GH_REPO, process.env.AGENT_WATCH_CHECKOUT || process.cwd())
-	const filtered = subscriptions !== null
 	const watching: Lanes = subscriptions ?? knownRoles(state)
 	for (const role of Object.keys(watching)) {
 		if (role === QA || !rolePattern.test(role) || !Array.isArray(watching[role])) delete watching[role]
@@ -236,7 +235,12 @@ function route(state: string) {
 		return batch
 	}
 
-	const subscribers = (pr: Snapshot) => !filtered ? roles : roles.filter(role => lanes(pr).some(lane => watching[role].includes(lane)))
+	function subscribers(pr: Snapshot) {
+		const targets = new Set(roles.filter(role => lanes(pr).some(lane => watching[role].includes(lane))))
+		const author = owners.get(pr.branch)?.[0]?.role
+		if (author) targets.add(author)
+		return [...targets]
+	}
 	const issues = new Map(roles.map(role => [role, new Set(read(join(gh, "watch", role + ".list")).split(/\s+/))]))
 	const bot = process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? ""
 	for (const file of files(join(gh, "events")).filter(isLog)) {
@@ -245,12 +249,16 @@ function route(state: string) {
 			continue
 		}
 		const [kind, number] = file.slice(0, -4).split("-")
-		const pr = prs.get(number)
-		// The path labeler can finish one cycle after GitHub first reports the PR.
-		if (kind === "pr" && (!pr || (filtered && !lanes(pr).length))) continue
+		const pr = kind === "pr" ? prs.get(number) : undefined
+		// Wait for the snapshot so branch and lane information is available.
+		if (kind === "pr" && !pr) continue
 		const targets = kind === "pr" ? subscribers(pr!) : roles.filter(role => issues.get(role)?.has(`issue:${number}`))
 		const rows = jsonLines<TimelineEvent>(take(file))
-		if (!targets.length || !rows.length) continue
+		if (!rows.length) continue
+		if (!targets.length) {
+			if (pr && !lanes(pr).length) console.error(`pr:${number} has no lane label or branch owner`)
+			continue
+		}
 		if (kind === "pr") {
 			for (const row of rows) {
 				if (row.type !== "checks-failure") continue
