@@ -496,7 +496,7 @@ export function workerLines(
 		}
 		rmSync(waitFile, { force: true })
 		if (alive(read(join(record, "queue-pid")).trim())) continue
-		const admitted = native ? (existsSync(join(record, "started")) ? 0 : mtime(join(record, "native")))
+		const admitted = native ? (existsSync(join(record, "started")) || existsSync(join(record, "launched")) ? 0 : mtime(join(record, "native")))
 			: existsSync(join(record, "start-epoch")) ? 0 : mtime(join(record, "admission"))
 		if (admitted) {
 			const cursor = join(cursorDir, `worker-nostart-${task}`)
