@@ -21,10 +21,11 @@ function fixture() {
 	const bin = join(root, "bin")
 	for (const dir of [bin, status, logs, join(root, "config"), join(root, "var")]) mkdirSync(dir, { recursive: true })
 	symlinkSync(state, join(root, "var/project"))
-	mkdirSync(join(root, ".agent"))
-	writeFileSync(join(root, ".agent/lane-subscriptions.json"), JSON.stringify({
+	const config = join(root, "config/project.json")
+	const project = { name: "project", org: "org", repo: "app", lanes: {
 		[PLATFORM]: ["platform", "portal"], [OPD]: ["portal", "emr"], [PRODUCT]: ["portal", "practice"], [QA]: ["portal"],
-	}))
+	} }
+	writeFileSync(config, JSON.stringify(project))
 	const env = { ...process.env, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: root, AGENT_STATE_DIR: state,
 		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GH_REPO: "", GH_TOKEN: "", AGENT_WATCH_LANE_BOT_LOGIN: "" }
 	const run = (...args: string[]) => {
@@ -56,17 +57,12 @@ function fixture() {
 	}
 	gh("exit 1")
 	const calls = () => readFileSync(join(root, "calls"), "utf8").trim().split("\n")
-	return { root, state, status, logs, env, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
+	return { root, state, status, logs, config, project, env, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
 }
 
 test("one launchd poll gives three subscribers the merge, its owner the red, and QA only demo and its inbox", () => {
 	const w = fixture()
 	try {
-		const checkout = join(w.root, "checkout")
-		mkdirSync(join(checkout, ".agent"), { recursive: true })
-		const table = ".agent/lane-subscriptions.json"
-		writeFileSync(join(checkout, table), readFileSync(join(w.root, table)))
-		writeFileSync(join(w.root, table), "{}")
 		const tokenFile = join(w.root, "token")
 		const releaseModule = join(w.root, "release.mjs")
 		writeFileSync(tokenFile, "fixture")
@@ -76,7 +72,7 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 				{ type: "deploy-live", target: "other", sha: "${sha("e")}" },
 			], state: { deployed: true } }
 		}`)
-		writeFileSync(join(w.root, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", checkout, tokenFile, releaseModule }))
+		writeFileSync(w.config, JSON.stringify({ ...w.project, tokenFile, releaseModule }))
 		writeFileSync(join(w.status, "state.json"), '{"ciFired":{}}')
 		writeFileSync(join(w.logs, "ci.log"), jsonl({ type: "main-red", sha: sha("e") }))
 		mkdirSync(join(w.state, "gh-status/watch"))
@@ -190,10 +186,12 @@ test("labeling one cycle later delivers each PR once, suppressing only a role's 
 	}
 })
 
-test("without a repo table, known PMs receive labeled and unlabeled PRs once, ignoring stale state", () => {
+test("without lanes in machine config, known PMs receive labeled and unlabeled PRs once", () => {
 	const w = fixture()
 	try {
-		rmSync(join(w.root, ".agent/lane-subscriptions.json"))
+		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: undefined }))
+		mkdirSync(join(w.root, ".agent"))
+		writeFileSync(join(w.root, ".agent/lane-subscriptions.json"), "{}")
 		writeFileSync(join(w.state, "lane-subscriptions.json"), "{}")
 		for (const role of [PRODUCT, OPD, "pm-pi-other", QA]) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
 		w.poll()
@@ -210,21 +208,32 @@ test("without a repo table, known PMs receive labeled and unlabeled PRs once, ig
 	}
 })
 
-test("launchd without checkout finds the matching origin beside the resolved state", () => {
+test("the router sends the inventory PR Codex approval only to the HRM role", () => {
 	const w = fixture()
 	try {
-		const checkout = join(w.root, "clone")
-		mkdirSync(join(checkout, ".git"), { recursive: true })
-		mkdirSync(join(checkout, ".agent"))
-		writeFileSync(join(checkout, ".git/config"), '[remote "origin"]\nurl = git@github.com:org/app.git\n')
-		writeFileSync(join(checkout, ".agent/lane-subscriptions.json"), JSON.stringify({ [OPD]: ["other"] }))
-		Object.assign(w.env, { AGENT_WATCH_CHECKOUT: "", GH_REPO: "org/app", AGENT_STATE_DIR: join(w.root, "var/project") })
+		const lanes = {
+			[PLATFORM]: ["platform", "control-plane"],
+			"pm-cc-opd": ["practice", "emr", "portal", "opd"],
+			[OPD]: ["practice", "emr", "portal", "opd"],
+			"pm-cc-hrm": ["hrm", "accounting", "inventory", "portal"],
+		}
+		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes }))
+		for (const role of Object.keys(lanes)) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
+		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
+		w.gh(`
+			case "$*" in
+				*"repos/org/app/pulls/7") echo '{"state":"open","draft":false,"head":{"sha":"${sha("a")}","ref":"feat/inventory"}}' ;;
+				*"repos/org/app/activity?"*) echo '[{"after":"${sha("a")}","timestamp":"2026-12-05T00:00:00Z"}]' ;;
+				*"repos/org/app/issues/7/reactions?"*) echo '[{"content":"+1","created_at":"2026-12-05T00:05:00Z","user":{"login":"chatgpt-codex-connector[bot]"}}]' ;;
+				*) exit 1 ;;
+			esac`)
+		writeFileSync(join(w.status, "pr-7.json"), JSON.stringify({
+			number: 7, state: "OPEN", isDraft: false, headOid: sha("a"), labels: ["lane:inventory"],
+		}))
 		w.poll()
-		writeFileSync(join(w.status, "pr-7.json"), '{"state":"OPEN","labels":["lane:other"]}')
-		writeFileSync(join(w.logs, "pr-7.log"), jsonl({ type: "conflict" }))
+		rmSync(join(w.state, "watch-cursors/codex-poll"))
 		w.poll()
-		expect(w.lines(OPD)).toBe("pr:7 conflict\n")
-		expect(existsSync(join(w.state, "lane-subscriptions.json"))).toBe(false)
+		expect(Object.keys(lanes).map(w.lines)).toEqual(["", "", "", "pr:7 codex approved aaaaaaaaa\n"])
 	} finally {
 		w.close()
 	}

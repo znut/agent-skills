@@ -90,7 +90,7 @@ export function world(
   on: On,
   files: Record<string, string>,
   alive: readonly string[] = ALIVE,
-  fixtures: { env?: Record<string, string>; mtimes?: Record<string, number>; agents?: World['agents']; transcripts?: World['transcripts'] } = {},
+  fixtures: { env?: Record<string, string>; mtimes?: Record<string, number>; agents?: World['agents']; transcripts?: World['transcripts']; realpaths?: Record<string, string> } = {},
 ): World {
   mock.env(on, { HOME: '/fx/home', ...fixtures.env })
   const clock = mock.clock(on, { now: NOW })
@@ -151,6 +151,10 @@ export function world(
       w.gitRuns++
       const dir = e.init?.cwd ?? w.cwd
       return w.repos.has(dir) ? ok(`${dir}/.git\n`) : ok('', 128)
+    }
+    if (command === 'realpath') {
+      const path = fixtures.realpaths?.[args[0] ?? '']
+      return path ? ok(`${path}\n`) : ok('', 1)
     }
     if (command === 'perl') {
       w.discoveries++

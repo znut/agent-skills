@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { expandHome } from "./fs-util.mjs"
@@ -49,6 +49,25 @@ export function loadAllConfigs() {
 	return readdirSync(dir)
 		.filter((f) => f.endsWith(".json"))
 		.map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")))
+}
+
+/** Resolve the poller's config from its state directory, or the GitHub repository. */
+export function configForState(state, repo) {
+	const realpath = path => {
+		try {
+			return realpathSync(path)
+		} catch {
+			return undefined
+		}
+	}
+	const statePath = state && realpath(state)
+	const configs = loadAllConfigs()
+	const byState = configs.filter(config => typeof config?.name === "string" &&
+		(varDir(config.name) === state || (statePath && realpath(varDir(config.name)) === statePath)))
+	if (byState.length === 1) return byState[0]
+	if (!repo) return undefined
+	const byRepo = configs.filter(config => `${config?.org}/${config?.repo}`.toLowerCase() === repo.toLowerCase())
+	return byRepo.length === 1 ? byRepo[0] : undefined
 }
 
 function keychainItem(item) {

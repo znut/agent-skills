@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { agentStateDir } from "../lib/config.mjs"
 import { writeAtomic } from "../lib/fs-util.mjs"
+import { repoLanes } from "../lib/lanes.mjs"
 import { capSources, ciLine, codexApproval, ghJson, handedOverFailure, timelineLines, workerLines, type CiLogEvent, type Failure, type TimelineEvent } from "./event-lines"
 import { rolePattern } from "./read-events.mjs"
 
@@ -175,26 +175,6 @@ function routeCi(
 	for (const [role, lines] of batches) emit(role, ...capSources(lines))
 }
 
-// launchd runs in the tools checkout. Older configs only identify the
-// repository by its GitHub name and keep its clone beside the shared state.
-function checkoutRoot(state: string) {
-	const checkout = process.env.AGENT_WATCH_CHECKOUT
-	if (checkout === "") {
-		const parent = dirname(realpathSync(state))
-		const matches = files(parent).filter(name => {
-			const config = join(parent, name, ".git/config")
-			if (!existsSync(config)) return false
-			const origin = spawnSync("git", ["config", "--file", config, "--get", "remote.origin.url"], { encoding: "utf8" })
-			const repo = origin.stdout?.trim().replace(/\.git$/, "").split(/[:/]/).slice(-2).join("/")
-			return repo?.toLowerCase() === process.env.GH_REPO?.toLowerCase()
-		})
-		return matches.length === 1 ? join(parent, matches[0]) : undefined
-	}
-	const cwd = checkout ?? process.cwd()
-	const git = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8" })
-	return git.status === 0 ? dirname(git.stdout.trim()) : cwd
-}
-
 function knownRoles(state: string): Lanes {
 	const roles = [
 		...files(join(state, "events")),
@@ -205,10 +185,9 @@ function knownRoles(state: string): Lanes {
 }
 
 function route(state: string) {
-	const root = checkoutRoot(state)
-	const path = root && join(root, ".agent/lane-subscriptions.json")
-	const filtered = !!path && existsSync(path)
-	const watching: Lanes = filtered ? JSON.parse(readFileSync(path, "utf8")) : knownRoles(state)
+	const subscriptions = repoLanes(state, process.env.GH_REPO, process.env.AGENT_WATCH_CHECKOUT || process.cwd())
+	const filtered = subscriptions !== null
+	const watching: Lanes = subscriptions ?? knownRoles(state)
 	for (const role of Object.keys(watching)) {
 		if (role === QA || !rolePattern.test(role) || !Array.isArray(watching[role])) delete watching[role]
 	}
@@ -305,9 +284,9 @@ if (import.meta.main) {
 		console.error(`usage: bun route.ts --once
 Process one gh-status batch and role inboxes for the launchd poller.
 AGENT_STATE_DIR or state_dir in agent.env selects the state directory.
-Reads .agent/lane-subscriptions.json from the main checkout and gh-status from state.
-AGENT_WATCH_CHECKOUT selects the checkout (default cwd). launchd passes config.checkout
-or an empty value to find a unique GH_REPO clone beside the resolved state directory.
+Reads lanes from the matching $AGENT_TOOLS_HOME/config/*.json and gh-status from state.
+The config is matched by state directory, then by GH_REPO or the origin of
+AGENT_WATCH_CHECKOUT (default cwd).
 Routing saves watch-cursors and appends events/<role>.
 AGENT_RUNTIME_DIR selects worker records. AGENT_WATCH_LANE_BOT_LOGIN filters bot comments.
 Use GH_REPO and GH_TOKEN outside a checkout, or run with bgh inside the target checkout.`)

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -213,8 +213,10 @@ function laneFixture(roles = ["pm-cc-platform"]) {
 	const subscriptions = Object.fromEntries(roles.map(role => [role, [role.split("-").at(-1)]]))
 	for (const dir of [events, status]) mkdirSync(dir, { recursive: true })
 	for (const role of roles) mkdirSync(join(w.state, "session-bus", `${role}-inbox`), { recursive: true })
-	mkdirSync(join(w.repo, ".agent"))
-	writeFileSync(join(w.repo, ".agent/lane-subscriptions.json"), JSON.stringify(subscriptions))
+	mkdirSync(join(w.machine, "config"))
+	mkdirSync(join(w.machine, "var"))
+	symlinkSync(w.state, join(w.machine, "var/project"))
+	writeFileSync(join(w.machine, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", lanes: subscriptions }))
 	writeFileSync(join(status, "pr-21.json"), JSON.stringify({ labels: ["lane:platform"] }))
 	const replies = join(w.root, "replies")
 	mkdirSync(replies)
