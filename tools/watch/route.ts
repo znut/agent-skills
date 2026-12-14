@@ -235,11 +235,11 @@ function route(state: string) {
 		return batch
 	}
 
-	function subscribers(pr: Snapshot) {
-		const targets = new Set(roles.filter(role => lanes(pr).some(lane => watching[role].includes(lane))))
+	function prRecipients(pr: Snapshot) {
 		const author = owners.get(pr.branch)?.[0]?.role
-		if (author) targets.add(author)
-		return [...targets]
+		if (author) return [author]
+		const labels = lanes(pr)
+		return roles.filter(role => watching[role].some(lane => labels.includes(lane)))
 	}
 	const issues = new Map(roles.map(role => [role, new Set(read(join(gh, "watch", role + ".list")).split(/\s+/))]))
 	const bot = process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? ""
@@ -252,7 +252,7 @@ function route(state: string) {
 		const pr = kind === "pr" ? prs.get(number) : undefined
 		// Wait for the snapshot so branch and lane information is available.
 		if (kind === "pr" && !pr) continue
-		const targets = kind === "pr" ? subscribers(pr!) : roles.filter(role => issues.get(role)?.has(`issue:${number}`))
+		const targets = kind === "pr" ? prRecipients(pr!) : roles.filter(role => issues.get(role)?.has(`issue:${number}`))
 		const rows = jsonLines<TimelineEvent>(take(file))
 		if (!rows.length) continue
 		if (!targets.length) {
@@ -278,7 +278,7 @@ function route(state: string) {
 	if (Date.now() - Number(read(stamp)) < 60_000) return
 	for (const [number, pr] of prs) {
 		if (pr.state !== "OPEN" || pr.isDraft !== false || !pr.headOid) continue
-		const targets = subscribers(pr)
+		const targets = prRecipients(pr)
 		if (!targets.length) continue
 		const lines = codexApproval(number, join(cursors, "codex-" + number))
 		for (const role of targets) emit(role, ...lines)

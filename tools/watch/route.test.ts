@@ -8,6 +8,7 @@ const PLATFORM = "pm-cc-platform"
 const PRODUCT = "pm-cc-product"
 const OPD = "pm-cd-opd"
 const QA = "pm-cd-qa"
+const HRM = "pm-cc-hrm"
 const roles = [PLATFORM, PRODUCT, OPD, QA]
 const sha = (letter: string) => letter.repeat(40)
 const jsonl = (...rows: object[]) => rows.map(row => JSON.stringify(row) + "\n").join("")
@@ -61,7 +62,7 @@ function fixture() {
 	return { root, state, status, logs, config, project, env, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
 }
 
-test("one launchd poll gives three subscribers the merge, its owner the red, and QA only demo and its inbox", () => {
+test("one launchd poll sends the merge and main red to the owner and QA only demo and its inbox", () => {
 	const w = fixture()
 	try {
 		const tokenFile = join(w.root, "token")
@@ -120,8 +121,8 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 		expect(w.calls()).toHaveLength(2)
 		expect(roles.flatMap(role => w.lines(role).match(/^main:red .+$/gm) ?? [])).toEqual(['main:red 3921f8dc4 [tests "FAIL totals"]'])
 		expect(w.lines(OPD)).toBe('main:red 3921f8dc4 [tests "FAIL totals"]\npr:10 merged 3921f8dc4\nissue:11 human comments ["Hi"]\n')
-		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\npr:10 merged 3921f8dc4\n')
-		expect(w.lines(PLATFORM)).toBe("deploy:demo ddddddddd live\ndeploy:other eeeeeeeee live\npr:10 merged 3921f8dc4\n")
+		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\n')
+		expect(w.lines(PLATFORM)).toBe("deploy:demo ddddddddd live\ndeploy:other eeeeeeeee live\n")
 		expect(w.lines(QA)).toBe('bus:pm-pi-hrm note.md "Question"\ndeploy:demo ddddddddd live\n')
 	} finally {
 		w.close()
@@ -168,21 +169,38 @@ test("red routing prefers the branch owner, then latest owned merge in the affec
 	}
 })
 
-test("routes to both lane subscribers and the author once, suppressing only a role's own comment", () => {
+test("a platform worker's HRM-labeled PR sends events only to platform", () => {
 	const w = fixture()
 	try {
+		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { ...w.project.lanes, [HRM]: ["hrm"] } }))
+		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
+		const head = sha("a")
+		w.gh(`case "$*" in
+			*"repos/org/app/pulls/8") echo '{"state":"open","draft":false,"head":{"sha":"${head}","ref":"feat/timing"}}' ;;
+			*"repos/org/app/actions/runs?head_sha=${head}"*) echo '{"workflow_runs":[]}' ;;
+			*) exit 1 ;;
+		esac`)
 		w.poll()
 		mkdirSync(join(w.state, "self-events"))
-		writeFileSync(join(w.state, "self-events", PRODUCT + ".ids"), "11\n")
-		writeFileSync(join(w.logs, "pr-8.log"), jsonl(
-			{ type: "commented", actor: "owner", id: 11, body: "ready" }, { type: "conflict" },
+		writeFileSync(join(w.state, "self-events", PLATFORM + ".ids"), "11\n")
+		const log = join(w.logs, "pr-8.log")
+		writeFileSync(log, jsonl(
+			{ type: "commented", actor: "owner", id: 11, body: "ready" },
+			{ type: "commented", actor: "reviewer", id: 12, body: "Please check" },
+			{ type: "conflict" },
+			{ type: "checks-failure", sha: head },
 		))
 		const path = join(w.status, "pr-8.json")
-		w.owner("feat/author", PLATFORM)
-		writeFileSync(path, '{"branch":"feat/author","state":"OPEN","labels":["lane:emr","lane:practice"]}')
+		const pr = { branch: "feat/timing", labels: ["lane:hrm"] }
+		w.owner(pr.branch, PLATFORM)
+		writeFileSync(path, JSON.stringify({ ...pr, state: "OPEN" }))
+		w.poll()
+		writeFileSync(path, JSON.stringify({ ...pr, state: "CLOSED" }))
+		appendFileSync(log, jsonl({ type: "closed" }))
 		w.poll()
 		w.poll()
-		expect(roles.map(w.lines)).toEqual(['pr:8 owner comments ["ready"]\t[{"quote":"ready"}]\npr:8 conflict\n', "pr:8 conflict\n", 'pr:8 owner comments ["ready"]\npr:8 conflict\n', ""])
+		expect(w.lines(PLATFORM)).toBe('pr:8 checks failed aaaaaaaaa\npr:8 reviewer comments ["Please check"]\t[{"quote":"Please check"}]\npr:8 conflict\npr:8 closed\n')
+		expect([PRODUCT, OPD, QA, HRM].map(w.lines)).toEqual(["", "", "", ""])
 	} finally {
 		w.close()
 	}
@@ -214,14 +232,14 @@ test("shared-only and accounting PRs reach their owners without broadcasting", (
 	}
 })
 
-test("the router sends the inventory PR Codex approval only to the HRM role", () => {
+test("Codex approvals go to platform for its worker PR and to HRM for a PO-made inventory PR", () => {
 	const w = fixture()
 	try {
 		const lanes = {
 			[PLATFORM]: ["platform", "control-plane"],
 			"pm-cc-opd": ["practice", "emr", "portal", "opd"],
 			[OPD]: ["practice", "emr", "portal", "opd"],
-			"pm-cc-hrm": ["hrm", "accounting", "inventory", "portal"],
+			[HRM]: ["hrm", "accounting", "inventory", "portal"],
 		}
 		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes }))
 		for (const role of Object.keys(lanes)) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
@@ -229,17 +247,21 @@ test("the router sends the inventory PR Codex approval only to the HRM role", ()
 		w.gh(`
 			case "$*" in
 				*"repos/org/app/pulls/7") echo '{"state":"open","draft":false,"head":{"sha":"${sha("a")}","ref":"feat/inventory"}}' ;;
+				*"repos/org/app/pulls/8") echo '{"state":"open","draft":false,"head":{"sha":"${sha("a")}","ref":"feat/timing"}}' ;;
 				*"repos/org/app/activity?"*) echo '[{"after":"${sha("a")}","timestamp":"2026-12-05T00:00:00Z"}]' ;;
-				*"repos/org/app/issues/7/reactions?"*) echo '[{"content":"+1","created_at":"2026-12-05T00:05:00Z","user":{"login":"chatgpt-codex-connector[bot]"}}]' ;;
+				*"repos/org/app/issues/"[78]"/reactions?"*) echo '[{"content":"+1","created_at":"2026-12-05T00:05:00Z","user":{"login":"chatgpt-codex-connector[bot]"}}]' ;;
 				*) exit 1 ;;
 			esac`)
-		writeFileSync(join(w.status, "pr-7.json"), JSON.stringify({
-			number: 7, state: "OPEN", isDraft: false, headOid: sha("a"), labels: ["lane:inventory"],
-		}))
+		w.owner("feat/timing", PLATFORM)
+		for (const [number, branch, lane] of [[7, "feat/inventory", "inventory"], [8, "feat/timing", "hrm"]]) {
+			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({
+				number, branch, state: "OPEN", isDraft: false, headOid: sha("a"), labels: [`lane:${lane}`],
+			}))
+		}
 		w.poll()
 		rmSync(join(w.state, "watch-cursors/codex-poll"))
 		w.poll()
-		expect(Object.keys(lanes).map(w.lines)).toEqual(["", "", "", "pr:7 codex approved aaaaaaaaa\n"])
+		expect(Object.keys(lanes).map(w.lines)).toEqual(["pr:8 codex approved aaaaaaaaa\n", "", "", "pr:7 codex approved aaaaaaaaa\n"])
 	} finally {
 		w.close()
 	}

@@ -24,9 +24,10 @@ Name PM sessions `pm-<harness>-<lane>`. Use the short harness name
 
 ## Routing
 
-A PR event reaches its branch's dispatching PM and the roles subscribed to
-any of its lane labels. Shared-only PRs reach the dispatching PM. The watcher
-logs an event without a lane label or a matching worker record.
+A PR event reaches only the PM whose worker run record owns the branch.
+Without a matching record, the event reaches the roles subscribed to any
+of its lane labels. The watcher logs an event when both a branch owner and
+lane labels are absent.
 Workers report to the dispatching PM. A main or release failure goes to
 the PM who dispatched the merged branch. Without a matching record, the
 subscriber with the latest owned merge in an affected lane takes it.

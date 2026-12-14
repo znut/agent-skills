@@ -603,16 +603,18 @@ test('Needs you shows lane matches and owned branches while hiding other rolesâ€
     under(`${runtime}/run-records/${task}`, { 'dispatch-branch': branch, role, 'dispatch-state': project, done: '' })
   const machine = '/fx/machine'
   const config = `${machine}/config/project.json`
+  const roleMarker = `/tmp/cc-session-roles/${SID}`
   const project = { name: 'project', org: 'acme', repo: 'widgets' }
+  const lanes = {
+    'pm-cc-platform': ['platform', 'control-plane'],
+    'pm-cc-opd': ['practice', 'emr', 'portal', 'opd'],
+    'pm-cd-opd': ['practice', 'emr', 'portal', 'opd'],
+    'pm-cc-hrm': ['hrm', 'accounting', 'inventory', 'portal'],
+  }
   const w = world(on, {
     ...RUN_FILES,
-    [`/tmp/cc-session-roles/${SID}`]: 'pm-cc-platform',
-    [config]: JSON.stringify({ ...project, lanes: {
-      'pm-cc-platform': ['platform', 'control-plane'],
-      'pm-cc-opd': ['practice', 'emr', 'portal', 'opd'],
-      'pm-cd-opd': ['practice', 'emr', 'portal', 'opd'],
-      'pm-cc-hrm': ['hrm', 'accounting', 'inventory', 'portal'],
-    } }),
+    [roleMarker]: 'pm-cc-platform',
+    [config]: JSON.stringify({ ...project, lanes }),
     ...owner('shared', 'feat/shared', 'pm-cc-platform'),
     ...owner('hrm-shared', 'feat/hrm-shared', 'pm-cc-hrm'),
     ...owner('accounting', 'feat/accounting-and-scripts', 'pm-cc-hrm'),
@@ -624,7 +626,7 @@ test('Needs you shows lane matches and owned branches while hiding other rolesâ€
       pr(3, [], { branch: 'feat/shared' }),
       pr(6, ['lane:accounting'], { branch: 'feat/accounting-and-scripts' }),
       pr(7, [], { branch: 'feat/hrm-shared' }),
-      pr(8, ['lane:inventory'], { branch: 'feat/owned-other-lane' }),
+      pr(8, ['lane:hrm'], { branch: 'feat/owned-other-lane' }),
       pr(9, []),
       pr(4, ['lane:platform'], { state: 'CLOSED' }),
       pr(5, ['lane:platform'], { isDraft: true }),
@@ -642,6 +644,10 @@ test('Needs you shows lane matches and owned branches while hiding other rolesâ€
   w.files[config] = JSON.stringify(project)
   await w.clock.advance(3000)
   expect(await visiblePrs()).toEqual(['pr:3', 'pr:8'])
+  w.files[roleMarker] = 'pm-cc-hrm'
+  w.files[config] = JSON.stringify({ ...project, lanes })
+  await w.clock.advance(3000)
+  expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:6', 'pr:7', 'pr:8'])
   await ui.unmount()
 })
 
