@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 test("boot-report uses agent.env through its installed symlink and honors AGENT_STATE_DIR", () => {
 	const dir = mkdtempSync(join(tmpdir(), "boot-report-"));
@@ -32,7 +32,7 @@ esac
 			cwd: checkout,
 			env: {
 				...process.env,
-				PATH: `${path}:${dir}:${process.env.PATH}`,
+				PATH: `${path}:${dir}:${dirname(process.execPath)}:${process.env.PATH}`,
 				BGH_TOKEN_FILE: gh,
 				AGENT_STATE_DIR: state,
 				AGENT_TOOLS_HOME: dir,
@@ -45,9 +45,17 @@ esac
 			},
 			encoding: "utf8",
 		});
-		mkdirSync(join(checkout, ".agent"));
-		const subscriptions = join(checkout, ".agent/lane-subscriptions.json");
-		writeFileSync(subscriptions, '{"pm-cc-platform":["platform","control-plane"]}');
+		const origin = join(dir, "origin.git");
+		expect(spawnSync("git", ["init", "--bare", "-q", origin]).status).toBe(0);
+		expect(spawnSync("git", ["remote", "add", "origin", "git@github.com:org/app.git"], { cwd: checkout }).status).toBe(0);
+		expect(spawnSync("git", ["config", `url.${origin}.insteadOf`, "git@github.com:org/app.git"], { cwd: checkout }).status).toBe(0);
+		mkdirSync(join(dir, "config"));
+		mkdirSync(join(dir, "var"));
+		symlinkSync(configured, join(dir, "var/project"));
+		const subscriptions = join(dir, "config/project.json");
+		const project = { name: "project", org: "org", repo: "app" };
+		const setLanes = (lanes?: Record<string, string[]>) => writeFileSync(subscriptions, JSON.stringify({ ...project, lanes }));
+		setLanes({ "pm-cc-platform": ["platform", "control-plane"] });
 		const fromFile = run("");
 		expect(fromFile.status).toBe(0);
 		expect(fromFile.stdout).toContain(join(import.meta.dir, "watch/README.md"));
@@ -80,14 +88,14 @@ esac
 		const qa = run(overridden, "pm-cd-qa");
 		expect(qa.stdout).toContain("watch-lane pm-cd-qa --mcp-server");
 		expect(qa.stdout).not.toContain("#17");
-		expect(existsSync(join(configured, "lane-subscriptions.json"))).toBe(false);
-		writeFileSync(join(overridden, "lane-subscriptions.json"), '{}');
-		rmSync(subscriptions);
+		mkdirSync(join(checkout, ".agent"));
+		writeFileSync(join(checkout, ".agent/lane-subscriptions.json"), "{}");
+		setLanes();
 		const all = run(overridden);
 		expect(all.stdout).toContain("Watched lanes: all");
 		expect(all.stdout).toContain("#17");
 		expect(all.stdout).toContain("#18");
-		writeFileSync(subscriptions, '{"pm-cc-product":["portal","emr"]}');
+		setLanes({ "pm-cc-product": ["portal", "emr"] });
 		const product = run(overridden, "pm-cc-product");
 		expect(product.status).toBe(0);
 		expect(product.stdout).toContain("Watched lanes: portal emr");

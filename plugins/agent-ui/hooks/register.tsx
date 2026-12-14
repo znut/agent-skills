@@ -317,9 +317,9 @@ async function readReadyPrs($: $): Promise<PrRow[]> {
   if (!state) return []
   const [cache, subscriptions] = await Promise.all([
     refreshPrCache($, `${state}/gh-status`),
-    readText($, `${root}/.agent/lane-subscriptions.json`),
+    readLaneSubscriptions($, state),
   ])
-  const lanes = jsonObject(subscriptions)?.[role]
+  const lanes = subscriptions?.[role]
   return sortPrs([...cache.open.values()].filter(pr =>
     !subscriptions || !pr.lanes.length || (Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))),
   ))
@@ -538,6 +538,31 @@ async function resolveStateDir($: $): Promise<string | null> {
     const text = await $.fs.read(path).catch(() => null)
     return typeof text === 'string' ? localEnvValue(text, 'state_dir', home ?? '') : null
   })
+}
+
+// Match configForState through the plugin's filesystem and process APIs.
+async function readLaneSubscriptions($: $, state: string): Promise<Record<string, unknown> | null> {
+  const [home, toolsHome, repo] = await Promise.all([$.env.get('HOME'), $.env.get('AGENT_TOOLS_HOME'), resolveRepo($)])
+  const base = (toolsHome || `${home}/.config/agent-tools`).replace(/^~(?=\/|$)/, () => home ?? '')
+  const dir = `${base}/config`
+  const entries = (await listDir($, dir)).filter(entry => entry.name.endsWith('.json'))
+  if (entries.length === 0) return null
+  const configs = await Promise.all(entries.map(async entry => jsonObject(await readText($, `${dir}/${entry.name}`))))
+  const realpath = async (path: string) => {
+    const ran = await $.process.run(['realpath', path]).catch(() => null)
+    return ran?.exitCode === 0 ? ran.stdout.trim() : null
+  }
+  const statePath = await realpath(state)
+  const matches = await Promise.all(configs.map(async config => {
+    if (typeof config?.name !== 'string') return null
+    const path = `${base}/var/${config.name}`
+    return path === state || (statePath && await realpath(path) === statePath) ? config : null
+  }))
+  const byState = matches.filter(Boolean)
+  const byRepo = repo ? configs.filter(config => `${config?.org}/${config?.repo}`.toLowerCase() === repo.toLowerCase()) : []
+  const config = byState.length === 1 ? byState[0] : byRepo.length === 1 ? byRepo[0] : null
+  const lanes = config?.lanes
+  return lanes && typeof lanes === 'object' && !Array.isArray(lanes) ? lanes as Record<string, unknown> : null
 }
 
 // Board issue titles, cached on mtime and size (a

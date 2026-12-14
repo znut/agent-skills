@@ -21,7 +21,7 @@ Name PM sessions `pm-<harness>-<lane>`. Use the short harness name
 ## Routing
 
 Each PR reaches every role subscribed to any of its lane labels once.
-Without a [repo lane table](../README.md#tools), PRs reach all PMs known
+Without a [machine lane table](../README.md#config-contract-agent_tools_homeconfignamejson), PRs reach all PMs known
 by their role inbox, event stream or issue watch list, even before labeling.
 Boot creates the role inbox so a new PM can receive events.
 Workers report to the dispatching PM. A main or release failure goes to

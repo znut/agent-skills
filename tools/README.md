@@ -39,14 +39,6 @@ tools/
 `boot-report <role>` reads the [state directory](#state-directory)
 for the board snapshot, session inbox, and poller files.
 
-A repo names the lanes each PM role watches in `.agent/lane-subscriptions.json`
-at the main checkout's root. For example, `{"pm-cc-app": ["web", "mobile"]}`
-subscribes the app PM to two lanes.
-`boot-report` and the agent-ui pane then list the open PRs labeled
-`lane:<name>` for the role's lanes (the pane also lists unlabeled PRs). With no
-file, both list every open PR. The [watcher](watch/README.md#routing) uses
-the same table for all harnesses.
-
 ## State directory
 
 The state directory comes from `AGENT_STATE_DIR` or, when unset, the
@@ -58,7 +50,6 @@ GitHub activity, with `warm-snapshot/` and `gate/` for sessions.
 Files keyed by [role](watch/README.md#role-names) survive session restarts:
 `session-bus/<role>-inbox/` (with `archive/`), `self-events/<role>.ids`,
 `events/<role>`, `event-cursors/<role>`, `notes/<role>.md`, and `rules-read/<role>.stamp`.
-The [watcher](watch/README.md) and pane share the lane subscriptions seeded at first use.
 Use the paths reported by `boot-report` when resuming a role.
 
 ## Config contract (`$AGENT_TOOLS_HOME/config/<name>.json`)
@@ -75,12 +66,18 @@ shows the shape (fill-me-in placeholders); copy it to
 | `name` | all | yes | Identifies this config; also the directory name under `$AGENT_TOOLS_HOME/var/<name>/` |
 | `org` | gh-status, board-snapshot | yes | GitHub org/owner of the repo to poll (e.g. `YOUR_ORG`) |
 | `repo` | gh-status, board-snapshot | yes | Repo name, without org (e.g. `YOUR_REPO`) |
+| `lanes` | watcher, boot-report, agent-ui | no | Object mapping PM roles to lane names, e.g. `{"pm-cc-app": ["web", "mobile"]}`. When absent, PRs are unfiltered by lane. |
 | `tokenItem` | gh-status, board-snapshot | one of `tokenItem` / `tokenFile` | macOS login-keychain service holding the GitHub token; wins over `tokenFile` (same precedence as bgh). Store it: `security add-generic-password -U -s <item> -a "$USER" -w` |
 | `tokenFile` | gh-status, board-snapshot | one of `tokenItem` / `tokenFile` | Path to a file containing a GitHub token, `~` expanded, read fresh on every poll/run (token rotation picked up automatically) |
 | `defaultBranch` | gh-status | no (default `main`) | Branch for `main-red` in `events/ci.log`: fires when the newest completed run of a workflow on it failed |
 | `board.owner` | board-snapshot, gh-status board probe | yes, if using board-snapshot | GitHub org that owns the ProjectV2 board |
 | `board.projectNumber` | board-snapshot, gh-status board probe | yes, if using board-snapshot | ProjectV2 number (the `N` in `github.com/orgs/<org>/projects/N`) |
 | `releaseModule` | gh-status | no | Absolute path to a module exporting `pollRelease(config, prevState, headers)`, called each cycle; it returns `{events, state}`: the events (`release-run`, `release-promoted`, `release-red`, `deploy-live`, shapes in [EVENTS.md](watch/EVENTS.md)) append to `events/ci.log`, the state persists in `state.json`. The module reads any other fields it needs from the same config |
+
+The lane consumers match the config to the poller's state directory (including
+symlinks), with the GitHub `org/repo` as a fallback. With `lanes` set,
+`boot-report` and agent-ui show PRs with matching `lane:<name>` labels. The
+pane also shows unlabeled ready PRs.
 
 ## What each tool writes
 

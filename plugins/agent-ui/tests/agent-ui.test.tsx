@@ -581,32 +581,42 @@ describe('agent.env', () => {
 
 })
 
-test('Needs you matches any watched lane in the repo file and includes unlabeled ready PRs; no file lists every PR', async ($, on) => {
+test('Needs you filters ready PRs by machine lanes, including inventory, and keeps unlabeled PRs', async ($, on) => {
   const pr = (number: number, labels: string[], extra = {}) => [
     `${STATE}/gh-status/status/pr-${number}.json`,
     JSON.stringify({ number, state: 'OPEN', isDraft: false, labels, ...extra }),
   ]
-  const subscriptions = '/fx/repo/.agent/lane-subscriptions.json'
+  const machine = '/fx/machine'
+  const config = `${machine}/config/project.json`
+  const project = { name: 'project', org: 'acme', repo: 'widgets' }
   const w = world(on, {
     ...RUN_FILES,
     [`/tmp/cc-session-roles/${SID}`]: 'pm-cc-platform',
-    [subscriptions]: JSON.stringify({ 'pm-cc-platform': ['platform', 'control-plane'] }),
+    [config]: JSON.stringify({ ...project, lanes: {
+      'pm-cc-platform': ['platform', 'control-plane'],
+      'pm-cc-opd': ['practice', 'emr', 'portal', 'opd'],
+      'pm-cd-opd': ['practice', 'emr', 'portal', 'opd'],
+      'pm-cc-hrm': ['hrm', 'accounting', 'inventory', 'portal'],
+    } }),
     ...Object.fromEntries([
       pr(1, ['lane:portal', 'lane:control-plane']),
       pr(2, ['role:pm-cc-platform', 'lane:portal']),
       pr(3, ['role:pm-cc-product']),
-      pr(6, ['lane:emr']),
+      pr(6, ['lane:inventory']),
       pr(4, ['lane:platform'], { state: 'CLOSED' }),
       pr(5, ['lane:platform'], { isDraft: true }),
     ]),
+  }, undefined, {
+    env: { AGENT_TOOLS_HOME: machine, AGENT_STATE_DIR: STATE },
+    realpaths: { [STATE]: STATE, [`${machine}/var/project`]: STATE },
   })
   const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
   const visiblePrs = async () => (await ui.findAll({})).flatMap(node => node.key?.startsWith('pr:') ? [node.key] : [])
   expect(await visiblePrs()).toEqual(['pr:1', 'pr:3'])
-  w.files[subscriptions] = JSON.stringify({ 'pm-cc-platform': ['portal'] })
+  w.files[config] = JSON.stringify({ ...project, lanes: { 'pm-cc-platform': ['portal'] } })
   await w.clock.advance(3000)
   expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3'])
-  delete w.files[subscriptions]
+  w.files[config] = JSON.stringify(project)
   await w.clock.advance(3000)
   expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3', 'pr:6'])
   await ui.unmount()
