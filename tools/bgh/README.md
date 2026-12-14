@@ -75,7 +75,6 @@ approval stays the merge decision.
 
 ## Self-event log
 
-`bgh` logs the ids of the comments and reviews it creates so the session's
-watcher can skip its own echoes. Set `BGH_SELF_LOG=<file>` explicitly, or let
-`bgh` derive it from the session's role marker, which `boot-report`
-writes at every PM and TL boot.
+After a successful write, bgh uses the session role recorded by boot-report
+to tell the [watcher](../watch/README.md#routing) which role acted. Sessions
+sharing a GitHub login still receive each other’s updates.

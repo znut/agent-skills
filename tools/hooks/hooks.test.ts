@@ -206,7 +206,6 @@ test("installed watch-lane consumes only complete lines from its role file and p
 
 function laneFixture(roles = ["pm-cc-platform"]) {
 	const w = fixture()
-	w.env.AGENT_WATCH_LANE_BOT_LOGIN = "agent-bot"
 	const events = join(w.state, "gh-status/events")
 	const status = join(w.state, "gh-status/status")
 	const cursors = join(w.state, "watch-cursors")
@@ -249,6 +248,8 @@ test("the watcher drops checks and ready-stale lines, prints whole comments, rev
 	const w = laneFixture()
 	try {
 		const long = "x".repeat(600)
+		mkdirSync(join(w.state, "self-events"), { recursive: true })
+		writeFileSync(join(w.state, "self-events", "pm-cc-platform.ids"), "6\n")
 		const finding = "**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Guard the null**\n\nThe loader returns null when the row is gone.\n\nUseful? React with 👍 / 👎."
 		writeFileSync(join(w.events, "pr-21.log"), [
 			{ type: "checks-failure", sha: "81730d42c".padEnd(40, "0") },

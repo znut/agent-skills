@@ -37,6 +37,10 @@ fi
 
 # --- git config isolated to temp file -----------------------------------------
 export GIT_CONFIG_GLOBAL="$tmp/.gitconfig"
+export AGENT_TOOLS_HOME="$tmp" AGENT_STATE_DIR=""
+unset GH_TOKEN CLAUDE_CODE_SESSION_ID PI_SESSION_ID CODEX_THREAD_ID BGH_SELF_LOG
+git init -q "$tmp/repo"
+cd "$tmp/repo"
 sev_dir="$tmp/self-events"
 git config --global agent.self-events-dir "$sev_dir"
 

@@ -14,7 +14,7 @@ const WAIT_POLL_MS = 60_000
 const CODEX = /^chatgpt-codex-connector(\[bot\])?$/
 const FAILED = new Set(["failure", "timed_out", "startup_failure"])
 
-export type TimelineEvent = { type?: string; id?: number; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; inReplyToId?: number; sha?: string | null }
+export type TimelineEvent = { at?: string; type?: string; id?: number; actor?: string; body?: string; kind?: string; path?: string; line?: number | null; inReplyToId?: number; sha?: string | null }
 type ReplyTarget = { thread: number } | { quote: string }
 type Run = { id: number; status: string; conclusion: string | null }
 type Job = {
@@ -156,7 +156,7 @@ const quoteTarget = (body: string): ReplyTarget => ({ quote: cap(body.split("\n"
 const threadTarget = (event: TimelineEvent): ReplyTarget =>
 	typeof event.id === "number" ? { thread: event.inReplyToId ?? event.id } : quoteTarget(clean(event.body))
 
-export function timelineLines(source: string, number: string, events: TimelineEvent[], bot: string, codexCursor: string, withTargets: boolean): string[] {
+export function timelineLines(source: string, number: string, events: TimelineEvent[], codexCursor: string, withTargets: boolean): string[] {
 	const id = `${source}:${number}`
 	const out: string[] = []
 	const push = (line: string, targets: ReplyTarget[] = []) =>
@@ -170,7 +170,7 @@ export function timelineLines(source: string, number: string, events: TimelineEv
 	for (const event of events) {
 		if (!event?.type || NOT_FOR_PM.has(event.type)) continue
 		const actor = event.actor ?? "unknown"
-		if (event.type === "commented" && event.kind === "review-thread" && actor !== bot && !CODEX.test(actor)) {
+		if (event.type === "commented" && event.kind === "review-thread" && !CODEX.test(actor)) {
 			const item = `${event.path ?? ""}:L${event.line ?? "?"}:${quote(cap(clean(event.body), COMMENT_CHARS))}`
 			if (threads?.actor === actor) {
 				threads.items.push(item)
@@ -190,7 +190,6 @@ export function timelineLines(source: string, number: string, events: TimelineEv
 			push(`${id} ${actor} comments${text}`, [quoteTarget(body)])
 		}
 		if (event.type === "commented") {
-			if (actor === bot) continue
 			if (CODEX.test(actor)) {
 				const raw = event.body ?? ""
 				const answered = /"code_review":\{"commit_sha":"([0-9a-f]+)","has_any_findings":(\w+),"has_unresolved_findings":\w+,"status":"completed"/.exec(raw)

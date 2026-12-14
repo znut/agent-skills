@@ -28,7 +28,7 @@ function fixture() {
 	} }
 	writeFileSync(config, JSON.stringify(project))
 	const env = { ...process.env, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: root, AGENT_STATE_DIR: state,
-		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GH_REPO: "", GH_TOKEN: "", AGENT_WATCH_LANE_BOT_LOGIN: "" }
+		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GH_REPO: "", GH_TOKEN: "" }
 	const run = (args: string[], stderr = "") => {
 		const r = spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 8000 })
 		if (r.status !== 0) throw new Error(r.stderr || String(r.error))
@@ -263,6 +263,77 @@ test("Codex approvals go to platform for its worker PR and to HRM for a PO-made 
 		w.poll()
 		expect(Object.keys(lanes).map(w.lines)).toEqual(["pr:8 codex approved aaaaaaaaa\n", "", "", "pr:7 codex approved aaaaaaaaa\n"])
 	} finally {
+		w.close()
+	}
+})
+
+test("bgh writes suppress only the acting subscriber's matching events", () => {
+	const w = fixture()
+	const marker = join("/tmp/cc-session-roles", crypto.randomUUID())
+	try {
+		mkdirSync(dirname(marker), { recursive: true })
+		writeFileSync(marker, PLATFORM)
+		w.gh(`case "$1 $2" in
+			"pr comment") echo https://github.com/o/r/pull/8#issuecomment-101 ;;
+			"pr close") [ "$3" != 9 ] || exit 3 ;;
+			"pr view") exit 1 ;;
+		esac`)
+		const bgh = (...args: string[]) => spawnSync(join(import.meta.dir, "../bgh/bgh"), args, {
+			cwd: w.root, encoding: "utf8",
+			env: { ...w.env, CLAUDE_CODE_SESSION_ID: marker.split("/").at(-1), BGH_SELF_LOG: "" },
+		})
+		w.poll()
+		for (const number of [8, 9]) writeFileSync(join(w.status, `pr-${number}.json`), '{"labels":["lane:portal"]}')
+		mkdirSync(join(w.state, "gh-status/watch"))
+		for (const role of [PLATFORM, PRODUCT]) writeFileSync(join(w.state, "gh-status/watch", role + ".list"), "issue:10\n")
+
+		expect(bgh("pr", "close", "-R", "o/r", "https://github.com/o/r/pull/8").status).toBe(0)
+		w.env.GH_TOKEN = "fixture"
+		expect(bgh("pr", "comment", "8", "--body", "hello").stdout).toContain("#issuecomment-101")
+		expect(bgh("issue", "comment", "10", "-b", "hello").status).toBe(0)
+		expect(bgh("pr", "close", "9").status).toBe(3)
+		expect(bgh("pr", "list", "--search", "pr close 9").status).toBe(0)
+		const at = new Date().toISOString()
+		const comment = { at, type: "commented", actor: "agent-bot", body: "hello" }
+		writeFileSync(join(w.logs, "pr-8.log"), jsonl(
+			{ at, type: "closed" }, { ...comment, id: 101 }, { ...comment, id: 102, body: "another lane" },
+			{ at, type: "reopened" }, { at: new Date(Date.now() + 600_000).toISOString(), type: "closed" },
+		))
+		writeFileSync(join(w.logs, "pr-9.log"), jsonl({ at, type: "closed" }))
+		writeFileSync(join(w.logs, "issue-10.log"), jsonl(comment))
+		w.poll()
+		const plain = (role: string) => w.lines(role).replace(/\t.*$/gm, "")
+		const other = 'pr:8 agent-bot comments ["another lane"]\npr:8 reopened\npr:8 closed\npr:9 closed\n'
+		expect(plain(PLATFORM)).toBe(other)
+		expect(plain(PRODUCT)).toBe('issue:10 agent-bot comments ["hello"]\npr:8 closed\npr:8 agent-bot comments ["hello"]\n' + other)
+		expect(plain(OPD)).toBe('pr:8 closed\npr:8 agent-bot comments ["hello"]\n' + other)
+
+		for (const args of [["reopen"], ["ready"], ["ready", "--undo"], ["edit", "--title", "123"], ["review", "-r"], ["merge", "-s"]]) {
+			expect(bgh("pr", ...args, "8").status).toBe(0)
+		}
+		appendFileSync(join(w.logs, "pr-8.log"), jsonl(...["reopened", "ready", "draft", "edited", "changes-requested", "merged"]
+			.map(type => ({ type, at, actor: "agent-bot" }))))
+		w.poll()
+		expect(plain(PLATFORM)).toBe(other)
+		expect(plain(PRODUCT)).toContain("pr:8 agent-bot requests-changes")
+		writeFileSync(marker, PRODUCT)
+		expect(bgh("pr", "close", "8").status).toBe(0)
+		const before = plain(PRODUCT)
+		appendFileSync(join(w.logs, "pr-8.log"), jsonl({ type: "closed", at: new Date().toISOString() }))
+		w.poll()
+		expect(plain(PRODUCT)).toBe(before)
+		expect(plain(PLATFORM)).toBe(other + "pr:8 closed\n")
+
+		expect(bgh("pr", "review", "9", "--comment", "-b", "note").status).toBe(0)
+		appendFileSync(join(w.logs, "pr-9.log"), jsonl(
+			{ ...comment, kind: "review", body: "note" },
+			{ at, type: "changes-requested", actor: "reviewer", body: "revise" },
+		))
+		w.poll()
+		expect(plain(PRODUCT)).toBe(before + 'pr:9 reviewer requests-changes ["revise"]\n')
+		expect(plain(PLATFORM)).toContain('pr:9 agent-bot comments ["note"]')
+	} finally {
+		rmSync(marker, { force: true })
 		w.close()
 	}
 })

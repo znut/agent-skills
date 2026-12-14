@@ -27,7 +27,7 @@ const run = (args: string[], env: Record<string, string> = {}) => {
 	rmSync(calls, { force: true });
 	const r = spawnSync(join(import.meta.dir, "bgh"), args, {
 		cwd: repo,
-		env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "fixture", AGENT_RUNTIME_DIR: join(dir, "runtime"), GIT_CONFIG_GLOBAL: "/dev/null", CALLS: calls, ...env },
+		env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "fixture", AGENT_STATE_DIR: dir, CLAUDE_CODE_SESSION_ID: "", PI_SESSION_ID: "", CODEX_THREAD_ID: "", AGENT_RUNTIME_DIR: join(dir, "runtime"), GIT_CONFIG_GLOBAL: "/dev/null", CALLS: calls, ...env },
 		encoding: "utf8",
 	});
 	let log: string[] = [];

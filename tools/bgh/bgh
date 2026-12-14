@@ -155,23 +155,6 @@ case "${1:-} ${2:-}" in
 		fi ;;
 esac
 
-# With BGH_SELF_LOG set, append the ids of the comments and reviews this call
-# created, so the session's watcher can skip its own echoes (gh-status
-# timeline events carry the same id). Exits with gh's status.
-run_logged() {
-	rc=0
-	out=$("$real_gh" "$@") || rc=$?
-	[ -n "$out" ] && printf '%s\n' "$out"
-	{
-		printf '%s\n' "$out" | grep -oE '#issuecomment-[0-9]+' | grep -oE '[0-9]+'
-		printf '%s\n' "$out" | grep -oE 'discussion_r[0-9]+' | grep -oE '[0-9]+'
-		printf '%s\n' "$out" | grep -oE '"id": ?[0-9]+' | head -1 | grep -oE '[0-9]+'
-		printf '%s\n' "$out" | grep -xE '[0-9]{6,}'
-	} 2>/dev/null | sort -u >> "$BGH_SELF_LOG" || true
-	[ "$rc" -ne 0 ] || [ -z "$auto_merge" ] || enable_auto_merge
-	exit $rc
-}
-
 # Ready check: `pr ready <n>` (not --undo) first runs the clone's declared
 # check, `git config agent.ready-check '<command>'`, as `<command> <n>` from
 # the repo root, and refuses when it fails. The clone decides what ready
@@ -247,26 +230,51 @@ enable_auto_merge() {
 		echo "bgh: $url targets ${base:-an unknown base}, not the default branch; auto-merge not enabled" >&2
 		return 0
 	fi
-	"$real_gh" pr merge --auto --merge "$url" < /dev/null >&2 || echo "bgh: auto-merge not enabled for $url" >&2
+	if ! "$real_gh" pr merge --auto --merge "$url" < /dev/null >&2; then
+		echo "bgh: auto-merge not enabled for $url" >&2
+	fi
 }
 
-run_real() {
-	[ -n "$auto_merge" ] || exec "$real_gh" "$@"
-	rc=0
-	"$real_gh" "$@" || rc=$?
-	[ "$rc" -ne 0 ] || enable_auto_merge
-	exit "$rc"
+# Logging is best effort. Only inspect output from posting commands for ids.
+record_write() {
+	bun --config=/dev/null --no-env-file "${self%/*}/self-events.ts" "$real_gh" "$@" || true
 }
 
 run_gh() {
-	[ -z "${BGH_SELF_LOG:-}" ] || run_logged "$@"
-	run_real "$@"
+	log=
+	if [ -n "${CLAUDE_CODE_SESSION_ID:-}${PI_SESSION_ID:-}${CODEX_THREAD_ID:-}${BGH_SELF_LOG:-}" ]; then
+		case "${1:-} ${2:-}" in
+			'pr close'|'pr reopen'|'pr ready'|'pr draft'|'pr merge'|'pr edit') log=write ;;
+			'pr comment'|'issue comment'|'pr review') log=post ;;
+			'api '*)
+				case " $* " in
+					*" --method POST "*|*" -X POST "*|*" --method PATCH "*|*" -X PATCH "*)
+						case " $* " in *comments*|*reviews*) log=post ;; esac ;;
+				esac ;;
+		esac
+	fi
+	[ -n "$log$auto_merge" ] || exec "$real_gh" "$@"
+	if [ "$log" = post ]; then
+		rc=0
+		out=$("$real_gh" "$@") || rc=$?
+		[ -z "$out" ] || printf '%s\n' "$out"
+		[ "$rc" -eq 0 ] || exit "$rc"
+		printf '%s\n' "$out" | record_write "$@"
+	else
+		"$real_gh" "$@" || exit $?
+		[ -z "$log" ] || record_write "$@" < /dev/null
+	fi
+	[ -z "$auto_merge" ] || enable_auto_merge
+	exit 0
 }
 
 if [ -n "${GH_TOKEN:-}" ]; then
-	run_real "$@"
+	run_gh "$@"
 fi
-git rev-parse --git-dir >/dev/null 2>&1 || exec "$real_gh" "$@"
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
+	auto_merge=
+	run_gh "$@"
+fi
 
 tf=${BGH_TOKEN_FILE:-}
 item=""
@@ -291,48 +299,6 @@ esac
 if [ -n "$tf" ] && [ ! -r "$tf" ]; then
 	echo "bgh: token file not readable: $tf" >&2
 	exit 1
-fi
-# Derive BGH_SELF_LOG for posting-shaped calls only (pr/issue comment, pr
-# review, api POST/PATCH on comments or reviews): scraping a READ would log a
-# stranger's comment id and the watcher would swallow that real event. The
-# role comes from the marker boot-report writes for the session, the dir from
-# `git config agent.self-events-dir`. An explicit BGH_SELF_LOG always wins.
-if [ -z "${BGH_SELF_LOG:-}" ]; then
-	posting=""
-	case " $* " in
-		*" pr comment "*|*" issue comment "*|*" pr review "*) posting=1 ;;
-		*" api "*)
-			case " $* " in
-				*" --method POST "*|*" -X POST "*|*" --method PATCH "*|*" -X PATCH "*)
-					case " $* " in *comments*|*reviews*) posting=1 ;; esac ;;
-			esac ;;
-	esac
-	if [ -n "$posting" ]; then
-		derive_session_id=""
-		role_marker_dir=""
-		if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
-			derive_session_id=${CLAUDE_CODE_SESSION_ID}
-			role_marker_dir="/tmp/cc-session-roles"
-		elif [ -n "${PI_SESSION_ID:-}" ]; then
-			derive_session_id=${PI_SESSION_ID}
-			role_marker_dir="/tmp/pi-session-roles"
-		elif [ -n "${CODEX_THREAD_ID:-}" ]; then
-			derive_session_id=${CODEX_THREAD_ID}
-			role_marker_dir="/tmp/codex-session-roles"
-		fi
-		if [ -n "$derive_session_id" ]; then
-			case $derive_session_id in
-				*/*|*..*) ;; # path-unsafe session id: skip derivation
-				*)
-					sev_dir=$(git config --get agent.self-events-dir 2>/dev/null || true)
-					role=$(cat "${role_marker_dir}/${derive_session_id}" 2>/dev/null || true)
-					if [ -n "$sev_dir" ] && [ -n "$role" ]; then
-						case $sev_dir in "~/"*) sev_dir=$HOME/${sev_dir#"~/"} ;; esac
-						mkdir -p "$sev_dir" 2>/dev/null && BGH_SELF_LOG="$sev_dir/$role.ids"
-					fi ;;
-			esac
-		fi
-	fi
 fi
 if [ -n "$item" ]; then
 	GH_TOKEN=$(security find-generic-password -s "$item" -w 2>/dev/null) || GH_TOKEN=""

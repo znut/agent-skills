@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { Write } from "../bgh/self-events"
 import { agentStateDir } from "../lib/config.mjs"
 import { writeAtomic } from "../lib/fs-util.mjs"
 import { repoLanes } from "../lib/lanes.mjs"
@@ -10,7 +11,7 @@ import { rolePattern } from "./read-events.mjs"
 const PLATFORM = "pm-cc-platform"
 const QA = "pm-cd-qa"
 type Lanes = Record<string, string[]>
-type Position = { ino: number; offset: number }
+type Position = { ino: number; offset: number; matched?: Record<string, number> }
 type Snapshot = {
 	branch: string; labels?: string[]; state: string; isDraft?: boolean; headOid?: string
 	mergedAt?: string; mergeSha?: string
@@ -184,6 +185,55 @@ function knownRoles(state: string): Lanes {
 	return Object.fromEntries(roles.map(role => [role, []]))
 }
 
+const writeKinds: Record<string, string> = {
+	closed: "close", reopened: "reopen", merged: "merge", edited: "edit",
+	ready: "ready", "ready-for-review": "ready", draft: "draft", "converted-to-draft": "draft",
+	approved: "review", "changes-requested": "review", reviewed: "review",
+}
+
+function selfEvents(state: string, roles: string[]) {
+	const repo = process.env.GH_REPO?.toLowerCase()
+	const ids = new Map<number, string>()
+	const writes = new Map<string, (Write & { role: string })[]>()
+	for (const role of roles) {
+		const path = join(state, "self-events", role)
+		for (const id of read(path + ".ids").split("\n")) if (id) ids.set(Number(id), role)
+		for (const write of jsonLines<Write>(read(path + ".writes"))) {
+			if (!Number.isFinite(write.at) || (repo && write.repo && repo !== write.repo.toLowerCase())) continue
+			if (!writes.has(write.target)) writes.set(write.target, [])
+			writes.get(write.target)!.push({ ...write, role })
+		}
+	}
+	return (target: string, row: TimelineEvent, position: Position) => {
+		if (row.id && ids.has(row.id)) return ids.get(row.id)
+		if (row.kind === "review-thread") return
+		const type = row.type === "commented" ? (row.kind === "review" ? "review" : "comment") : writeKinds[row.type ?? ""]
+		if (!type) return
+		// Comments carry GitHub time, transitions carry poll time. Allow for clock
+		// skew and gh returning just after GitHub accepted the write.
+		const at = row.at ? Date.parse(row.at) : Date.now()
+		let best: { role: string; key: string; at: number } | undefined
+		for (const write of writes.get(target) ?? []) {
+			if (write.type !== type || !(at >= write.at - 10_000 && at <= write.at + 120_000)) continue
+			if ((row.type === "approved" || row.type === "changes-requested") && write.verdict !== row.type) continue
+			if (write.bare && row.body) continue
+			if (row.id && write.id) {
+				if (row.id === write.id) return write.role
+				continue
+			}
+			// A review can produce both a verdict and a comment. Consume each
+			// shape once, saving it alongside the timeline offset across polls.
+			const key = `${write.role}:${type}:${row.type}`
+			if (write.at <= (position.matched?.[key] ?? 0)) continue
+			if (!best || Math.abs(at - write.at) < Math.abs(at - best.at)) best = { role: write.role, key, at: write.at }
+		}
+		if (!best) return
+		position.matched ??= {}
+		position.matched[best.key] = best.at
+		return best.role
+	}
+}
+
 function route(state: string) {
 	const subscriptions = repoLanes(state, process.env.GH_REPO, process.env.AGENT_WATCH_CHECKOUT || process.cwd())
 	const watching: Lanes = subscriptions ?? knownRoles(state)
@@ -231,7 +281,7 @@ function route(state: string) {
 		}
 		const start = saved?.ino === ino && saved.offset <= size ? saved.offset : 0
 		if (size > start) batch += readFileSync(path).toString("utf8", start)
-		positions[file] = { ino, offset: size }
+		positions[file] = { ino, offset: size, matched: saved?.matched }
 		return batch
 	}
 
@@ -242,7 +292,7 @@ function route(state: string) {
 		return roles.filter(role => watching[role].some(lane => labels.includes(lane)))
 	}
 	const issues = new Map(roles.map(role => [role, new Set(read(join(gh, "watch", role + ".list")).split(/\s+/))]))
-	const bot = process.env.AGENT_WATCH_LANE_BOT_LOGIN ?? ""
+	const actorRole = selfEvents(state, [...new Set([...roles, ...tasks.values()])])
 	for (const file of files(join(gh, "events")).filter(isLog)) {
 		if (file === "ci.log") {
 			routeCi(jsonLines<CiLogEvent>(take(file)), prs, owners, watching, emit)
@@ -266,10 +316,10 @@ function route(state: string) {
 				if (line) for (const role of targets) emit(role, line)
 			}
 		}
+		const actors = rows.map(row => actorRole(`${kind}:${number}`, row, positions[file]))
 		for (const role of targets) {
-			const own = new Set(read(join(state, "self-events", role + ".ids")).split("\n"))
-			const visible = rows.filter(row => !row.id || !own.has(String(row.id)))
-			emit(role, ...timelineLines(kind, number, visible, bot, join(cursors, "codex-" + number), role.startsWith("pm-cc-")))
+			const visible = rows.filter((_, i) => actors[i] !== role)
+			emit(role, ...timelineLines(kind, number, visible, join(cursors, "codex-" + number), role.startsWith("pm-cc-")))
 		}
 	}
 	writeAtomic(positionPath, JSON.stringify(positions))
@@ -296,7 +346,7 @@ Reads lanes from the matching $AGENT_TOOLS_HOME/config/*.json and gh-status from
 The config is matched by state directory, then by GH_REPO or the origin of
 AGENT_WATCH_CHECKOUT (default cwd).
 Routing saves watch-cursors and appends events/<role>.
-AGENT_RUNTIME_DIR selects worker records. AGENT_WATCH_LANE_BOT_LOGIN filters bot comments.
+AGENT_RUNTIME_DIR selects worker records. Reads role writes and legacy ids from self-events/.
 Use GH_REPO and GH_TOKEN outside a checkout, or run with bgh inside the target checkout.`)
 		process.exit(2)
 	}
