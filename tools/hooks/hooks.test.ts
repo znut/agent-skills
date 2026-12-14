@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -496,7 +496,7 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 	}
 })
 
-test("Codex reads its role via MCP and the Stop hook recognizes the live reader", async () => {
+test("installed watch-lane uses Node for MCP delivery and saves the cursor after success", async () => {
 	const w = fixture()
 	try {
 		w.fake("bgh", 'case "$1" in pr) printf "[]\\n" ;; esac')
@@ -506,8 +506,12 @@ test("Codex reads its role via MCP and the Stop hook recognizes the live reader"
 		mkdirSync(marker)
 		w.env.AGENT_CODEX_ROLE_MARKER_DIR = marker
 		w.env.CODEX_THREAD_ID = thread
-		w.env.CODEX_MCP_NODE_PATH = process.execPath
+		const node = w.run([process.env.CODEX_MCP_NODE_PATH || "node", "-p", "process.execPath"])
+		expect(node.status).toBe(0)
+		w.env.CODEX_MCP_NODE_PATH = node.stdout.trim()
 		w.env.CODEX_APP_TOOLS_PIPE_PATH = join(w.root, "fake.sock")
+		w.fake("bun", "exit 97")
+		w.fake("node", "exit 98")
 		const guard = [process.execPath, join(tools, "hooks/codex-watch-guard.mjs")]
 		const stop = (active: boolean) => w.run(guard, JSON.stringify({
 			hook_event_name: "Stop", cwd: w.repo, session_id: thread, stop_hook_active: active,
@@ -519,6 +523,8 @@ test("Codex reads its role via MCP and the Stop hook recognizes the live reader"
 
 		mkdirSync(join(w.state, "events"), { recursive: true })
 		const events = join(w.state, "events/pm-cd-opd")
+		const cursor = join(w.state, "event-cursors/pm-cd-opd")
+		const saved = () => JSON.parse(readFileSync(cursor, "utf8"))
 		writeFileSync(join(marker, thread), "pm-cd-opd")
 		writeFileSync(events, "pr:21 conflict\n")
 		const server = join(w.root, "mcp.mjs")
@@ -540,6 +546,7 @@ test("Codex reads its role via MCP and the Stop hook recognizes the live reader"
 		expect(delivered.status).toBe(0)
 		const sent = () => readFileSync(join(w.root, "sent"), "utf8").trim().split("\n").map(row => JSON.parse(row).arguments)
 		expect(sent()).toEqual([{ threadId: thread, prompt: "pr:21 conflict" }])
+		expect(saved()).toEqual({ ino: statSync(events).ino, offset: statSync(events).size })
 		const reader = Bun.spawn(cmd, { env: w.env, cwd: w.repo, stderr: "pipe" })
 		try {
 			const lock = join(w.runtime, "codex-watch", thread + ".pid")
@@ -551,10 +558,13 @@ test("Codex reads its role via MCP and the Stop hook recognizes the live reader"
 		} finally {
 			if (reader.exitCode === null) reader.kill()
 		}
+		const previousCursor = saved()
 		appendFileSync(events, "worker:passing-worker done\n")
 		expect(w.run([...cmd.slice(0, -1), "/missing/server.mjs"]).status).not.toBe(0)
+		expect(saved()).toEqual(previousCursor)
 		expect(w.run(cmd).status).toBe(0)
 		expect(sent().at(-1)).toEqual({ threadId: thread, prompt: "worker:passing-worker done" })
+		expect(saved()).toEqual({ ino: statSync(events).ino, offset: statSync(events).size })
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}

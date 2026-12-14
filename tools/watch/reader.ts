@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { agentStateDir } from "../lib/config.mjs"
 import { acknowledge, readEvents, rolePattern } from "./read-events.mjs"
 import { codexDelivery } from "./codex.ts"
@@ -41,7 +42,7 @@ try {
 			batch?.ack()
 			break
 		}
-		await Bun.sleep(Math.min(1000, Math.max(0, until - Date.now())))
+		await sleep(Math.min(1000, Math.max(0, until - Date.now())))
 	}
 } finally {
 	delivery?.close()

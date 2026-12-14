@@ -9,9 +9,13 @@ Install the [launchers](../launchers/README.md#install) from the permanent
 checkout. Run `watch-lane` without arguments for reader usage.
 [Claude Code fyi](../../plugins/fyi/README.md) and
 [Pi](../../pi/extensions/pr-watch/README.md) deliver the role's unread
-[event lines](EVENTS.md) automatically. Codex uses the reader command
-printed at boot. Handle the batch before re-arming it. Readers resume at
-the role's saved position, including across session restarts.
+[event lines](EVENTS.md) automatically. Readers resume at the role's
+saved position, including across session restarts.
+
+From inside the Codex app session, run the `watch-lane` command printed
+at boot with the absolute path to the app's MCP server. The launcher uses
+the app's bundled Node for delivery. Handle the batch before re-arming
+the reader.
 
 ## Role names
 
