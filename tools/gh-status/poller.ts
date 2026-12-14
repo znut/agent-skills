@@ -32,7 +32,7 @@
  * Files of PRs that left the tracked window and have been merged or closed
  * for PRUNE_AFTER_MS are removed, as are issue files idle that long.
  *
- * CI health: one extra REST call per repo per cycle (`actions/runs?per_page=20`).
+ * CI health: one extra REST call per repo per cycle (`actions/runs?per_page=100`).
  * Transitions append to `events/ci.log` (one per config var dir) as JSONL
  * {at, type, run, branch, workflow, sha?, minutes?, detail?}: main-red, main-green
  * (a red workflow's newest main run passed), ci-queued, ci-slow, host-strain. Fired run ids persist in state.json (ciFired); first
@@ -56,7 +56,7 @@ const PR_WINDOW = 30
 export const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000
 const PRUNE_EVERY_MS = 60 * 60 * 1000
 
-const CI_RUNS_PER_PAGE = 20
+const CI_RUNS_PER_PAGE = 100
 const CI_QUEUED_MIN = 5
 const CI_SLOW_MIN = 10
 const CI_STRAIN_LOAD = 16
@@ -164,6 +164,8 @@ export type CiRun = { id: number; head_branch: string; head_sha?: string; name: 
 export type CiEvent = { at: string; type: CiType; run: number; branch: string; workflow: string; event?: string; sha?: string; minutes?: number; detail?: string }
 export type HostSample = { load: number; freeGb: number }
 
+const testsMain = (name: string) => /^(ci|release worker bundles)$/i.test(name)
+
 /**
  * CI transitions for one cycle. Pure: `fired` is the persisted per-type run-id
  * list, returned updated (ids no longer in the window are dropped — they cannot
@@ -186,27 +188,33 @@ export function ciTransitions(
 	const next: Partial<Record<CiType, number[]>> = {}
 	const ids = new Set(runs.map((r) => r.id))
 	for (const t of ["main-red", "main-green", "ci-queued", "ci-slow"] as const) next[t] = (fired[t] ?? []).filter((id) => ids.has(id))
-	const red = new Set(redIn ?? runs.filter((r) => fired["main-red"]?.includes(r.id)).map((r) => r.name ?? ""))
+	const mainRuns = runs.filter((r) => r.head_branch === defaultBranch && r.event !== "workflow_run" && testsMain(r.name ?? ""))
+	const previous = redIn ?? mainRuns.filter((r) => fired["main-red"]?.includes(r.id)).map((r) => r.name ?? "")
+	const red = new Set(previous.filter(testsMain))
 	const fire = (t: CiType, r: CiRun, extra: Partial<CiEvent> = {}) => {
 		if (next[t]?.includes(r.id)) return
 		next[t]?.push(r.id)
 		events.push({ at, type: t, run: r.id, branch: r.head_branch, workflow: r.name ?? "", ...(r.event ? { event: r.event } : {}), ...(r.head_sha ? { sha: r.head_sha } : {}), ...extra })
 	}
-	// main-red: the newest completed default-branch run of a workflow failed (a later green run clears it)
-	const newest = new Map<string, CiRun>()
-	for (const r of runs) {
-		if (r.status !== "completed" || r.head_branch !== defaultBranch) continue
-		const cur = newest.get(r.name ?? "")
-		if (!cur || Date.parse(r.created_at) > Date.parse(cur.created_at)) newest.set(r.name ?? "", r)
+	// Several failures can finish between polls. Only a newer success of
+	// the same workflow supersedes them, regardless of API response order.
+	mainRuns.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id)
+	const resolved = new Set<string>()
+	const failed = new Set<string>()
+	for (const r of mainRuns) {
+		const name = r.name ?? ""
+		if (r.status !== "completed" || resolved.has(name)) continue
+		if (r.conclusion === "failure") {
+			failed.add(name)
+			red.add(name)
+			fire("main-red", r)
+		} else if (r.conclusion === "success") {
+			resolved.add(name)
+			if (!failed.has(name) && red.delete(name)) fire("main-green", r)
+		}
 	}
 	let running: CiRun | undefined
 	for (const r of runs) {
-		if (newest.get(r.name ?? "") === r && r.conclusion === "failure") {
-			red.add(r.name ?? "")
-			fire("main-red", r)
-		} else if (newest.get(r.name ?? "") === r && r.conclusion === "success" && red.delete(r.name ?? "")) {
-			fire("main-green", r)
-		}
 		if (r.status === "queued") {
 			const minutes = Math.floor((now - Date.parse(r.created_at)) / 60_000)
 			if (minutes > CI_QUEUED_MIN) fire("ci-queued", r, { minutes })

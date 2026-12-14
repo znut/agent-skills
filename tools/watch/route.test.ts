@@ -88,12 +88,13 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 				*"repos/org/app/actions/jobs/91/logs") echo '##[error]FAIL totals' ;;
 				*) exit 1 ;;
 			esac`)
+		const head = "3921f8dc49dcbb0b33ff66efbd3f5699fdae26a6"
 		const pr = {
 			number: 10, state: "MERGED", headRefName: "feat/chart", merged: true, mergedAt: new Date().toISOString(),
-			mergeCommit: { oid: sha("a") }, labels: { nodes: [{ name: "lane:portal" }, { name: "lane:emr" }] },
+			mergeCommit: { oid: head }, labels: { nodes: [{ name: "lane:portal" }, { name: "lane:emr" }] },
 			comments: { nodes: [], totalCount: 0 }, reviews: { nodes: [], totalCount: 0 }, commits: { nodes: [] },
 		}
-		const run = { id: 71, name: "CI", head_sha: sha("a"), head_branch: "main", status: "completed", conclusion: "failure" }
+		const run = { id: 71, name: "CI", event: "push", head_sha: head, head_branch: "main", status: "completed", conclusion: "failure" }
 		const output = w.run(["-e", `
 			import { poll } from ${JSON.stringify(join(import.meta.dir, "../gh-status/poller.ts"))}
 			let graphql = 0, actions = 0
@@ -104,7 +105,9 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 				}
 				if (url.includes("/actions/runs?")) {
 					actions++
-					return Response.json({ workflow_runs: [${JSON.stringify(run)}] })
+					const run = ${JSON.stringify(run)}
+					const helpers = Array.from({length: 36}, (_, i) => ({ ...run, id: 100 + i, name: "Auto-merge", event: "workflow_run", conclusion: "success" }))
+					return Response.json({ workflow_runs: [...helpers, run].slice(0, Number(new URL(url).searchParams.get("per_page"))) })
 				}
 				return Response.json([])
 			}
@@ -115,10 +118,10 @@ test("one launchd poll gives three subscribers the merge, its owner the red, and
 		`])
 		expect(output.trim()).toBe("2 2")
 		expect(w.calls()).toHaveLength(2)
-		expect(roles.flatMap(role => w.lines(role).match(/^main:red .+$/gm) ?? [])).toEqual(['main:red aaaaaaaaa [tests "FAIL totals"]'])
-		expect(w.lines(OPD)).toBe('main:red aaaaaaaaa [tests "FAIL totals"]\npr:10 merged aaaaaaaaa\nissue:11 human comments ["Hi"]\n')
-		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\npr:10 merged aaaaaaaaa\n')
-		expect(w.lines(PLATFORM)).toBe("deploy:demo ddddddddd live\ndeploy:other eeeeeeeee live\npr:10 merged aaaaaaaaa\n")
+		expect(roles.flatMap(role => w.lines(role).match(/^main:red .+$/gm) ?? [])).toEqual(['main:red 3921f8dc4 [tests "FAIL totals"]'])
+		expect(w.lines(OPD)).toBe('main:red 3921f8dc4 [tests "FAIL totals"]\npr:10 merged 3921f8dc4\nissue:11 human comments ["Hi"]\n')
+		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\npr:10 merged 3921f8dc4\n')
+		expect(w.lines(PLATFORM)).toBe("deploy:demo ddddddddd live\ndeploy:other eeeeeeeee live\npr:10 merged 3921f8dc4\n")
 		expect(w.lines(QA)).toBe('bus:pm-pi-hrm note.md "Question"\ndeploy:demo ddddddddd live\n')
 	} finally {
 		w.close()

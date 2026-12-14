@@ -159,6 +159,20 @@ describe("ciTransitions", () => {
 		expect(ciTransitions([red, green], NOW, "main", first.fired, null, calm).events.map((e) => e.type)).toEqual(["main-green"])
 	})
 
+	it("keeps each main CI failure through helper runs and a release recovery", () => {
+		const failures = ["3921f8dc4", "ae42b12be", "e56eeb716"].map((head_sha, i) =>
+			run(i + 1, "completed", 10 - i, { name: "CI", head_branch: "main", head_sha, event: "push", conclusion: "failure" }))
+		const helper = { ...failures[0]!, id: 4, name: "Auto-merge", event: "workflow_run", conclusion: "success", created_at: ago(2) }
+		const release = { ...helper, id: 5, name: "Release Worker bundles", event: "workflow_dispatch" }
+		const runs = [...failures, helper, { ...helper, id: 6, name: "CI" }, { ...failures[0]!, id: 7, name: "Other" }, release]
+		const first = ciTransitions(runs, NOW, "main", {}, null, calm, ["Auto-merge", release.name])
+		expect(first.events.map(e => [e.type, e.run])).toEqual([["main-green", 5], ["main-red", 3], ["main-red", 2], ["main-red", 1]])
+		expect(first.red).toEqual(["CI"])
+		expect(ciTransitions(runs, NOW, "main", first.fired, null, calm, first.red).events).toEqual([])
+		const green = { ...helper, id: 8, name: "CI", event: "push" }
+		expect(ciTransitions([green, ...runs], NOW, "main", first.fired, null, calm, first.red).events.map(e => e.type)).toEqual(["main-green"])
+	})
+
 	it("ci-slow counts from run_started_at", () => {
 		expect(types([run(1, "in_progress", 30, { run_started_at: ago(5) })]).events).toEqual([])
 		expect(types([run(1, "in_progress", 30, { run_started_at: ago(12) })]).events.map((e) => e.type)).toEqual(["ci-slow"])
