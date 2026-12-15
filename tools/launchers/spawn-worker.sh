@@ -189,7 +189,7 @@ ensure_worktree() {
 		printf '%s\n' "$continues" > "$out/continues"
 		printf '%s\n' "$reason" > "$out/reason"
 	fi
-	rm -f "$out"/{native,started,agent-id,pid,pid-start,queue-pid,start-epoch,start-ms,end-epoch,exit-code,provider,model}
+	rm -f "$out"/{native,native-queued,started,agent-id,pid,pid-start,queue-pid,start-epoch,start-ms,end-epoch,exit-code,provider,model}
 	printf '%s' "$dependencies" > "$out/dependencies"
 	printf '%s\n' "$AGENT_STATE_DIR" > "$out/dispatch-state"
 	printf '%s\n' "$branch" > "$out/dispatch-branch"
@@ -230,6 +230,7 @@ native_line() {
 		sleep 5
 	done
 	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/started"
+	[[ -z "$queued" ]] || touch "$out/native-queued"
 	if [[ ! "$prompt_file" -ef "$out/prompt" ]]; then
 		cp "$prompt_file" "$out/prompt"
 	fi

@@ -506,6 +506,18 @@ export function workerLines(
 			}
 			continue
 		}
+		const epoch = read(join(record, "start-epoch")).trim()
+		if (native && epoch && existsSync(join(record, "native-queued")) && !existsSync(join(record, "started"))) {
+			const cursor = join(cursorDir, `worker-native-${task}`)
+			if (read(cursor).trim() !== epoch) {
+				let model = ""
+				try {
+					model = JSON.parse(read(join(record, "native"))).model ?? ""
+				} catch {}
+				emit(role, `worker:${task} native-ready agent=${agent} model=${model} prompt=${join(record, "prompt")}`)
+				writeFileSync(cursor, epoch)
+			}
+		}
 		rmSync(waitFile, { force: true })
 		if (alive(read(join(record, "queue-pid")).trim())) continue
 		const admitted = native ? (existsSync(join(record, "started")) || existsSync(join(record, "launched")) ? 0 : mtime(join(record, "native")))

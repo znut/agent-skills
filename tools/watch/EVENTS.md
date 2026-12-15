@@ -55,6 +55,7 @@ Every harness reports its children with the same words, whatever launched them (
 | `worker:ci-m1-8661 done pr:8662 review PASS 1a2b3c4d5` | Finished with a PR and a passing review |
 | `worker:ci-m1-8661 needs-help ["question"]` | Asks a question the ticket can't answer (`open_questions`) |
 | `worker:ci-m1-8661 blocked ["reason"]` | Cannot continue |
+| `worker:ci-m1-8661 native-ready agent=worker-medium model=claude-sonnet prompt=/path/run-records/ci-m1-8661/prompt` | A queued Claude native run got its slot and waits for the PM to start it; once per start epoch, never after it starts |
 | `worker:ci-m1-8661 waiting run 47461244063` | Paused on an external id; the watcher resumes it |
 | `worker:ci-m1-8661 waiting-done run 47461244063 success` | That external wait finished: resume the worker |
 | `worker:ci-m1-8661 stopped exit 1 ["last line"]` | Exited without a result block |

@@ -231,6 +231,49 @@ test("touching done again reports no second completion until the worker has a ne
 	}
 })
 
+test("a queued native run gaining its native file tells only its owner once, and never after it starts", () => {
+	const w = fixture()
+	try {
+		w.poll()
+		const record = join(w.env.AGENT_RUNTIME_DIR, "run-records", "queued")
+		mkdirSync(record, { recursive: true })
+		writeFileSync(join(record, "role"), PLATFORM)
+		writeFileSync(join(record, "prompt"), "prompt\n")
+		writeFileSync(join(record, "start-epoch"), "100\n")
+		writeFileSync(join(record, "native"), JSON.stringify({ agent: "worker-medium", model: "claude-sonnet", task: "queued" }))
+		writeFileSync(join(record, "native-queued"), "")
+		w.poll()
+		const line = `worker:queued native-ready agent=worker-medium model=claude-sonnet prompt=${join(record, "prompt")}\n`
+		expect(w.lines(PLATFORM)).toBe(line)
+		expect(w.lines(PRODUCT)).toBe("")
+
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe(line)
+
+		writeFileSync(join(record, "started"), "")
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe(line)
+	} finally {
+		w.close()
+	}
+})
+
+test("a native run admitted at once, without queueing, gets no native-ready line", () => {
+	const w = fixture()
+	try {
+		w.poll()
+		const record = join(w.env.AGENT_RUNTIME_DIR, "run-records", "immediate")
+		mkdirSync(record, { recursive: true })
+		writeFileSync(join(record, "role"), PLATFORM)
+		writeFileSync(join(record, "start-epoch"), "100\n")
+		writeFileSync(join(record, "native"), JSON.stringify({ agent: "worker-medium", model: "claude-sonnet", task: "immediate" }))
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("")
+	} finally {
+		w.close()
+	}
+})
+
 test("a platform worker's HRM-labeled PR sends events only to platform", () => {
 	const w = fixture()
 	try {
