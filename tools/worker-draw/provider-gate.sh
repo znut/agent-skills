@@ -140,6 +140,11 @@ provider_out_summary() {
 	for p in native gpt agy; do
 		case "$p" in native) listed=ant ;; gpt) listed=oai ;; agy) listed=gem ;; esac
 		provider_listed "$listed" || continue
+		if provider_draw_disabled "$listed"; then
+			line+="${sep}$p disabled (max=0)"
+			sep="; "
+			continue
+		fi
 		at="$(provider_back_at "$p")"
 		if [[ -n "$at" ]]; then
 			line+="$sep$p back at $(provider_time "$at")"

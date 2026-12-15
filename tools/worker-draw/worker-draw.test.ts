@@ -123,6 +123,33 @@ describe("draw.sh --providers", () => {
 		expect(r.status).toBe(0);
 		expect(r.stdout.split("\n")[0]).toBe("gem:gemini-4-hydrogen@xhigh");
 	});
+
+	test("provider-draw.json max: 0 blocks a provider even when it is the only one left and skips agy probe", () => {
+		const state = tmp();
+		const tools = tmp();
+		const shim = tmp();
+		const marker = path.join(shim, "agy-ran");
+		fs.writeFileSync(path.join(shim, "agy"), `#!/usr/bin/env bash\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+		writeStateFile(tools, "config/worker-draw/provider-draw.json", JSON.stringify({ ant: {}, oai: { max: 0.5 }, gem: { max: 0 } }));
+		const e = env(state, tools, { AGENT_DRAW_SEED: "abc", PATH: `${shim}:${process.env.PATH}` });
+
+		// Single-provider draw for a max:0 provider must fail and never probe agy
+		const solo = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "gem"]);
+		expect(solo.status).not.toBe(0);
+		expect(solo.stderr).toMatch(/no provider available/);
+		expect(fs.existsSync(marker)).toBe(false);
+
+		// Multi-provider draw never picks gem and never probes agy
+		const multi = bash("draw.sh", e, ["--class", "backend", "--size", "m"]);
+		expect(multi.status).toBe(0);
+		expect(multi.stdout).not.toMatch(/^gem:/);
+		expect(fs.existsSync(marker)).toBe(false);
+
+		// provider_draw_weights respects max:0 even with 1 provider argument
+		const w = spawnSync("bash", ["-c", `source "${path.join(here, "provider-quota.sh")}"; provider_draw_weights agy`], { env: e, encoding: "utf-8" });
+		expect(w.status).toBe(0);
+		expect(JSON.parse(w.stdout)).toEqual({ gem: 0 });
+	});
 });
 
 describe("quota recovery", () => {

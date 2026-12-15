@@ -333,9 +333,13 @@ if [[ -n "$gpt" ]]; then
 	exit 0
 fi
 
-providers=ant
-if bash "$CODEX_CHILD" available > /dev/null 2>&1; then providers+=,oai; fi
-if bash "$AGY_CHILD" available > /dev/null 2>&1; then providers+=,gem; fi
+providers=""
+CLAUDE_CAP=1 CODEX_CAP=1 ANTIGRAVITY_CAP=1
+load_worker_caps 2>/dev/null || true
+if (( CLAUDE_CAP > 0 )) && ! provider_draw_disabled ant; then providers=ant; fi
+if (( CODEX_CAP > 0 )) && ! provider_draw_disabled oai && bash "$CODEX_CHILD" available > /dev/null 2>&1; then providers+="${providers:+,}oai"; fi
+if (( ANTIGRAVITY_CAP > 0 )) && ! provider_draw_disabled gem && bash "$AGY_CHILD" available > /dev/null 2>&1; then providers+="${providers:+,}gem"; fi
+[[ -n "$providers" ]] || die "no provider enabled in worker-caps.json / provider-draw.json"
 draw_worker "$providers"
 if [[ -n "$dry_run" ]]; then
 	load_worker_caps || exit 1

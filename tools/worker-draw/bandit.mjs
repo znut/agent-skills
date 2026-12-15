@@ -68,7 +68,8 @@ export const drawCandidates = (registry, weights, cells = registryCells(registry
 	cells.filter((cell) => {
 		const { provider, model } = parseCell(cell)
 		const entry = registry[provider]?.find((m) => m.id === model)
-		return entry?.draw !== false && (!Object.keys(weights).length || weightKey(registry, weights, cell) in weights)
+		const key = weightKey(registry, weights, cell)
+		return entry?.draw !== false && (!Object.keys(weights).length || (weights[key] ?? 0) > 0)
 	})
 
 export const cellWeights = (registry, weights, cells) => {

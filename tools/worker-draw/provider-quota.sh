@@ -4,6 +4,10 @@ _provider_draw_config() {
 	if [[ -f "$real" ]]; then printf '%s\n' "$real"; else printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/provider-draw.example.json"; fi
 }
 
+provider_draw_disabled() {
+	jq -e --arg k "$1" '(.[$k].max // 1) <= 0' "$(_provider_draw_config)" > /dev/null 2>&1
+}
+
 provider_quota_snapshot() {
 	local loaded value
 	case "$1" in
@@ -83,28 +87,32 @@ provider_draw_weights() {
 		shares="$(jq -c --arg k "$(provider_registry_key "$provider")" --argjson raw "$raw" '. + {($k): $raw}' <<<"$shares")"
 	done
 	local bounded
-	if [[ "$#" -eq 1 ]]; then
-		bounded="$(jq -c 'map_values(1)' <<<"$shares")"
-	else
-		bounded="$(jq -c --slurpfile settings "$(_provider_draw_config)" '
-			def spread($total):
-				add as $sum | length as $n |
-				map_values($total * (if $sum == 0 then 1 / $n else . / $sum end));
-			def apply_bounds($total; $bound):
-				($settings[0]) as $limits |
-				with_entries(
-					($limits[.key][$bound] // (if $bound == "max" then 1 else 0 end)) as $limit |
-					select(if $bound == "max" then .value > $limit else .value < $limit end) |
-					.value = $limit
-				) as $fixed |
-				if $fixed == {} then .
-				else
-					([0, $total - ($fixed | add)] | max) as $left |
-					delpaths($fixed | keys | map([.])) | spread($left) | apply_bounds($left; $bound) | . + $fixed
-				end;
+	bounded="$(jq -c --slurpfile settings "$(_provider_draw_config)" '
+		($settings[0]) as $limits |
+		def max_of($k): ($limits[$k].max // 1);
+		def spread($total):
+			add as $sum | length as $n |
+			if $n == 0 then {}
+			else map_values($total * (if $sum == 0 then 1 / $n else . / $sum end)) end;
+		def apply_bounds($total; $bound):
+			with_entries(
+				($limits[.key][$bound] // (if $bound == "max" then 1 else 0 end)) as $limit |
+				select(if $bound == "max" then .value > $limit else .value < $limit end) |
+				.value = $limit
+			) as $fixed |
+			if $fixed == {} then .
+			else
+				([0, $total - ($fixed | add)] | max) as $left |
+				delpaths($fixed | keys | map([.])) | spread($left) | apply_bounds($left; $bound) | . + $fixed
+			end;
+		with_entries(select(max_of(.key) <= 0) | .value = 0) as $disabled |
+		with_entries(select(max_of(.key) > 0)) |
+		(if length == 0 then {}
+		 elif length == 1 then map_values(1)
+		 else
 			spread(1) | apply_bounds(1; "max") | apply_bounds(1; "min") |
-			if ((add - 1) | fabs) > 1e-12 then spread(1) else . end' <<<"$shares")"
-	fi
+			if ((add - 1) | fabs) > 1e-12 then spread(1) else . end
+		 end) + $disabled' <<<"$shares")"
 	jq -c --argjson agy_groups "$agy_groups" '
 		if (.gem != null) and ($agy_groups | length > 0) then
 			.gem as $gem_share |

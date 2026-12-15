@@ -65,6 +65,7 @@ available_providers=()
 for candidate in native gpt agy; do
 	case "$candidate" in native) listed=ant ;; gpt) listed=oai ;; agy) listed=gem ;; esac
 	provider_listed "$listed" || continue
+	! provider_draw_disabled "$listed" || continue
 	provider_available "$candidate" || continue
 	before=${#cells[@]}
 	case "$candidate" in

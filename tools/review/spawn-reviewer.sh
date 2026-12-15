@@ -150,6 +150,7 @@ select_provider() {
 		candidate="$(reviewer_provider "$gate")"
 		[[ "$excluded_providers" != *" $candidate "* ]] || continue
 		[[ -z "$provider" || "$candidate" == "$provider" ]] || continue
+		[[ -n "$provider" ]] || ! provider_draw_disabled "$(provider_registry_key "$gate")" || continue
 		reviewer_available "$candidate" || continue
 		if [[ "$gate" == agy ]]; then
 			agy_groups="$(eligible_review_models antigravity | cut -f3 | awk 'NF && !seen[$0]++' | paste -sd, -)"
@@ -161,8 +162,8 @@ select_provider() {
 	while [[ "${#available[@]}" -gt 0 ]]; do
 		reviewer_weights="$(provider_draw_weights "${available[@]}")"
 		selected="$(jq -er --argjson roll "$RANDOM" '
-			first(foreach to_entries[] as $candidate
-				(0; . + $candidate.value; select(. > $roll / 32768) | $candidate.key))' <<< "$reviewer_weights")"
+			first(foreach (to_entries | map(select(.value > 0)))[] as $candidate
+				(0; . + $candidate.value; select(. > $roll / 32768) | $candidate.key))' <<< "$reviewer_weights" 2>/dev/null)" || break
 		selected_key="${selected%%:*}"
 		selected_group=""
 		[[ "$selected" != *:* ]] || selected_group="${selected#*:}"
