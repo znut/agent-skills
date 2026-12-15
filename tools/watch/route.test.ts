@@ -152,7 +152,8 @@ test("platform sees the tenants in each promotion cycle, including repeated SHAs
 			"release:alpha promoted ddddddddd [arunroj,smilescape]",
 			"release:rc promoted 37a7b4a95",
 		])
-		expect([PRODUCT, OPD, QA].map(w.lines)).toEqual(["", "", ""])
+		expect([PRODUCT, OPD].map(w.lines)).toEqual(["", ""])
+		expect(w.lines(QA)).toBe(w.lines(PLATFORM))
 	} finally {
 		w.close()
 	}
