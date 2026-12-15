@@ -21,6 +21,10 @@ const files = (dir: string) => existsSync(dir) ? readdirSync(dir).sort() : []
 const read = (path: string) => existsSync(path) ? readFileSync(path, "utf8") : ""
 const lanes = (pr: Snapshot) => (pr.labels ?? []).filter(label => label.startsWith("lane:")).map(label => label.slice(5))
 const sameState = (a: string, b: string) => a === b || (existsSync(a) && existsSync(b) && realpathSync(a) === realpathSync(b))
+// The merge gate writes this on every PR it approves; the merged line follows it.
+const gateApproval = (row: TimelineEvent) => /^Routine PR: CI and PR shape passed/.test(row.body ?? "")
+// The merge gate reads the Codex answer itself, so platform hears only findings.
+const wanted = (role: string, lines: string[]) => role === PLATFORM ? lines.filter(line => !/^pr:\d+ codex approved /.test(line)) : lines
 const isLog = (file: string) => /^(?:ci|(?:pr|issue)-\d+)\.log$/.test(file)
 
 function jsonLines<T>(text: string): T[] {
@@ -165,9 +169,11 @@ function routeCi(
 			}
 		} else if (event.type === "main-green" && (!event.event || event.event === "push")) {
 			for (const role of Object.keys(watching)) add(role, line)
-		} else {
+		} else if ((event.type === "deploy-live" && event.target === "demo") || event.type === "release-promoted") {
+			for (const role of Object.keys(watching)) if (role !== PLATFORM) add(role, line)
+			add(QA, line)
+		} else if (event.type !== "deploy-live" && event.outcome !== "published") {
 			add(PLATFORM, line)
-			if ((event.type === "deploy-live" && event.target === "demo") || event.type === "release-promoted") add(QA, line)
 		}
 	}
 	for (const [role, lines] of batches) emit(role, ...capSources(lines))
@@ -317,8 +323,8 @@ function route(state: string) {
 		}
 		const actors = rows.map(row => actorRole(`${kind}:${number}`, row, positions[file]))
 		for (const role of targets) {
-			const visible = rows.filter((_, i) => actors[i] !== role)
-			emit(role, ...timelineLines(kind, number, visible, join(cursors, "codex-" + number), role.startsWith("pm-cc-")))
+			const visible = rows.filter((row, i) => actors[i] !== role && !gateApproval(row))
+			emit(role, ...wanted(role, timelineLines(kind, number, visible, join(cursors, "codex-" + number), role.startsWith("pm-cc-"))))
 		}
 	}
 	writeAtomic(positionPath, JSON.stringify(positions))
@@ -330,7 +336,7 @@ function route(state: string) {
 		const targets = prRecipients(number, pr)
 		if (!targets.length) continue
 		const lines = codexApproval(number, join(cursors, "codex-" + number))
-		for (const role of targets) emit(role, ...lines)
+		for (const role of targets) emit(role, ...wanted(role, lines))
 	}
 	writeFileSync(stamp, String(Date.now()))
 }

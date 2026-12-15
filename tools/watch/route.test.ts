@@ -62,7 +62,7 @@ function fixture() {
 	return { root, state, status, logs, config, project, env, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
 }
 
-test("one launchd poll sends the merge and main red to the owner and QA only demo and its inbox", () => {
+test("one launchd poll sends the merge and main red to the owner, and demo to the product PMs and QA", () => {
 	const w = fixture()
 	try {
 		const tokenFile = join(w.root, "token")
@@ -120,16 +120,16 @@ test("one launchd poll sends the merge and main red to the owner and QA only dem
 		expect(output.trim()).toBe("2 2")
 		expect(w.calls()).toHaveLength(2)
 		expect(roles.flatMap(role => w.lines(role).match(/^main:red .+$/gm) ?? [])).toEqual(['main:red 3921f8dc4 [tests "FAIL totals"]'])
-		expect(w.lines(OPD)).toBe('main:red 3921f8dc4 [tests "FAIL totals"]\npr:10 merged 3921f8dc4\nissue:11 human comments ["Hi"]\n')
-		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\n')
-		expect(w.lines(PLATFORM)).toBe("deploy:demo ddddddddd live\ndeploy:other eeeeeeeee live\n")
+		expect(w.lines(OPD)).toBe('main:red 3921f8dc4 [tests "FAIL totals"]\ndeploy:demo ddddddddd live\npr:10 merged 3921f8dc4\nissue:11 human comments ["Hi"]\n')
+		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\ndeploy:demo ddddddddd live\n')
+		expect(w.lines(PLATFORM)).toBe("")
 		expect(w.lines(QA)).toBe('bus:pm-pi-hrm note.md "Question"\ndeploy:demo ddddddddd live\n')
 	} finally {
 		w.close()
 	}
 })
 
-test("platform sees the tenants in each promotion cycle, including repeated SHAs", () => {
+test("QA sees the tenants in each promotion cycle, including repeated SHAs", () => {
 	const w = fixture()
 	try {
 		const log = join(w.logs, "ci.log")
@@ -137,23 +137,23 @@ test("platform sees the tenants in each promotion cycle, including repeated SHAs
 		w.poll()
 		appendFileSync(log, jsonl({ ...promotion, tenants: ["smilescape"] }))
 		w.poll()
-		expect(w.lines(PLATFORM)).toBe("release:alpha promoted 37a7b4a95 [smilescape]\n")
+		expect(w.lines(QA)).toBe("release:alpha promoted 37a7b4a95 [smilescape]\n")
 
 		appendFileSync(log, jsonl({ ...promotion, tenants: ["arunroj"] }))
 		w.poll()
-		expect(w.lines(PLATFORM)).toBe("release:alpha promoted 37a7b4a95 [smilescape]\nrelease:alpha promoted 37a7b4a95 [arunroj]\n")
+		expect(w.lines(QA)).toBe("release:alpha promoted 37a7b4a95 [smilescape]\nrelease:alpha promoted 37a7b4a95 [arunroj]\n")
 
 		appendFileSync(log, jsonl(
 			{ ...promotion, sha: sha("d"), tenants: ["arunroj", "smilescape"] },
 			{ ...promotion, channel: "rc" },
 		))
 		w.poll()
-		expect(w.lines(PLATFORM).trim().split("\n").slice(2)).toEqual([
+		expect(w.lines(QA).trim().split("\n").slice(2)).toEqual([
 			"release:alpha promoted ddddddddd [arunroj,smilescape]",
 			"release:rc promoted 37a7b4a95",
 		])
-		expect([PRODUCT, OPD].map(w.lines)).toEqual(["", ""])
-		expect(w.lines(QA)).toBe(w.lines(PLATFORM))
+		expect([PRODUCT, OPD].map(w.lines)).toEqual([w.lines(QA), w.lines(QA)])
+		expect(w.lines(PLATFORM)).toBe("")
 	} finally {
 		w.close()
 	}
@@ -371,16 +371,16 @@ test("a PR the PM created with bgh goes to that PM before lane subscribers, and 
 	}
 })
 
-test("a promoted release goes to platform and QA", () => {
+test("a promoted release goes to the product PMs and QA, not platform", () => {
 	const w = fixture()
 	try {
 		w.gh("exit 1")
 		w.poll()
 		writeFileSync(join(w.logs, "ci.log"), jsonl({ type: "release-promoted", channel: "alpha", sha: sha("3") }))
 		w.poll()
-		expect(w.lines(PLATFORM)).toBe("release:alpha promoted 333333333\n")
+		expect(w.lines(PLATFORM)).toBe("")
 		expect(w.lines(QA)).toBe("release:alpha promoted 333333333\n")
-		expect([PRODUCT, OPD, HRM].map(w.lines)).toEqual(["", "", ""])
+		expect(w.lines(OPD)).toBe("release:alpha promoted 333333333\n")
 	} finally {
 		w.close()
 	}
@@ -412,7 +412,7 @@ test("shared-only and accounting PRs reach their owners without broadcasting", (
 	}
 })
 
-test("Codex approvals go to platform for its worker PR and to HRM for a PO-made inventory PR", () => {
+test("a Codex approval goes to HRM for a PO-made inventory PR, and platform does not hear its own", () => {
 	const w = fixture()
 	try {
 		const lanes = {
@@ -441,7 +441,7 @@ test("Codex approvals go to platform for its worker PR and to HRM for a PO-made 
 		w.poll()
 		rmSync(join(w.state, "watch-cursors/codex-poll"))
 		w.poll()
-		expect(Object.keys(lanes).map(w.lines)).toEqual(["pr:8 codex approved aaaaaaaaa\n", "", "", "pr:7 codex approved aaaaaaaaa\n"])
+		expect(Object.keys(lanes).map(w.lines)).toEqual(["", "", "", "pr:7 codex approved aaaaaaaaa\n"])
 	} finally {
 		w.close()
 	}
@@ -522,10 +522,11 @@ test("a review GraphQL and REST both report is one line, whatever the bot login 
 	const w = fixture()
 	try {
 		w.poll()
-		const body = "Routine PR: CI and PR shape passed on this head."
+		const body = "Checked the totals."
 		const at = new Date().toISOString()
 		writeFileSync(join(w.status, "pr-10144.json"), JSON.stringify({ number: 10144, state: "OPEN", isDraft: false, branch: "feat/gate", labels: ["lane:portal"] }))
 		writeFileSync(join(w.logs, "pr-10144.log"), jsonl(
+			{ at, type: "approved", actor: "ez-opd-auto", body: "Routine PR: CI and PR shape passed on this head." },
 			{ at, type: "approved", actor: "ez-opd-auto", body },
 			{ at, type: "commented", id: 4144, actor: "ez-opd-auto[bot]", kind: "review", body },
 			{ at, type: "changes-requested", actor: "reviewer", body: "revise" },
