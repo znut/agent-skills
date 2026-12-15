@@ -63,10 +63,7 @@ is none, and same ts) in the database; it stays in the log, where
 
 ## Draw
 
-`draw.sh` uses the draw below only with `WORKER_DRAW_V2=1`; without it, it
-uses `bandit-v1.mjs` on the JSON logs. The new draw stays opt-in until review
-events reach the database from every reviewer path: without them a reviewed
-branch scores 0 as never shipped. The panes always show the new score.
+`draw.sh` uses `bandit.mjs` (v2) by default (set `WORKER_DRAW_V2=0` or `WORKER_DRAW_V1=1` to fall back to `bandit-v1.mjs` on the JSON logs). `sync-github.mjs` backfills `pr_merged` and `codex_finding` (`P0`/`P1`/`P2`) events from GitHub into `branch_events` (and `model-runs.jsonl`), and `draw.sh` triggers a non-blocking background refresh at most every 5 minutes so routine auto-merged PRs without local reviews score accurately.
 
 `score.mjs` gives each branch one score in [0, 1], or none while it is pending
 or its result says nothing about the cell (a quota hand-off, a provider fault,
@@ -76,9 +73,7 @@ A branch belongs to the cell of its first worker run.
 `bandit.mjs` draws by Thompson sampling: each cell's Beta posterior shrinks
 from all its branches, to the task class, to the size tier (`s`/`m` small,
 `l`/`xl` large), and every branch counts with a 14-day half-life. A cell with
-no branches samples from Beta(1.5, 1.5). The sample is then divided by the
-cell's median worker cost relative to its provider's median and by its median
-wall time relative to 10 minutes, and multiplied by the provider weight. There is no separate explore step.
+no branches samples from Beta(1.5, 1.5). The score is `theta^2 / (relCost^0.50 * relWall^0.45) * providerWeight`, where `relCost` is the cell's median worker cost relative to its provider's median and `relWall` is its median wall time relative to 10 minutes. There is no separate explore step.
 
 ### Known limits
 

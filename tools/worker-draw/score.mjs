@@ -7,7 +7,7 @@ const HOUR_MS = 3600 * 1000
 const PENDING_MS = 24 * HOUR_MS
 const MTOK = 1e6
 export const WALL_CAP_S = { s: 30 * 60, m: 60 * 60, l: 120 * 60, xl: 180 * 60 }
-const PENALTY = { localBlock: 0.35, p1: 0.35, p2: 0.15, rework: 0.5 }
+const PENALTY = { localBlock: 0.35, p0: 0.5, p1: 0.35, p2: 0.15, rework: 0.5 }
 const FAILED_RETURNS = new Set(["bounce", "stop"])
 
 export const cellOf = (r) => `${r.provider}:${r.model}@${r.effort}`
@@ -20,15 +20,23 @@ export const readRows = (stateDir) => {
 		console.error(`worker-draw: could not build ${DB_FILE} from the logs (${e.message})`)
 	}
 	if (!existsSync(path)) return { runs: [], events: [] }
-	const db = new Database(path, { readonly: true })
-	try {
-		db.exec("PRAGMA busy_timeout = 5000")
-		return {
-			runs: db.query("SELECT * FROM runs ORDER BY ts_ms, id").all(),
-			events: db.query("SELECT * FROM branch_events ORDER BY ts_ms, id").all(),
+	const read = (opts) => {
+		const db = opts ? new Database(path, opts) : new Database(path)
+		try {
+			db.exec("PRAGMA busy_timeout = 5000")
+			if (!opts) db.exec("PRAGMA query_only = ON")
+			return {
+				runs: db.query("SELECT * FROM runs ORDER BY ts_ms, id").all(),
+				events: db.query("SELECT * FROM branch_events ORDER BY ts_ms, id").all(),
+			}
+		} finally {
+			db.close()
 		}
-	} finally {
-		db.close()
+	}
+	try {
+		return read({ readonly: true })
+	} catch {
+		return read()
 	}
 }
 
@@ -86,6 +94,7 @@ export const branchScore = (runs, events, now) => {
 	const y =
 		1 -
 		PENALTY.localBlock * (blocks === 1 ? 1 : 0) -
+		PENALTY.p0 * severityCount(findings, "P0") -
 		PENALTY.p1 * severityCount(findings, "P1") -
 		PENALTY.p2 * severityCount(findings, "P2") -
 		PENALTY.rework * (reworks > 0 ? 1 : 0)

@@ -11,9 +11,9 @@ export { branchOutcomes, readRows, rowCost } from "./score.mjs"
 const DAY_MS = 24 * 3600 * 1000
 export const HALF_LIFE_DAYS = 14
 const PRIOR_N = 3
-const THETA_POWER = 1.5
-const COST_POWER = 0.35
-const WALL_POWER = 0.25
+const THETA_POWER = 2
+const COST_POWER = 0.5
+const WALL_POWER = 0.45
 const WALL_REF_S = 600
 export const tierOf = (size) => (size == null ? null : size === "s" || size === "m" ? "small" : "large")
 

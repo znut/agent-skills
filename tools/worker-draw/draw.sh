@@ -82,6 +82,9 @@ for candidate in native gpt agy; do
 done
 [[ "${#cells[@]}" -gt 0 ]] || die "no provider available: $(provider_out_summary)"
 weights="$(provider_draw_weights "${available_providers[@]}")"
+if [[ "${WORKER_DRAW_SYNC_GH:-1}" != 0 ]] && command -v gh >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+	bun "$SCRIPT_DIR/sync-github.mjs" --min-interval 300 --days 7 </dev/null >/dev/null 2>&1 &
+fi
 draw_args=(--class "$task_class" --size "$task_size")
 [[ -z "$exclude" ]] || draw_args+=(--exclude-branch "$exclude")
 AGENT_PROVIDER_WEIGHTS="$weights" model_draw "${draw_args[@]}" "${cells[@]}"

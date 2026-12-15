@@ -47,10 +47,10 @@ describe("draw.sh", () => {
 		const lines = a.stdout.trimEnd().split("\n");
 		expect(lines).toHaveLength(2);
 		expect(lines[0]).toMatch(/^(ant|oai|gem):[^@\s]+@(low|medium|high|xhigh)$/);
-		expect(lines[1]).toMatch(/^why class=backend size=m draw=flat /);
+		expect(lines[1]).toMatch(/^why class=backend size=m tier=small draw=thompson /);
 		expect(bash("draw.sh", e, ["--class", "backend", "--size", "m"]).stdout).toBe(a.stdout);
-		const v2 = bash("draw.sh", { ...e, WORKER_DRAW_V2: "1" }, ["--class", "backend", "--size", "m"]);
-		expect(v2.stdout.split("\n")[1]).toMatch(/^why class=backend size=m tier=small draw=thompson /);
+		const v1 = bash("draw.sh", { ...e, WORKER_DRAW_V2: "0" }, ["--class", "backend", "--size", "m"]);
+		expect(v1.stdout.split("\n")[1]).toMatch(/^why class=backend size=m draw=flat /);
 	});
 
 	test("reads state_dir from agent.env when AGENT_STATE_DIR is unset, and stops naming the file without it", () => {
@@ -343,6 +343,70 @@ describe("bandit.mjs scores", () => {
 		expect(byCell["ant:m@high"].a).toBeCloseTo(3.5, 1);
 		expect(byCell["ant:m@high"].b).toBeCloseTo(3.5, 1);
 		expect(byCell["oai:new@low"]).toEqual({ level: "bucket", count: 0, a: 1.5, b: 1.5, relCost: "1.00", relWall: "1.00" });
+	});
+});
+
+describe("sync-github.mjs", () => {
+	test("parses Codex P0/P1/P2 badges and syncs merged PRs + findings idempotently", async () => {
+		const { parseCodexSeverity, syncGithub } = await import(path.join(here, "sync-github.mjs"));
+		expect(parseCodexSeverity("**![P1 Badge](https://img.shields.io/badge/P1-orange)** Fix bug")).toBe("P1");
+		expect(parseCodexSeverity("**![P2 Badge](https://img.shields.io/badge/P2-yellow)** Edge case")).toBe("P2");
+		expect(parseCodexSeverity("P0 critical data loss")).toBe("P0");
+		expect(parseCodexSeverity("Looks good to me")).toBeNull();
+
+		const state = tmp();
+		const now = Date.now();
+		const mergedPrs = [
+			{ number: 101, merged_at: new Date(now - 60_000).toISOString(), head: { ref: "feat/999-a", sha: "aaa" } },
+			{ number: 102, merged_at: null, head: { ref: "feat/unmerged", sha: "bbb" } },
+		];
+		const codexComments = [
+			{
+				id: 5001,
+				created_at: new Date(now - 30_000).toISOString(),
+				user: { login: "chatgpt-codex-connector[bot]" },
+				pull_request_url: "https://api.github.com/repos/org/repo/pulls/101",
+				original_commit_id: "aaa",
+				body: "**![P2 Badge](x)** Minor bug",
+			},
+			{
+				id: 5002,
+				created_at: new Date(now - 20_000).toISOString(),
+				user: { login: "human" },
+				pull_request_url: "https://api.github.com/repos/org/repo/pulls/101",
+				body: "P1 from human should be ignored",
+			},
+		];
+		const first = syncGithub({
+			stateDir: state,
+			fullRepo: "org/repo",
+			days: 7,
+			now,
+			fetchPrs: () => mergedPrs,
+			fetchComments: () => codexComments,
+		});
+		expect(first).toEqual({ skipped: false, merged: 1, findings: 1 });
+
+		const second = syncGithub({
+			stateDir: state,
+			fullRepo: "org/repo",
+			days: 7,
+			now: now + 1000,
+			fetchPrs: () => mergedPrs,
+			fetchComments: () => codexComments,
+		});
+		expect(second).toEqual({ skipped: false, merged: 0, findings: 0 });
+
+		const throttled = syncGithub({
+			stateDir: state,
+			fullRepo: "org/repo",
+			days: 7,
+			minIntervalSec: 300,
+			now: now + 10_000,
+			fetchPrs: () => { throw new Error("should not fetch while throttled"); },
+			fetchComments: () => [],
+		});
+		expect(throttled).toEqual({ skipped: true, merged: 0, findings: 0 });
 	});
 });
 
