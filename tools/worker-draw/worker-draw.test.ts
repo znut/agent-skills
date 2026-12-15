@@ -93,6 +93,19 @@ describe("draw.sh --providers", () => {
 		expect(noGem.stdout).toMatch(/^(ant|oai):/);
 	});
 
+	test("a no-provider draw with --providers ant does not probe agy", () => {
+		const state = tmp();
+		const shim = tmp();
+		const marker = path.join(shim, "agy-ran");
+		fs.writeFileSync(path.join(shim, "agy"), `#!/usr/bin/env bash\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+		writeStateFile(state, "providers/native-unavailable.stamp", String(nowSec() + 3600));
+		const e = env(state, tmp(), { AGENT_DRAW_SEED: "abc", PATH: `${shim}:${process.env.PATH}` });
+		const r = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "ant"]);
+		expect(r.status).not.toBe(0);
+		expect(r.stderr).toMatch(/^error: no provider available: native back at /);
+		expect(fs.existsSync(marker)).toBe(false);
+	});
+
 	test("gem respects quota groups and cell skips", () => {
 		const state = tmp();
 		const now = nowSec();

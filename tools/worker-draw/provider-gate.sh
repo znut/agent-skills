@@ -136,8 +136,10 @@ provider_time() {
 }
 
 provider_out_summary() {
-	local p at group line="" sep=""
+	local p at group listed line="" sep=""
 	for p in native gpt agy; do
+		case "$p" in native) listed=ant ;; gpt) listed=oai ;; agy) listed=gem ;; esac
+		provider_listed "$listed" || continue
 		at="$(provider_back_at "$p")"
 		if [[ -n "$at" ]]; then
 			line+="$sep$p back at $(provider_time "$at")"
