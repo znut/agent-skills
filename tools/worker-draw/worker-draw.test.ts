@@ -122,6 +122,7 @@ describe("quota recovery", () => {
 			"providers/claude-quota.json",
 			JSON.stringify({ at: now, five_hour: { used_percentage: 25, resets_at: now + 3600 }, seven_day: { used_percentage: 40, resets_at: now + 86400 } }),
 		);
+		seedAgyQuota(state);
 		const e = env(state, tmp(), { AGENT_DRAW_SEED: "abc" });
 		const recovered = bash("draw.sh", e, ["--class", "backend", "--size", "m", "--providers", "ant"]);
 		expect(recovered.status).toBe(0);
