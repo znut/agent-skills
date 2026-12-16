@@ -95,9 +95,12 @@ A choice exists only once it is in the repo or the tracker.
   PR (no stop rule; never take its branch). Post-PR review comments come back
   here so PM guards scope — reject or split follow-ups that widen the PR beyond
   the ticket/brief.
-- Routine PRs open Ready directly from the worker once local checks pass; keep
-  only high-stakes or held/unready PRs **Draft**, and mark them Ready only when
-  the user should review or merge.
+- PRs stay **Draft** by default until PM sanity-checks and marks Ready. On
+  single-app, mechanical, fully settled tickets (`fix/`, `chore/`, `docs/`,
+  `test/`, or tightly bounded follow-ups — never new interactive UI, cross-app,
+  money/auth/schema, control-plane, or `needs-po`), add `auto-ready` (label on
+  tickets, `auto-ready: yes` on briefs) so the worker can open Ready directly
+  once all repo auto-ready checks pass.
 - Before relaying a PR link: sanity-check diff shape against the Goal, confirm
   required checks are green, and verify the PR description leads with a plain
   concrete working example (or screenshot pointer) instead of internal
