@@ -62,7 +62,7 @@ function fixture() {
 	return { root, state, status, logs, config, project, env, run, poll, owner, lines, inbox, gh, calls, close: () => rmSync(root, { recursive: true, force: true }) }
 }
 
-test("one launchd poll sends the merge and main red to the owner, and demo to the product PMs and QA", () => {
+test("one launchd poll sends the merge and main red to the owner, and demo to QA only", () => {
 	const w = fixture()
 	try {
 		const tokenFile = join(w.root, "token")
@@ -120,8 +120,8 @@ test("one launchd poll sends the merge and main red to the owner, and demo to th
 		expect(output.trim()).toBe("2 2")
 		expect(w.calls()).toHaveLength(2)
 		expect(roles.flatMap(role => w.lines(role).match(/^main:red .+$/gm) ?? [])).toEqual(['main:red 3921f8dc4 [tests "FAIL totals"]'])
-		expect(w.lines(OPD)).toBe('main:red 3921f8dc4 [tests "FAIL totals"]\ndeploy:demo ddddddddd live\npr:10 merged 3921f8dc4\nissue:11 human comments ["Hi"]\n')
-		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\ndeploy:demo ddddddddd live\n')
+		expect(w.lines(OPD)).toBe('main:red 3921f8dc4 [tests "FAIL totals"]\npr:10 merged 3921f8dc4\nissue:11 human comments ["Hi"]\n')
+		expect(w.lines(PRODUCT)).toBe('bus:pm-pi-hrm note.md "Question"\n')
 		expect(w.lines(PLATFORM)).toBe("")
 		expect(w.lines(QA)).toBe('bus:pm-pi-hrm note.md "Question"\ndeploy:demo ddddddddd live\n')
 	} finally {
@@ -152,8 +152,7 @@ test("QA sees the tenants in each promotion cycle, including repeated SHAs", () 
 			"release:alpha promoted ddddddddd [arunroj,smilescape]",
 			"release:rc promoted 37a7b4a95",
 		])
-		expect([PRODUCT, OPD].map(w.lines)).toEqual([w.lines(QA), w.lines(QA)])
-		expect(w.lines(PLATFORM)).toBe("")
+		expect([PRODUCT, OPD, PLATFORM].map(w.lines)).toEqual(["", "", ""])
 	} finally {
 		w.close()
 	}
@@ -371,7 +370,7 @@ test("a PR the PM created with bgh goes to that PM before lane subscribers, and 
 	}
 })
 
-test("a promoted release goes to the product PMs and QA, not platform", () => {
+test("a promoted release goes to QA only, not PMs", () => {
 	const w = fixture()
 	try {
 		w.gh("exit 1")
@@ -380,7 +379,7 @@ test("a promoted release goes to the product PMs and QA, not platform", () => {
 		w.poll()
 		expect(w.lines(PLATFORM)).toBe("")
 		expect(w.lines(QA)).toBe("release:alpha promoted 333333333\n")
-		expect(w.lines(OPD)).toBe("release:alpha promoted 333333333\n")
+		expect(w.lines(OPD)).toBe("")
 	} finally {
 		w.close()
 	}
@@ -412,7 +411,7 @@ test("shared-only and accounting PRs reach their owners without broadcasting", (
 	}
 })
 
-test("a Codex approval goes to HRM for a PO-made inventory PR, and platform does not hear its own", () => {
+test("bare Codex approvals stay silent for all PM lanes without polling reactions", () => {
 	const w = fixture()
 	try {
 		const lanes = {
@@ -424,24 +423,19 @@ test("a Codex approval goes to HRM for a PO-made inventory PR, and platform does
 		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes }))
 		for (const role of Object.keys(lanes)) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
 		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
-		w.gh(`
-			case "$*" in
-				*"repos/org/app/pulls/7") echo '{"state":"open","draft":false,"head":{"sha":"${sha("a")}","ref":"feat/inventory"}}' ;;
-				*"repos/org/app/pulls/8") echo '{"state":"open","draft":false,"head":{"sha":"${sha("a")}","ref":"feat/timing"}}' ;;
-				*"repos/org/app/activity?"*) echo '[{"after":"${sha("a")}","timestamp":"2026-12-05T00:00:00Z"}]' ;;
-				*"repos/org/app/issues/"[78]"/reactions?"*) echo '[{"content":"+1","created_at":"2026-12-05T00:05:00Z","user":{"login":"chatgpt-codex-connector[bot]"}}]' ;;
-				*) exit 1 ;;
-			esac`)
+		w.gh("exit 1")
 		w.owner("feat/timing", PLATFORM)
 		for (const [number, branch, lane] of [[7, "feat/inventory", "inventory"], [8, "feat/timing", "hrm"]]) {
 			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({
 				number, branch, state: "OPEN", isDraft: false, headOid: sha("a"), labels: [`lane:${lane}`],
 			}))
+			writeFileSync(join(w.logs, `pr-${number}.log`), jsonl({
+				type: "commented", actor: "chatgpt-codex-connector[bot]",
+				body: `<!-- codex-review-state {"code_review":{"commit_sha":"${sha("a")}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`,
+			}))
 		}
 		w.poll()
-		rmSync(join(w.state, "watch-cursors/codex-poll"))
-		w.poll()
-		expect(Object.keys(lanes).map(w.lines)).toEqual(["", "", "", "pr:7 codex approved aaaaaaaaa\n"])
+		expect(Object.keys(lanes).map(w.lines)).toEqual(["", "", "", ""])
 	} finally {
 		w.close()
 	}

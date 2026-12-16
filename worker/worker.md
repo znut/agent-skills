@@ -56,10 +56,11 @@ watches and resumes you with the result.
 ## Review and delivery
 
 Fetch; if new `origin/<default>` commits touch the same files, merge them and
-rerun the checks. Push. When the repo uses draft-first PRs, open the draft now
-through the repo's gh identity, with `Resolves #N` for each ticket the merge
-closes and each required artifact; a repo that opens ready PRs opens after
-`PASS` instead. Then pause and start one fresh reviewer of the repo's reviewer
+rerun the checks. Push. Open the PR through the repo's gh identity following the
+repo's worker rules (draft-first for PRs requiring review or PM hold; ready
+directly for routine PRs when the repo says so), with `Resolves #N` for each
+ticket the merge closes and each required artifact; a repo that opens ready PRs
+after review opens after `PASS` instead. Then pause and start one fresh reviewer of the repo's reviewer
 type on your worktree, or the panel the repo derives from the diff, started
 concurrently. Each follows `/review-gate` with the reviewed SHA, the base
 SHA, the frozen default-branch SHA (the `origin/<default>` tip you last

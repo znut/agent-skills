@@ -5,7 +5,7 @@ import type { Write } from "../bgh/self-events"
 import { agentStateDir } from "../lib/config.mjs"
 import { writeAtomic } from "../lib/fs-util.mjs"
 import { repoLanes } from "../lib/lanes.mjs"
-import { capSources, ciLine, codexApproval, ghJson, handedOverFailure, timelineLines, workerLines, type CiLogEvent, type Failure, type TimelineEvent } from "./event-lines"
+import { capSources, ciLine, ghJson, handedOverFailure, timelineLines, workerLines, type CiLogEvent, type Failure, type TimelineEvent } from "./event-lines"
 import { rolePattern } from "./read-events.mjs"
 import { type Dispatch, creatorsOf, ownersOf, prOwner, type Owner } from "../../plugins/agent-ui/hooks/owners"
 
@@ -23,8 +23,6 @@ const lanes = (pr: Snapshot) => (pr.labels ?? []).filter(label => label.startsWi
 const sameState = (a: string, b: string) => a === b || (existsSync(a) && existsSync(b) && realpathSync(a) === realpathSync(b))
 // The merge gate writes this on every PR it approves; the merged line follows it.
 const gateApproval = (row: TimelineEvent) => /^Routine PR: CI and PR shape passed/.test(row.body ?? "")
-// The merge gate reads the Codex answer itself, so platform hears only findings.
-const wanted = (role: string, lines: string[]) => role === PLATFORM ? lines.filter(line => !/^pr:\d+ codex approved /.test(line)) : lines
 const isLog = (file: string) => /^(?:ci|(?:pr|issue)-\d+)\.log$/.test(file)
 
 function jsonLines<T>(text: string): T[] {
@@ -170,7 +168,6 @@ function routeCi(
 		} else if (event.type === "main-green" && (!event.event || event.event === "push")) {
 			for (const role of Object.keys(watching)) add(role, line)
 		} else if ((event.type === "deploy-live" && event.target === "demo") || event.type === "release-promoted") {
-			for (const role of Object.keys(watching)) if (role !== PLATFORM) add(role, line)
 			add(QA, line)
 		} else if (event.type !== "deploy-live" && event.outcome !== "published") {
 			add(PLATFORM, line)
@@ -324,21 +321,10 @@ function route(state: string) {
 		const actors = rows.map(row => actorRole(`${kind}:${number}`, row, positions[file]))
 		for (const role of targets) {
 			const visible = rows.filter((row, i) => actors[i] !== role && !gateApproval(row))
-			emit(role, ...wanted(role, timelineLines(kind, number, visible, join(cursors, "codex-" + number), role.startsWith("pm-cc-"))))
+			emit(role, ...timelineLines(kind, number, visible, join(cursors, "codex-" + number), role.startsWith("pm-cc-")))
 		}
 	}
 	writeAtomic(positionPath, JSON.stringify(positions))
-
-	const stamp = join(cursors, "codex-poll")
-	if (Date.now() - Number(read(stamp)) < 60_000) return
-	for (const [number, pr] of prs) {
-		if (pr.state !== "OPEN" || pr.isDraft !== false || !pr.headOid) continue
-		const targets = prRecipients(number, pr)
-		if (!targets.length) continue
-		const lines = codexApproval(number, join(cursors, "codex-" + number))
-		for (const role of targets) emit(role, ...wanted(role, lines))
-	}
-	writeFileSync(stamp, String(Date.now()))
 }
 
 if (import.meta.main) {

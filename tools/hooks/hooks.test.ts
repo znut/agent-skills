@@ -231,7 +231,6 @@ function laneFixture(roles = ["pm-cc-platform"]) {
 		if (r.status !== 0 || r.stderr) throw new Error(r.stderr || String(r.error))
 	}
 	poll()
-	rmSync(join(cursors, "codex-poll"))
 	const lines = (role: string) => {
 		const path = join(w.state, "events", role)
 		return existsSync(path) ? readFileSync(path, "utf8") : ""
@@ -314,39 +313,24 @@ test("the watcher tells the PM of red CI only on a ready PR's live head that no 
 	}
 })
 
-test("the watcher binds a Codex thumbs-up to the live head pushed before it, once, and a reply marks only its head", () => {
+test("the watcher stays silent on Codex state/receipt comments and formats thread reply targets", () => {
 	const w = laneFixture()
 	try {
 		const old = "0123456789".padEnd(40, "0")
-		const head = "abcdef0123".padEnd(40, "0")
 		const cursors = w.cursors
 		writeFileSync(join(w.status, "pr-21.json"), JSON.stringify({ state: "OPEN", labels: ["lane:platform"], isDraft: false, headOid: old }))
-		w.reply("repos/{owner}/{repo}/pulls/21", { state: "open", draft: false, head: { sha: head, ref: "feat/x" } })
-		w.reply("repos/{owner}/{repo}/activity?ref=refs%2Fheads%2Ffeat%2Fx&per_page=100", [
-			{ after: head, timestamp: "2026-12-05T00:00:00Z" }, { after: old, timestamp: "2026-12-04T22:00:00Z" },
-		])
-		const reactions = (login: string, at: string) =>
-			w.reply("repos/{owner}/{repo}/issues/21/reactions?per_page=100", [{ content: "+1", created_at: at, user: { login } }])
-		writeFileSync(join(w.events, "pr-21.log"), JSON.stringify({
-			type: "commented", actor: "chatgpt-codex-connector[bot]", kind: "issue",
-			body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${old}","has_any_findings":true,"has_unresolved_findings":true,"status":"completed"}} -->`,
-		}) + "\n")
-		reactions("chatgpt-codex-connector[bot]", "2026-12-04T23:00:00Z")
+		writeFileSync(join(w.events, "pr-21.log"), [
+			{
+				type: "commented", actor: "chatgpt-codex-connector[bot]", kind: "issue",
+				body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${old}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`,
+			},
+			{
+				type: "commented", actor: "chatgpt-codex-connector[bot]", kind: "review",
+				body: "<!-- codex-review-receipt:v1 -->\n**Reviewed commit:** `0123456789`",
+			},
+		].map(event => JSON.stringify(event)).join("\n") + "\n")
 		expect(w.watch()).toBe("")
-		expect(readFileSync(join(cursors, "codex-21"), "utf8")).toBe(`${old}\n`)
-		reactions("project-codex-helper", "2026-12-05T00:05:00Z")
-		rmSync(join(cursors, "codex-poll"))
-		expect(w.watch()).toBe("")
-		reactions("chatgpt-codex-connector[bot]", "2026-12-05T00:05:00Z")
-		expect(w.watch()).toBe("")
-		rmSync(join(cursors, "codex-poll"))
-		expect(w.watch()).toBe("pr:21 codex approved abcdef012\n")
-		writeFileSync(join(w.events, "pr-21.log"), readFileSync(join(w.events, "pr-21.log"), "utf8") + JSON.stringify({
-			type: "commented", actor: "chatgpt-codex-connector[bot]", kind: "review",
-			body: "<!-- codex-review-receipt:v1 -->\n**Reviewed commit:** `0123456789`",
-		}) + "\n")
-		rmSync(join(cursors, "codex-poll"))
-		expect(w.watch()).toBe("")
+		expect(readFileSync(join(cursors, "codex-21"), "utf8")).toBe(`${old}\n0123456789\n`)
 		appendFileSync(join(w.events, "pr-21.log"), [
 			{ type: "commented", actor: "reviewer", kind: "review-thread", path: "apps/a\nb.ts", line: 1, body: "x" },
 			{ type: "commented", id: 901, actor: "reviewer", kind: "review-thread", path: "a.ts", line: 3, body: "why?" },
@@ -401,7 +385,7 @@ test("CI rotation delivers the unread tail once, and keeps queue events on platf
 	}
 })
 
-test("platform gets release and deploy activity and QA gets demo and promoted releases", () => {
+test("platform gets release failures and QA gets demo and promoted releases", () => {
 	const w = laneFixture(["pm-cc-platform", "pm-cc-product"])
 	try {
 		const log = join(w.events, "ci.log")
@@ -415,11 +399,8 @@ test("platform gets release and deploy activity and QA gets demo and promoted re
 			{ type: "deploy-live", target: "demo", sha: "ad8687405".padEnd(40, "0") },
 		].map(event => JSON.stringify(event)).join("\n") + "\n")
 		expect(w.watch()).toBe([
-			"release:47477810385 published 7044e9ad9 [built: api,web skipped: docs]",
 			'release:47303279593 regression failed ["DIFF orders list: [200]"]',
-			"release:alpha promoted 0fa634055",
 			'release:rc red ["new error fingerprint(s): b44bc381"]',
-			"deploy:demo ad8687405 live",
 		].join("\n") + "\n")
 		expect(w.lines("pm-cc-product")).toBe("")
 		expect(w.lines("pm-cd-qa")).toBe("release:alpha promoted 0fa634055\ndeploy:demo ad8687405 live\n")
@@ -483,8 +464,6 @@ test("worker lines report results, questions, waits, quota, no-start and stalls 
 			"worker:w-quota quota agy",
 			'worker:w-stop stopped exit 1 ["last words"]',
 			"worker:w-stuck stalled 61m",
-			"worker:w-wait waiting run 47461244063",
-			"worker:w-wait-id waiting run 47461244064",
 		])
 		expect(w.watch()).toBe("")
 		w.reply("repos/o/r/actions/runs/47461244063", { status: "completed", conclusion: "success" })

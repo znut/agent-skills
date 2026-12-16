@@ -198,10 +198,7 @@ export function timelineLines(source: string, number: string, events: TimelineEv
 					?? /Reviewed commit:\*\* `([0-9a-f]{7,40})`/.exec(raw)
 				if (answered && codexCursor) markAnswered(codexCursor, answered[1])
 				if (raw.includes("codex-review-receipt")) continue
-				if (raw.includes("codex-review-state")) {
-					if (answered?.[2] === "false") out.push(`${id} codex approved ${sha9(answered[1])}`)
-					continue
-				}
+				if (raw.includes("codex-review-state")) continue
 				if (event.kind === "review-thread") {
 					push(`${id} ${codexFinding(event)}`, [threadTarget(event)])
 					continue
@@ -410,7 +407,7 @@ function completionLines(task: string, record: string, waitFile: string): string
 	const awaited = awaitedRun(result.awaiting)
 	if (awaited) {
 		writeFileSync(waitFile, JSON.stringify(awaited))
-		return [`${id} waiting run ${awaited.run}`, ...ask]
+		return ask
 	}
 	const first = result.awaiting.split("\n")[0] ?? ""
 	return [`${id} waiting${first ? ` ${JSON.stringify([cap(first, REASON_CHARS)])}` : ""}`, ...ask]

@@ -95,8 +95,9 @@ A choice exists only once it is in the repo or the tracker.
   PR (no stop rule; never take its branch). Post-PR review comments come back
   here so PM guards scope — reject or split follow-ups that widen the PR beyond
   the ticket/brief.
-- Keep held/unready PRs **Draft**; mark Ready only when the user should review
-  or merge.
+- Routine PRs open Ready directly from the worker once local checks pass; keep
+  only high-stakes or held/unready PRs **Draft**, and mark them Ready only when
+  the user should review or merge.
 - Before relaying a PR link: sanity-check diff shape against the Goal, confirm
   required checks are green, and verify the PR description leads with a plain
   concrete working example (or screenshot pointer) instead of internal
@@ -113,3 +114,5 @@ A choice exists only once it is in the repo or the tracker.
   another lane's topic here, forward it to that lane's inbox without starting
   work.
 - On wrap: summarize open user-waiting items so they surface first on resume.
+  Start a fresh PM session daily after morning wrap instead of carrying one
+  session past repeated compactions.
