@@ -26,6 +26,10 @@ verdict_dir="$(git rev-parse --path-format=absolute --git-common-dir)/.review-ve
 mkdir -p "$verdict_dir"
 dest="$verdict_dir/${sha}-${base}-${focus}.md"
 [[ ! "$content_file" -ef "$dest" ]] || { echo 'error: content file is already the published verdict' >&2; exit 1; }
+if [[ -f "$dest" && "$(head -n1 "$dest")" == BLOCK && "$(head -n1 "$content_file")" == PASS ]]; then
+	echo "error: this commit already has a BLOCK, which a second review cannot turn into a PASS. Commit a fix and review the new commit; if the BLOCK is wrong, report it: $dest" >&2
+	exit 1
+fi
 staged="$(mktemp "$verdict_dir/.verdict.XXXXXX")"
 trap 'rm -f "$staged"' EXIT
 cat -- "$content_file" > "$staged"

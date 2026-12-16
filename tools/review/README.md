@@ -11,7 +11,7 @@ The other commands print usage when given invalid arguments.
 | `spawn-reviewer` | Request fresh review of a clean, committed tip. Retry exit 75 with the same head and base. With `--sync`, a result where every verdict passes records the branch's review for the model draw, once per head and base. |
 | `review-focuses` | Inspect the review scopes a repository requires. |
 | `wait-verdicts` | Wait for the required verdicts before marking a branch. |
-| `write-verdict` | Publish a verdict file with `PASS` or `BLOCK` on line one and a `Consumers:` section. |
+| `write-verdict` | Publish a verdict file with `PASS` or `BLOCK` on line one and a `Consumers:` section. A `PASS` never replaces a `BLOCK` for the same commit, base and focus. |
 | `review-mark` | Mark a branch after the required verdicts pass. Code review carries across rebases and base merges when the patch matches. |
 | `archive-review-panel` | Preview expired panels and archive them when their reviewers are idle. |
 | `review-claude` | Fall back to native Claude with first-party Max authentication. A fold keeps the original review inputs. |

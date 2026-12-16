@@ -737,6 +737,11 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(review("review-mark", ["feat/focused"]).status).toBe(0);
 		expect(rows(w.state).at(-1)).toMatchObject({ kind: "review", sha: head, rounds: 1, blocks: 0 });
 		expect(fs.readFileSync(path.join(w.repo, ".git/.review-gate/feat__focused"), "utf-8").trim()).toBe(head);
+		fs.writeFileSync(response, "BLOCK\nConsumers:\n- none\n");
+		expect(review("write-verdict", [head, base, "audit", response]).status).toBe(0);
+		fs.writeFileSync(response, "PASS\nConsumers:\n- none\n");
+		expect(review("write-verdict", [head, base, "audit", response]).stderr).toContain("already has a BLOCK");
+		expect(fs.readFileSync(path.join(w.repo, `.git/.review-verdicts/${key}-audit.md`), "utf-8")).toStartWith("BLOCK\n");
 	});
 });
 
