@@ -13,8 +13,7 @@ Copied from a product repo's `scripts/lib/`:
 Logic is as it was, except the env names below, where `state-dir.sh` and
 `stateDirFor` find the state dir (§Env), and the draw in `bandit.mjs` (§Draw).
 
-New: `draw.sh`, `record.sh`, `run-db.mjs`, `score.mjs`, `worker-draw.test.ts`.
-`bandit-v1.mjs` is `bandit.mjs` as it was before the draw below, kept as is. The caller
+New: `draw.sh`, `record.sh`, `run-db.mjs`, `score.mjs`, `sync-github.mjs`, `worker-draw.test.ts`. The caller
 chooses which providers it can run.
 
 ## Config
@@ -63,7 +62,7 @@ is none, and same ts) in the database; it stays in the log, where
 
 ## Draw
 
-`draw.sh` uses `bandit.mjs` (v2) by default (set `WORKER_DRAW_V2=0` or `WORKER_DRAW_V1=1` to fall back to `bandit-v1.mjs` on the JSON logs). `sync-github.mjs` backfills `pr_merged` and `codex_finding` (`P0`/`P1`/`P2`) events from GitHub into `branch_events` (and `model-runs.jsonl`), and `draw.sh` triggers a non-blocking background refresh at most every 5 minutes so routine auto-merged PRs without local reviews score accurately.
+`draw.sh` uses `bandit.mjs` on `worker-draw.db`. `sync-github.mjs` backfills `pr_merged` and `codex_finding` (`P0`/`P1`/`P2`) events from GitHub into `branch_events` (and `model-runs.jsonl`), and `draw.sh` triggers a non-blocking background refresh at most every 5 minutes so routine auto-merged PRs without local reviews score accurately.
 
 `score.mjs` gives each branch one score in [0, 1], or none while it is pending
 or its result says nothing about the cell (a quota hand-off, a provider fault,

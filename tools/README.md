@@ -31,7 +31,6 @@ tools/
                               (d1-lint/README.md)
   launchers/                  worker launchers: spawn-worker, codex/agy/claude-child, model-runs,
                               worktree-create, cleanup-worktrees, heavy-slot (launchers/README.md)
-  worktree-hook/              WorktreeCreate hook: agent worktrees outside the repo
   hooks/                      user hooks and installer
   launchd/*.plist.template    launchd service templates, rendered by install.sh
 ```

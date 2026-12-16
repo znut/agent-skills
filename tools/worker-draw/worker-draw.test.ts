@@ -49,8 +49,6 @@ describe("draw.sh", () => {
 		expect(lines[0]).toMatch(/^(ant|oai|gem):[^@\s]+@(low|medium|high|xhigh)$/);
 		expect(lines[1]).toMatch(/^why class=backend size=m tier=small draw=thompson /);
 		expect(bash("draw.sh", e, ["--class", "backend", "--size", "m"]).stdout).toBe(a.stdout);
-		const v1 = bash("draw.sh", { ...e, WORKER_DRAW_V2: "0" }, ["--class", "backend", "--size", "m"]);
-		expect(v1.stdout.split("\n")[1]).toMatch(/^why class=backend size=m draw=flat /);
 	});
 
 	test("reads state_dir from agent.env when AGENT_STATE_DIR is unset, and stops naming the file without it", () => {

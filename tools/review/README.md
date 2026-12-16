@@ -2,7 +2,7 @@
 
 Run [the launcher installer](../launchers/README.md#install) to put the review
 commands on PATH. The tools use the shared [worker-draw environment](../worker-draw/README.md#env).
-Run `spawn-reviewer --help` or `review-claude --help` for launch syntax.
+Run `spawn-reviewer --help` for launch syntax.
 For a stacked branch, supply its parent as the review base.
 The other commands print usage when given invalid arguments.
 
@@ -13,8 +13,6 @@ The other commands print usage when given invalid arguments.
 | `wait-verdicts` | Wait for the required verdicts before marking a branch. |
 | `write-verdict` | Publish a verdict file with `PASS` or `BLOCK` on line one and a `Consumers:` section. A `PASS` never replaces a `BLOCK` for the same commit, base and focus. |
 | `review-mark` | Mark a branch after the required verdicts pass. Code review carries across rebases and base merges when the patch matches. |
-| `archive-review-panel` | Preview expired panels and archive them when their reviewers are idle. |
-| `review-claude` | Fall back to native Claude with first-party Max authentication. A fold keeps the original review inputs. |
 
 ## Repository inputs
 

@@ -11,7 +11,6 @@ const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "launche
 
 test.each([
 	["bash", "spawn-worker.sh"],
-	["bash", "../review/review-claude.sh"],
 	["bash", "../worker-draw/draw.sh"],
 	["bash", "../worker-draw/record.sh"],
 	[process.execPath, "../hooks/install.ts"],
@@ -743,65 +742,4 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(review("write-verdict", [head, base, "audit", response]).stderr).toContain("already has a BLOCK");
 		expect(fs.readFileSync(path.join(w.repo, `.git/.review-verdicts/${key}-audit.md`), "utf-8")).toStartWith("BLOCK\n");
 	});
-});
-
-test("review-claude gives a restricted reviewer its inputs in a repo without rule files", () => {
-	const w = world();
-	const base = git(w.repo, "rev-parse", "HEAD");
-	const checkout = path.join(w.root, "native");
-	git(w.repo, "worktree", "add", "-b", "feat/native", checkout);
-	fs.writeFileSync(path.join(checkout, "a.txt"), "native change\n");
-	git(checkout, "commit", "-am", "change");
-	const head = git(checkout, "rev-parse", "HEAD");
-	const contract = path.join(w.root, "contract.md");
-	const comm = path.join(w.root, "comm.md");
-	fs.writeFileSync(contract, "Review the committed change.\n");
-	fs.writeFileSync(comm, "Return the verdict.\n");
-	w.fake("claude", `set -euo pipefail
-if [[ "$*" == "auth status --json" ]]; then
-	echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","apiProvider":"firstParty"}'
-	exit
-fi
-run="" prompt="" session="" restricted=""
-while [[ $# -gt 0 ]]; do
-	case "$1" in
-		--add-dir) run="$2"; shift ;;
-		--session-id) session="$2"; shift ;;
-		--restricted) restricted=1 ;;
-		-p) prompt="$2"; shift ;;
-	esac
-	shift
-done
-[[ "$restricted" == 1 && "$run" == "$EXPECTED_REVIEW_ROOT/$session" ]]
-test -s "$run/diff.patch"
-test -s "$run/rules/comm.md"
-mkdir -p "$CLAUDE_CONFIG_DIR/projects/fixture"
-jq -cn --arg session "$session" --arg cwd "$PWD" --arg prompt "$prompt" '
-	{type:"user", sessionId:$session, cwd:$cwd, message:{content:$prompt}},
-	{type:"assistant", sessionId:$session, cwd:$cwd, effort:"high", message:{model:"claude-sonnet-test"}},
-	{type:"agent-setting", sessionId:$session, agentSetting:"codex-reviewer"}
-' > "$CLAUDE_CONFIG_DIR/projects/fixture/$session.jsonl"
-jq -cn --arg session "$session" '{
-	session_id:$session, is_error:false, subtype:"success", modelUsage:{"claude-sonnet-test":{provider:"firstParty"}},
-	result:"PASS", structured_output:{status:"PASS", consumers:[], findings:[], not_built_yet:[]}
-}'`);
-	const bin = path.join(w.root, "bin");
-	expect(w.run("install.sh", [], { env: { BIN_DIR: bin } }).status).toBe(0);
-	const common = path.join(w.repo, ".git");
-	const native = spawnSync(path.join(bin, "review-claude"), [
-		"--focus", "code", "--worktree", checkout, "--base-sha", base, "--rules-sha", base,
-		"--reviewed-sha", head, "--contract-file", contract, "--comm-file", comm,
-	], {
-		cwd: w.repo, encoding: "utf-8",
-		env: {
-			...w.env,
-			CLAUDE_CONFIG_DIR: path.join(w.root, "claude-config"),
-			EXPECTED_REVIEW_ROOT: path.join(common, ".review-claude", head, "code"),
-		},
-	});
-	expect(native.stderr).toBe("");
-	expect(native.status).toBe(0);
-	expect(JSON.parse(native.stdout)).toMatchObject({ status: "PASS", reviewed_sha: head });
-	const verdict = path.join(common, ".review-verdicts", `${head}-${base}-code.md`);
-	expect(fs.readFileSync(verdict, "utf-8")).toMatch(/^PASS\n.*"provider":"anthropic".*"model":"claude-sonnet-test"/);
 });
