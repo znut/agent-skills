@@ -278,7 +278,7 @@ render_brief() {
 	elif [[ -n "$ticket" ]]; then
 		printf 'Read ticket #%s with `gh issue view %s --json title,body,comments`.\n\n' "$ticket" "$ticket"
 	fi
-	printf 'Apply the task Goal and any relevant product or engineering decisions.\n\n'
+	printf 'Apply the task Goal and the repository coding and review guidelines across real callers. Report only real blockers — never speculative races, harmless retry skew, style nits, or defensive bloat.\n\n'
 	printf '## Verdict\n\n'
 	printf 'Write nothing and start your final message with exactly `PASS` or `BLOCK`. Include a line reading exactly `Consumers:` followed by the consumer list. For each BLOCK, give the file and line, the defect and how to verify it. The launcher publishes the verdict as `.review-verdicts/%s-%s.md`.\n' "$key" "$focus"
 }

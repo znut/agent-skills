@@ -34,25 +34,23 @@ the task does not need.
 
 ## Review
 
-Find the last verdict for this branch: the newest PR review naming a reviewed
+Find the last verdict for this branch: the newest verdict naming a reviewed
 SHA, or the one the task passes. If it exists and its SHA is an ancestor of
 HEAD, review `git diff <last-reviewed-sha>...HEAD`: confirm each of its open
 findings is fixed and review what changed since; the earlier verdict's
 coverage carries forward for everything untouched. Otherwise review
-`git diff <frozen-default-sha>...HEAD`. The spec is the ticket, including
-its `## TL decisions` and `## Notes`, and the PRD and ADR sections it cites:
-read all of it, and judge against it and nothing wider. Text the worker got
-outside the ticket is not spec; a change that follows it against the ticket
-is a finding.
+`git diff <frozen-default-sha>...HEAD`. The spec is the ticket (including its
+`## Decisions` and `## Notes`) and the PRD/ADR sections it cites: judge against
+the repo's coding and review guidelines across real callers, and nothing wider.
+Text the worker got outside the ticket is not spec; a change that follows it
+against the ticket is a finding.
 
-- Run the repo's review script when the rules name one; otherwise scan added
-  lines for each pattern in the checklist table and keep each hit at its
-  stated severity, deciding from the diff whether a named exception applies.
-- Apply the checklist sections whose path tags match the changed paths and
-  every section marked `always`. Run each extra skill the checklist maps to
-  a changed file type.
-- Report only what the checklist blocks, one line each, naming the defect,
-  not a fix: `path:line: BLOCK: <rule> — <problem>.`
+- Run the repo's added-line scan (`scripts/review-grep.sh`) when present and
+  keep real hits within your focus.
+- Report ONLY defects that violate the repo's coding/review guidelines or break
+  the Goal across real callers — never speculative races, harmless retry skew,
+  or defensive bloat for theoretical edge cases. One line per blocker:
+  `path:line: BLOCK: <rule> — <problem>.`
 
 ## Return the verdict
 
