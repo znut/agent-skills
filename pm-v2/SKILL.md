@@ -116,6 +116,12 @@ A choice exists only once it is in the repo or the tracker.
 - Role inbox (boot report) only for handoffs between lanes. If the user posts
   another lane's topic here, forward it to that lane's inbox without starting
   work.
-- On wrap: summarize open user-waiting items so they surface first on resume.
-  Start a fresh PM session daily after morning wrap instead of carrying one
-  session past repeated compactions.
+- On wrap: run `node ~/src/agent-skills/tools/pm-wrap-digest.mjs` (reads today's
+  lossless PO↔PM dialogue even across compactions), then overwrite
+  `$AGENT_STATE_DIR/notes/<role>.md` (≤80 lines; auto-loaded by `boot-report.sh`
+  next morning) with four sections:
+  1. `## Settled & rejected (7d)` — `YYYY-MM-DD · topic · decided / rejected why` (prune once >7d or merged into PRD/ADR)
+  2. `## Holds, promises & deadlines`
+  3. `## Waiting on PO`
+  4. `## First thing tomorrow`
+  Then close the session and start fresh next morning.
