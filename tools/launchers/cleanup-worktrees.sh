@@ -12,6 +12,8 @@ With no arguments, preview cleanup using the current remote-tracking refs.
   --help   Print usage.
 
   AGENT_WORKTREES_DIR sets the worktrees directory.
+  AGENT_WORKTREES_EXTRA_DIRS sets optional colon-separated extra worktree roots to sweep.
+  AGENT_WORKTREE_UNSAVED_MAX_AGE_SECONDS sets expiry for unsaved/dirty worktrees (default 604800 = 7d).
   Apply mode locks .cleanup-worktrees.lock in that directory.
   AGENT_STATE_DIR sets the state directory. Patches go in abandoned-patches/.
   AGENT_TOOLS_HOME selects the directory holding agent.env for shared settings.
@@ -44,7 +46,44 @@ WORKTREES_DIR="$(realpath "$WORKTREES_PATH" 2>/dev/null)" || {
 [[ "$WORKTREES_DIR" != / && ! -L "$WORKTREES_DIR" ]] || die "invalid worktrees directory"
 export AGENT_WORKTREES_DIR="$WORKTREES_DIR"
 
+EXTRA_WORKTREE_DIRS=()
+if [ -n "${AGENT_WORKTREES_EXTRA_DIRS:-}" ]; then
+	IFS=':' read -r -a _raw_extra <<<"$AGENT_WORKTREES_EXTRA_DIRS"
+	for _dir in "${_raw_extra[@]}"; do
+		[ -n "$_dir" ] || continue
+		_resolved="$(realpath "$_dir" 2>/dev/null || true)"
+		if [ -n "$_resolved" ] && [ "$_resolved" != / ] && [ -d "$_resolved" ]; then
+			EXTRA_WORKTREE_DIRS+=("$_resolved")
+		fi
+	done
+	unset _raw_extra _dir _resolved
+fi
+
 MIN_AGE_SECONDS=7200
+UNSAVED_MAX_AGE_SECONDS="${AGENT_WORKTREE_UNSAVED_MAX_AGE_SECONDS:-604800}"
+
+is_managed_worktree() {
+	local wt="$1" extra
+	case "$wt" in
+		"$WORKTREES_DIR"/*) return 0 ;;
+	esac
+	for extra in "${EXTRA_WORKTREE_DIRS[@]}"; do
+		case "$wt" in
+			"$extra"/*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+is_extra_worktree() {
+	local wt="$1" extra
+	for extra in "${EXTRA_WORKTREE_DIRS[@]}"; do
+		case "$wt" in
+			"$extra"/*) return 0 ;;
+		esac
+	done
+	return 1
+}
 
 removed_worktrees=0
 deleted_branches=0
@@ -201,11 +240,12 @@ dead_worker_groups() {
 }
 
 classify_worktree() {
-	local wt="$1" lock_reason="$2" status head rule
+	local wt="$1" lock_reason="$2" age status head rule
 
 	[ -z "$lock_reason" ] || { echo "SKIP-LOCKED"; return; }
 	[ -d "$wt" ] || { echo "SKIP-MISSING"; return; }
-	if [ "$(worktree_age_seconds "$wt")" -lt "$MIN_AGE_SECONDS" ]; then
+	age="$(worktree_age_seconds "$wt")"
+	if [ "$age" -lt "$MIN_AGE_SECONDS" ]; then
 		echo "SKIP-YOUNG"
 		return
 	fi
@@ -229,12 +269,46 @@ classify_worktree() {
 	else
 		if [ "$?" -ne 1 ]; then
 			echo SKIP-CHECK-FAILED
+		elif [ "$age" -ge "$UNSAVED_MAX_AGE_SECONDS" ]; then
+			if ! reap_worktree "$wt" "$([ "$APPLY" -eq 1 ] && echo --apply)" "$(dead_worker_groups "$wt")" >&2; then
+				echo SKIP-LIVE
+			else
+				printf 'PATCH-REMOVE-EXPIRED\t%s\n' "$head"
+			fi
 		elif [ -n "$status" ]; then
 			echo SKIP-DIRTY
 		else
 			echo REPORT-UNSAVED
 		fi
 	fi
+}
+
+write_expired_patch() {
+	local wt="$1" branch="$2" head="$3" patch_dir patch tmp base wt_tag
+	patch_dir="$AGENT_STATE_DIR/abandoned-patches"
+	mkdir -p "$patch_dir" || return 1
+	wt_tag="$(basename "$wt")"
+	if is_extra_worktree "$wt"; then
+		wt_tag="$(basename "$(dirname "$wt")")-$wt_tag"
+	fi
+	patch="$patch_dir/$(basename "$ROOT")-${wt_tag}-${head:0:8}.expired.patch"
+	tmp="$(mktemp "$patch_dir/.patch.XXXXXX")" || return 1
+	base="$(git -C "$ROOT" merge-base "${MAIN_REFS[0]}" "$head" 2>/dev/null || true)"
+	if ! (
+		cd "$wt" || exit 1
+		printf '# expired-worktree: %s\n# branch: %s\n# head: %s\n# base: %s\n' "$wt" "$branch" "$head" "${base:-none}" || exit 1
+		if [ -n "$base" ] && [ "$base" != "$head" ]; then
+			printf '\n# === commits (%s..%s) ===\n' "$base" "$head" || exit 1
+			git diff --binary --no-ext-diff --no-textconv "$base" "$head" -- || exit 1
+		fi
+		printf '\n# === working tree vs HEAD ===\n' || exit 1
+		git diff --binary --no-ext-diff --no-textconv "$head" -- || exit 1
+	) >"$tmp"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	mv "$tmp" "$patch" || { rm -f "$tmp"; return 1; }
+	printf '%s' "$patch"
 }
 
 write_worktree_patch() {
@@ -312,6 +386,9 @@ remove_worktree() {
 		git worktree remove --force "$wt"
 	else
 		git worktree remove "$wt"
+	fi
+	if is_extra_worktree "$wt"; then
+		rmdir "$(dirname "$wt")" 2>/dev/null || true
 	fi
 }
 
@@ -445,10 +522,7 @@ main() {
 	load_git_refs
 	worktrees="$(list_worktrees)" || die "cannot list worktrees"
 	while IFS=$'\t' read -r wt branch lock_reason; do
-		case "$wt" in
-			"$WORKTREES_DIR"/*) ;;
-			*) continue ;;
-		esac
+		is_managed_worktree "$wt" || continue
 
 		classification="$(classify_worktree "$wt" "$lock_reason")"
 		IFS=$'\t' read -r class head <<<"$classification"
@@ -457,12 +531,31 @@ main() {
 				printf '%s\t%s\t%sSKIP (%s)\n' "$wt" "$class" "$prefix" "$class"
 				skipped=$((skipped + 1))
 				;;
+			PATCH-REMOVE-EXPIRED)
+				local_patch="$AGENT_STATE_DIR/abandoned-patches/$(basename "$ROOT")-$(basename "$wt")-${head:0:8}.expired.patch"
+				if [ "$APPLY" -eq 0 ]; then
+					printf '%s\t%s\tWOULD-PATCH-REMOVE (%s)\n' "$wt" "$class" "$local_patch"
+					removed_worktrees=$((removed_worktrees + 1))
+				elif patch_path="$(write_expired_patch "$wt" "$branch" "$head")"; then
+					if remove_worktree "$wt" "$head" 1; then
+						printf '%s\t%s\tPATCH-REMOVE (%s)\n' "$wt" "$class" "$patch_path"
+						removed_worktrees=$((removed_worktrees + 1))
+					else
+						printf '%s\t%s\tSKIP (removal refused; patch saved at %s)\n' "$wt" "$class" "$patch_path"
+						skipped=$((skipped + 1))
+					fi
+				else
+					printf '%s\t%s\tSKIP (patch write failed)\n' "$wt" "$class"
+					skipped=$((skipped + 1))
+				fi
+				;;
 			PATCH-REMOVE-*)
 				local_patch="$AGENT_STATE_DIR/abandoned-patches/$(basename "$ROOT")-$(basename "$wt")-${head:0:8}.patch"
 				if [ "$APPLY" -eq 0 ]; then
 					printf '%s\t%s\tWOULD-PATCH-REMOVE (%s)\n' "$wt" "$class" "$local_patch"
 					removed_worktrees=$((removed_worktrees + 1))
-				elif patch_path="$(write_worktree_patch "$wt" "$branch" "$head")"; then
+				elif patch_path="$(write_worktree_patch "$wt" "$branch" "$head")" ||
+					{ [ "$(worktree_age_seconds "$wt")" -ge "$UNSAVED_MAX_AGE_SECONDS" ] && patch_path="$(write_expired_patch "$wt" "$branch" "$head")"; }; then
 					if remove_worktree "$wt" "$head" 1; then
 						printf '%s\t%s\tPATCH-REMOVE (%s)\n' "$wt" "$class" "$patch_path"
 						removed_worktrees=$((removed_worktrees + 1))
@@ -495,7 +588,10 @@ main() {
 	done <<<"$worktrees"
 
 	prune_merged_branches || echo 'cleanup-worktrees: local branch prune skipped (Git check failed)' >&2
-	[ "$APPLY" -eq 0 ] || prune_old_patches
+	if [ "$APPLY" -eq 1 ]; then
+		git -C "$ROOT" worktree prune || true
+		prune_old_patches
+	fi
 
 	echo "summary: ${prefix}removed $removed_worktrees worktrees, ${prefix}deleted $deleted_branches branches, ${prefix}stopped $stopped_orphans orphan processes, skipped $skipped, $need_human need a human"
 }

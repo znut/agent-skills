@@ -128,7 +128,21 @@ reap_worktree() {
 	[ -n "${AGENT_WORKTREES_DIR:-}" ] && root="$(cd "$AGENT_WORKTREES_DIR" 2>/dev/null && pwd -P)" \
 		|| { echo 'reap-worktree: worktrees dir unresolved — nothing stopped' >&2; return 1; }
 	[ -n "$wt" ] && real="$(cd "$wt" 2>/dev/null && pwd -P)" || { printf 'reap-worktree: cannot resolve "%s" — nothing stopped\n' "$wt" >&2; return 1; }
-	[ "$(dirname "$real")" = "$root" ] || { printf 'reap-worktree: %s is not directly under %s — nothing stopped\n' "$real" "$root" >&2; return 1; }
+	local allowed=0 extra extra_real
+	if [ "$(dirname "$real")" = "$root" ]; then
+		allowed=1
+	elif [ -n "${AGENT_WORKTREES_EXTRA_DIRS:-}" ]; then
+		IFS=':' read -r -a _extra_dirs <<<"$AGENT_WORKTREES_EXTRA_DIRS"
+		for extra in "${_extra_dirs[@]}"; do
+			[ -n "$extra" ] || continue
+			extra_real="$(cd "$extra" 2>/dev/null && pwd -P)" || continue
+			case "$real" in
+				"$extra_real"/*) allowed=1; break ;;
+			esac
+		done
+		unset _extra_dirs
+	fi
+	[ "$allowed" -eq 1 ] || { printf 'reap-worktree: %s is not directly under %s — nothing stopped\n' "$real" "$root" >&2; return 1; }
 
 	scan_at="$(date +%s)"
 	found="$(reap_find "$real")" || return 1

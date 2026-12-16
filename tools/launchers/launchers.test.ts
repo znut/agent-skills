@@ -620,6 +620,34 @@ exec "$CLEANUP_TEST_GIT" "$@"`);
 			live.kill();
 		}
 	});
+
+	test("archives and removes unsaved worktrees after 7 days and sweeps extra worktree dirs", () => {
+		const w = world();
+		const expired = worktree(w, "expired-unsaved");
+		commitFile(expired, "old.txt", "forgotten commit\n");
+		const eightDaysAgo = Date.now() / 1000 - 8 * 86400;
+		fs.utimesSync(path.join(expired, ".git"), eightDaysAgo, eightDaysAgo);
+
+		const extraRoot = path.join(w.root, "codex-worktrees");
+		const extraSlot = path.join(extraRoot, "slot-1");
+		const extraWt = path.join(extraSlot, "proj");
+		fs.mkdirSync(extraSlot, { recursive: true });
+		git(w.repo, "worktree", "add", "--detach", extraWt, "HEAD");
+		age(extraWt);
+
+		const applied = w.run("cleanup-worktrees.sh", ["--apply"], {
+			env: { AGENT_WORKTREES_EXTRA_DIRS: extraRoot },
+		});
+		expect(applied.status).toBe(0);
+		expect(applied.stdout).toContain(`${expired}\tPATCH-REMOVE-EXPIRED\tPATCH-REMOVE`);
+		expect(fs.existsSync(expired)).toBe(false);
+		expect(applied.stdout).toContain(`${extraWt}\tREMOVE-ANCESTOR\tREMOVED`);
+		expect(fs.existsSync(extraWt)).toBe(false);
+		expect(fs.existsSync(extraSlot)).toBe(false);
+
+		const patches = fs.readdirSync(path.join(w.state, "abandoned-patches"));
+		expect(patches.some((f) => f.includes("expired-unsaved") && f.endsWith(".expired.patch"))).toBe(true);
+	});
 });
 
 describe("review commands", () => {
