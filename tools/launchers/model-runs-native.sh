@@ -29,29 +29,54 @@ native_record_matches() {
 	[[ -s "$1/prompt" ]] && jq -e --arg agent "$2" '.agent == $agent' "$1/native" >/dev/null 2>&1 && [[ "$(cat)" == "$(cat "$1/prompt")" ]]
 }
 
+native_record_mentions() {
+	local record="$1" agent="$2" text="$3" wt="" branch=""
+	jq -e --arg agent "$agent" '.agent == $agent' "$record/native" >/dev/null 2>&1 || return 1
+	wt="$(jq -r '.worktree // empty' "$record/native" 2>/dev/null || true)"
+	[[ -n "$wt" ]] || wt="$(read_file "$record/cwd")"
+	branch="$(read_file "$record/dispatch-branch")"
+	if [[ -n "$wt" && ( "$text" == *"$wt"* || "$text" == *"${wt/#$HOME/\~}"* ) ]]; then
+		return 0
+	fi
+	[[ -n "$branch" && "$text" == *"$branch"* ]]
+}
+
 native_prompt() {
-	local input="$1" agent cwd policy session record files=""
+	local input="$1" agent cwd policy session record files="" prompt_text="" mention_match=""
 	agent="$(jq -r '.tool_input.subagent_type // empty' <<< "$input")" || return 2
 	[[ "$agent" == worker-* ]] || return 0
 	session="$(jq -r '.session_id // empty' <<< "$input")" || return 2
+	prompt_text="$(jq -r '.tool_input.prompt | strings' <<< "$input" 2>/dev/null || true)"
 
 	if [[ -n "$session" ]]; then
 		for record in "$RUN_RECORD_DIR"/*; do
 			[[ ! -f "$record/done" ]] && native_record_owned "$record" "$session" || continue
 			files+=$'\n'"  $record/prompt"
-			if jq -ej '.tool_input.prompt | strings' <<< "$input" | native_record_matches "$record" "$agent"; then
+			if printf '%s' "$prompt_text" | native_record_matches "$record" "$agent"; then
 				touch "$record/started"
 				return 0
+			fi
+			if [[ -z "$mention_match" && -n "$prompt_text" ]] && native_record_mentions "$record" "$agent" "$prompt_text"; then
+				mention_match="$record"
 			fi
 		done
 	fi
 
 	cwd="$(jq -r '.cwd // empty' <<< "$input")"
-	cwd="$(git -C "${cwd:-$PWD}" rev-parse --show-toplevel 2>/dev/null)" || return 0
+	cwd="$(git -C "${cwd:-$PWD}" rev-parse --show-toplevel 2>/dev/null)" || {
+		[[ -n "$mention_match" ]] && touch "$mention_match/started"
+		return 0
+	}
 	policy="$cwd/.agent/orchestrate.md"
 	# Honor the explicit setting, and recognize the existing launcher contract.
-	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*off([[:space:]]|$)' "$policy" 2>/dev/null && return 0
-	grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*on([[:space:]]|$)|^Dispatch with `spawn-worker([[:space:]]|`)' "$policy" 2>/dev/null || return 0
+	if grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*off([[:space:]]|$)' "$policy" 2>/dev/null; then
+		[[ -n "$mention_match" ]] && touch "$mention_match/started"
+		return 0
+	fi
+	if ! grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*on([[:space:]]|$)|^Dispatch with `spawn-worker([[:space:]]|`)' "$policy" 2>/dev/null; then
+		[[ -n "$mention_match" ]] && touch "$mention_match/started"
+		return 0
+	fi
 
 	if [[ -n "$files" ]]; then
 		printf 'Use the exact text of the launcher prompt file for %s. Open native runs owned by this session:%s\n' "$agent" "$files" >&2
@@ -92,22 +117,29 @@ native_hook() {
 	prompt_json="$(jq -c '.message.content | if type == "string" then . else map(.text? // empty) | join("\n") end' <<< "$first" 2>/dev/null)"
 	prompt="$(jq -r . <<< "$prompt_json")"
 	if [[ "$agent_type" == worker-* && -n "$session" ]]; then
-		for candidate in "$RUN_RECORD_DIR"/*; do
-			[[ "$event" == subagent-start || ! -f "$candidate/done" || "$(read_file "$candidate/agent-id")" == "$agent_id" ]] || continue
-			native_record_owned "$candidate" "$session" || continue
-			jq -ej . <<< "$prompt_json" | native_record_matches "$candidate" "$agent_type" || continue
-			candidate_started="$(read_file "$candidate/start-ms")"
-			timestamp="$(jq -r 'try (.timestamp | capture("^(?<second>[^.Z]+)(?:\\.(?<ms>[0-9]+))?Z$")
-				| ((.second + "Z" | fromdateiso8601) * 1000) + (((.ms // "") + "000")[:3] | tonumber)) // 0' <<< "$first")"
-			[[ ! "$candidate_started" =~ ^[0-9]+$ ]] || (( timestamp >= candidate_started )) || continue
-			record="$candidate"
-			printf '%s\n' "$agent_id" > "$record/agent-id"
-			started="$candidate_started"
-			task="${record##*/}"
-			meta="$(read_file "$record/native")"
-			worktree="$(jq -r '.worktree // empty' <<< "$meta")"
-			[[ -n "$worktree" ]] || worktree="$(native_worktree "$prompt")"
-			break
+		local match_mode
+		for match_mode in exact mention; do
+			for candidate in "$RUN_RECORD_DIR"/*; do
+				[[ "$event" == subagent-start || ! -f "$candidate/done" || "$(read_file "$candidate/agent-id")" == "$agent_id" ]] || continue
+				native_record_owned "$candidate" "$session" || continue
+				if [[ "$match_mode" == exact ]]; then
+					jq -ej . <<< "$prompt_json" | native_record_matches "$candidate" "$agent_type" || continue
+				else
+					native_record_mentions "$candidate" "$agent_type" "$prompt" || continue
+				fi
+				candidate_started="$(read_file "$candidate/start-ms")"
+				timestamp="$(jq -r 'try (.timestamp | capture("^(?<second>[^.Z]+)(?:\\.(?<ms>[0-9]+))?Z$")
+					| ((.second + "Z" | fromdateiso8601) * 1000) + (((.ms // "") + "000")[:3] | tonumber)) // 0' <<< "$first")"
+				[[ ! "$candidate_started" =~ ^[0-9]+$ ]] || (( timestamp >= candidate_started )) || continue
+				record="$candidate"
+				printf '%s\n' "$agent_id" > "$record/agent-id"
+				started="$candidate_started"
+				task="${record##*/}"
+				meta="$(read_file "$record/native")"
+				worktree="$(jq -r '.worktree // empty' <<< "$meta")"
+				[[ -n "$worktree" ]] || worktree="$(native_worktree "$prompt")"
+				break 2
+			done
 		done
 	fi
 	if [[ "$event" == subagent-start ]]; then

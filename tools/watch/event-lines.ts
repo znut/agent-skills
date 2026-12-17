@@ -413,9 +413,8 @@ function completionLines(task: string, record: string, waitFile: string): string
 	return [`${id} waiting${first ? ` ${JSON.stringify([cap(first, REASON_CHARS)])}` : ""}`, ...ask]
 }
 
-function lastActivity(record: string, cwd: string): number {
+function worktreeActivity(cwd: string): number {
 	let latest = 0
-	for (const name of readdirSync(record)) latest = Math.max(latest, mtime(join(record, name)))
 	if (cwd && existsSync(cwd)) {
 		const git = (...args: string[]) =>
 			spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).stdout?.trim() ?? ""
@@ -423,6 +422,12 @@ function lastActivity(record: string, cwd: string): number {
 		const index = git("rev-parse", "--path-format=absolute", "--git-path", "index")
 		if (index) latest = Math.max(latest, mtime(index))
 	}
+	return latest
+}
+
+function lastActivity(record: string, cwd: string): number {
+	let latest = worktreeActivity(cwd)
+	for (const name of readdirSync(record)) latest = Math.max(latest, mtime(join(record, name)))
 	return latest
 }
 
@@ -520,6 +525,8 @@ export function workerLines(
 		const admitted = native ? (existsSync(join(record, "started")) || existsSync(join(record, "launched")) ? 0 : mtime(join(record, "native")))
 			: existsSync(join(record, "start-epoch")) ? 0 : mtime(join(record, "admission"))
 		if (admitted) {
+			const cwd = read(join(record, "cwd")).trim()
+			if (worktreeActivity(cwd) > admitted + 5_000) continue
 			const cursor = join(cursorDir, `worker-nostart-${task}`)
 			if (now - admitted >= NO_START_MS && now - admitted < ABANDONED_MS && read(cursor) !== String(admitted)) {
 				emit(role, `worker:${task} no-start ${Math.floor((now - admitted) / 60_000)}m`)

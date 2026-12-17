@@ -615,6 +615,49 @@ test("native hook matches the exact launcher prompt and writes one linked run wi
 	}
 }, 20_000)
 
+test("native hooks still link record, touch started/done, and log branch when PM adds extra wording to the prompt", async () => {
+	const w = fixture()
+	try {
+		const record = join(w.runtime, "run-records/paraphrased")
+		mkdirSync(record, { recursive: true })
+		const prompt = `Work on #9800, lane hrm. Worktree: ${w.repo}.\n`
+		const editedPrompt = `Work on #9800, lane hrm. Worktree: ${w.repo}. Work only there.\n`
+		writeFileSync(join(record, "native"), JSON.stringify({ agent: "worker-medium", class: "ui", ticket: 9800, worktree: w.repo }))
+		writeFileSync(join(record, "owner-session"), "owner\n")
+		writeFileSync(join(record, "prompt"), prompt)
+		writeFileSync(join(record, "dispatch-branch"), "feat/9800-mock\n")
+		const head = w.git("rev-parse", "HEAD")
+		w.git("checkout", "-b", "feat/9800-mock")
+		writeFileSync(join(record, "start-rev"), `${head} ${head} ${head}\n`)
+
+		const modelRuns = ["bash", join(tools, "launchers/model-runs.sh")]
+		// Without native_prompt_guard, native-prompt touches started via worktree mention
+		const pre = w.run([...modelRuns, "native-prompt"], JSON.stringify({
+			session_id: "owner", tool_input: { subagent_type: "worker-medium", prompt: editedPrompt },
+		}))
+		expect(pre.status).toBe(0)
+		expect(existsSync(join(record, "started"))).toBe(true)
+
+		// subagent-stop still links the record, marks done, and logs the real branch/task/ticket
+		const transcript = join(w.root, "agent-paraphrased.jsonl")
+		writeFileSync(transcript, JSON.stringify({ type: "user", message: { content: [{ type: "text", text: editedPrompt }] } }) + "\n"
+			+ JSON.stringify({ type: "assistant", message: { id: "a1", model: "fixture", usage: { output_tokens: 12 }, content: [
+				{ type: "tool_use", name: "SubagentHandback", input: { message: "```yaml\nstatus: pass\nbranch: feat/9800-mock\n```" } },
+			] } }) + "\n")
+		const stop = JSON.stringify({
+			agent_type: "worker-medium", agent_id: "paraphrased1", agent_transcript_path: transcript,
+			cwd: w.root, session_id: "owner",
+		})
+		expect(w.run([...modelRuns, "subagent-stop"], stop, w.root).status).toBe(0)
+		for (let i = 0; i < 100 && !existsSync(join(record, "done")); i++) await Bun.sleep(25)
+		expect(existsSync(join(record, "done"))).toBe(true)
+		const rows = readFileSync(join(w.state, "model-runs.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line))
+		expect(rows[0]).toMatchObject({ kind: "run", task: "paraphrased", ticket: 9800, branch: "feat/9800-mock", status: "finished" })
+	} finally {
+		rmSync(w.root, { recursive: true, force: true })
+	}
+}, 20_000)
+
 test("SessionEnd marks only the ending session's started native records done and frees their slots", () => {
 	const w = fixture()
 	try {
