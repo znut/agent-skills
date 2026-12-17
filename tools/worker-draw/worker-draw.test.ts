@@ -369,6 +369,30 @@ describe("bandit.mjs scores", () => {
 		expect(byCell["ant:m@high"].b).toBeCloseTo(3.5, 1);
 		expect(byCell["oai:new@low"]).toEqual({ level: "bucket", count: 0, a: 1.5, b: 1.5, relCost: "1.00", relWall: "1.00" });
 	});
+
+	test("penalizes recent wall-time spikes via 3d wall decay and scores unshipped runs after 4h", () => {
+		const state = tmp();
+		const e = env(state, tmp());
+		const agoH = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+		const slow = { provider: "ant", model: "slow", effort: "medium" };
+		const fast = { provider: "oai", model: "fast", effort: "high" };
+		const rows = [
+			{ kind: "run", ts: agoH(24 * 10), role: "worker", ...slow, branch: "old-fast", task_class: "backend", task_size: "m", status: "finished", wall_s: 600, cost_usd: 1 },
+			{ kind: "review", ts: agoH(24 * 10 - 1), branch: "old-fast", blocks: 0 },
+			{ kind: "run", ts: agoH(1), role: "worker", ...slow, branch: "recent-slow-pending", task_class: "backend", task_size: "m", status: "finished", wall_s: 3000, cost_usd: 1 },
+			{ kind: "run", ts: agoH(6), role: "worker", ...slow, branch: "stalled-6h", task_class: "backend", task_size: "m", status: "finished", wall_s: 2400, cost_usd: 1 },
+			{ kind: "run", ts: agoH(2), role: "worker", ...fast, branch: "fast-pass", task_class: "backend", task_size: "m", status: "finished", wall_s: 600, cost_usd: 1 },
+			{ kind: "review", ts: agoH(1), branch: "fast-pass", blocks: 0 },
+		];
+		const append = spawnSync("bun", [path.join(here, "run-db.mjs"), "append"], { env: e, input: rows.map((r) => JSON.stringify(r)).join("\n") });
+		expect(append.status).toBe(0);
+		const r = spawnSync("bun", [path.join(here, "bandit.mjs"), "scores", "--class", "backend", "--size", "m", "ant:slow@medium", "oai:fast@high"], { env: e, encoding: "utf-8" });
+		expect(r.status).toBe(0);
+		const byCell = Object.fromEntries(r.stdout.trim().split("\n").map((line) => line.split("\t")).map(([c, , count, a, b, , relWall]) => [c, { count: Number(count), a: Number(a), b: Number(b), relWall: Number(relWall) }]));
+		expect(byCell["ant:slow@medium"].count).toBe(2);
+		expect(byCell["ant:slow@medium"].relWall).toBeGreaterThanOrEqual(4);
+		expect(byCell["oai:fast@high"].relWall).toBeCloseTo(1, 1);
+	});
 });
 
 describe("sync-github.mjs", () => {

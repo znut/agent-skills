@@ -10,10 +10,11 @@ export { branchOutcomes, readRows, rowCost } from "./score.mjs"
 
 const DAY_MS = 24 * 3600 * 1000
 export const HALF_LIFE_DAYS = 14
+export const WALL_HALF_LIFE_DAYS = 3
 const PRIOR_N = 3
 const THETA_POWER = 2
-const COST_POWER = 0.5
-const WALL_POWER = 0.45
+const COST_POWER = 0.50
+const WALL_POWER = 0.85
 const WALL_REF_S = 600
 export const tierOf = (size) => (size == null ? null : size === "s" || size === "m" ? "small" : "large")
 
@@ -124,19 +125,22 @@ export const cellStats = (cells, outcomes, taskClass, taskSize, now, halfLifeDay
 	const tier = tierOf(taskSize)
 	const levels = levelsFor(taskClass, tier)
 	const weightOf = (o) => (halfLifeDays === Infinity ? 1 : 0.5 ** (Math.max(0, now - o.endMs) / DAY_MS / halfLifeDays))
+	const wallHalfLife = halfLifeDays === Infinity ? Infinity : Math.min(halfLifeDays, WALL_HALF_LIFE_DAYS)
+	const wallWeightOf = (o) => (wallHalfLife === Infinity ? 1 : 0.5 ** (Math.max(0, now - o.endMs) / DAY_MS / wallHalfLife))
 	const stats = new Map(
 		cells.map((cell) => [
 			cell,
 			{ tallies: { pool: emptyTally(), class: emptyTally(), bucket: emptyTally() }, costs: [], walls: [] },
 		]),
 	)
-	const providerCosts = new Map()
+	const allCosts = []
 	for (const o of outcomes) {
-		if (o.y == null || !o.cell || o.endMs > now) continue
-		const w = weightOf(o)
-		const provider = o.first.provider
-		if (o.workerCost > 0) providerCosts.set(provider, [...(providerCosts.get(provider) ?? []), [o.workerCost, w]])
+		if (!o.cell || o.endMs > now) continue
 		const s = stats.get(o.cell)
+		if (s && o.wall > 0 && (o.y != null || o.reason === "pending")) s.walls.push([o.wall, wallWeightOf(o)])
+		if (o.y == null) continue
+		const w = weightOf(o)
+		if (o.workerCost > 0) allCosts.push([o.workerCost, w])
 		if (!s) continue
 		const inClass = taskClass === "all" || o.taskClass === taskClass
 		const inBucket = inClass && tier != null && tierOf(o.taskSize) === tier
@@ -152,13 +156,12 @@ export const cellStats = (cells, outcomes, taskClass, taskSize, now, halfLifeDay
 			t.count++
 		}
 		if (o.workerCost > 0) s.costs.push([o.workerCost, w])
-		if (o.wall > 0) s.walls.push([o.wall, w])
 	}
-	for (const [cell, s] of stats) {
-		const providerCost = weightedMedian(providerCosts.get(parseCell(cell).provider) ?? [])
+	const globalCost = weightedMedian(allCosts)
+	for (const [, s] of stats) {
 		s.cost = weightedMedian(s.costs)
 		s.wall = weightedMedian(s.walls)
-		s.relCost = s.cost && providerCost ? s.cost / providerCost : 1
+		s.relCost = s.cost && globalCost ? s.cost / globalCost : 1
 		s.relWall = s.wall ? s.wall / WALL_REF_S : 1
 		s.level = levels.at(-1)
 		s.leaf = s.tallies[s.level]

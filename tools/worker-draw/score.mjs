@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { DB_FILE, importIfMissing } from "./run-db.mjs"
 
 const HOUR_MS = 3600 * 1000
-const PENDING_MS = 24 * HOUR_MS
+const PENDING_MS = 4 * HOUR_MS
 const MTOK = 1e6
 export const WALL_CAP_S = { s: 30 * 60, m: 60 * 60, l: 120 * 60, xl: 180 * 60 }
 const PENALTY = { localBlock: 0.35, p0: 0.5, p1: 0.35, p2: 0.15, rework: 0.5 }
