@@ -26,6 +26,7 @@ if [[ -L "$bin_dir/codex-watch-lane" && ! -e "$bin_dir/codex-watch-lane" ]]; the
 fi
 ln -sfn "$here/../pane/draw.mjs" "$bin_dir/agent-draw-pane"
 ln -sfn "$here/../pane/runs.mjs" "$bin_dir/agent-runs-pane"
+ln -sfn "$here/../jev-pr-gate/jev-pr-gate.mjs" "$bin_dir/jev-pr-gate"
 
 for skill_dir in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skills" "$HOME/.pi/agent/skill-library"; do
 	for skill in "$skill_dir"/* "$skill_dir"/.[!.]* "$skill_dir"/..?*; do

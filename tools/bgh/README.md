@@ -65,6 +65,15 @@ when it exits non-zero. The clone decides what ready needs, such as a green loca
 gate result for the head and a review verdict naming it; bgh only holds the
 door.
 
+## PO review gate (`jev-pr-gate`)
+
+In repos with `.github/workflows/auto-merge.yml` (or `git config agent.jev-po-gate true`),
+non-draft `bgh pr create` and `bgh pr ready` run `tools/jev-pr-gate/jev-pr-gate.mjs --mode po`
+*before* the PR becomes ready. When Jev (`jev-preview`) flags a new page, big UI mock, or
+product-direction change (or the deterministic fallback triggers when offline/unkeyed), `bgh`
+attaches `needs-po` before GitHub fires `ready_for_review`, preventing a race with `ezopd-gate`.
+Set `BGH_SKIP_JEV_PO=1` to bypass for a single call.
+
 ## Auto-merge
 
 After `pr create` without `--draft`, or `pr ready` without `--undo`, succeeds,
