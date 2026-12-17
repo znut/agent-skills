@@ -82,7 +82,6 @@ PM sessions. It runs the boot report on `/pm-v2 <lane>`, delivers watcher
 [event lines](tools/watch/EVENTS.md) as turns, and keeps the prompt cache warm
 while the lane is idle.
 
-Load [image-peek](plugins/image-peek/README.md) to see the images sessions name drawn in place.
 Run each plugin's tests with `claude plugin test` in addition to the repo's
 `bun test`.
 
