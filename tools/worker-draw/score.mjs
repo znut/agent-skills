@@ -12,7 +12,7 @@ const FAILED_RETURNS = new Set(["bounce", "stop"])
 
 export const cellOf = (r) => `${r.provider}:${r.model}@${r.effort}`
 
-export const readRows = (stateDir) => {
+export const readRows = (stateDir, sinceMs = 0) => {
 	const path = join(stateDir, DB_FILE)
 	try {
 		importIfMissing(stateDir)
@@ -25,6 +25,12 @@ export const readRows = (stateDir) => {
 		try {
 			db.exec("PRAGMA busy_timeout = 5000")
 			if (!opts) db.exec("PRAGMA query_only = ON")
+			if (sinceMs > 0) {
+				return {
+					runs: db.query("SELECT * FROM runs WHERE ts_ms >= ? ORDER BY ts_ms, id").all(sinceMs),
+					events: db.query("SELECT * FROM branch_events WHERE ts_ms >= ? ORDER BY ts_ms, id").all(sinceMs),
+				}
+			}
 			return {
 				runs: db.query("SELECT * FROM runs ORDER BY ts_ms, id").all(),
 				events: db.query("SELECT * FROM branch_events ORDER BY ts_ms, id").all(),
@@ -80,9 +86,15 @@ export const branchScore = (runs, events, now) => {
 	if (workers.some((r) => r.handoff_reason === "quota")) return verdict(null, "quota")
 	if (workers.at(-1).status === "provider_fault") return verdict(null, "provider_fault")
 	if (workers.some((r) => r.question) || returns.some((e) => e.reason === "question")) return verdict(null, "question")
-	const status = real.at(-1).status
+	const last = real.at(-1)
+	const status = last.status
+	const committed = Boolean(last.end_rev && last.start_rev && last.end_rev !== last.start_rev)
 	const settled = review || merged || returns.length || reworks
-	if (!settled && (status == null || status === "running" || status === "finished") && now - endMs < PENDING_MS)
+	if (
+		!settled &&
+		(status == null || status === "running" || status === "finished" || (status === "stopped" && committed)) &&
+		now - endMs < PENDING_MS
+	)
 		return verdict(null, "pending")
 	if (!review && !merged) return verdict(0, "unshipped")
 	if (!real.every((r) => cellOf(r) === cellOf(first))) return verdict(0, "handoff")

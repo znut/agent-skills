@@ -48,11 +48,6 @@ read_registry() {
 	source "$draw_dir/models.sh" && cat "$MODELS_JSON"
 }
 
-append_handoff() {
-	[[ -n "$1" ]] || return 0
-	bash "$draw_dir/record.sh" append --handoffs "$1"
-}
-
 start_revision() {
 	local head remote_rev local_rev
 	read -r head remote_rev local_rev <<< "$(read_file "$1/start-rev")"
@@ -84,7 +79,15 @@ branch_at() {
 
 return_status() {
 	[[ "$1" == worker-* ]] || return 0
-	case "$(awk '/^status:/ { sub(/^status:[[:blank:]]*/, ""); status = $1 } END { print status }' <<< "$2")" in
+	local parsed
+	parsed="$(awk '/^[[:space:]]*(\*\*)?status:(\*\*)?[[:space:]]*/ {
+		line = $0
+		sub(/^[[:space:]]*(\*\*)?status:(\*\*)?[[:space:]]*/, "", line)
+		sub(/^\*\*/, "", line)
+		split(line, a, /[[:space:]*]+/)
+		status = tolower(a[1])
+	} END { print status }' <<< "$2")"
+	case "$parsed" in
 		pass) echo finished ;;
 		blocked)
 			if grep -Eiq '^reason:.*(timed out .*waiting for verdict|review still running, call again)' <<< "$2"; then
@@ -100,19 +103,10 @@ return_status() {
 record_ticket() { read_file "$(run_record_for "${1:-.none}")/ticket"; }
 
 finish_run() {
-	local registry row first
+	local registry row
 	registry="$(read_registry)" || registry='{}'
 	row="$(jq -c --arg c "${1:-}" 'if $c != "" then .branch = $c else . end' | jq -c --argjson reg "$registry" "$FINISH_RUN")" || return 0
 	[[ -z "${1:-}" || -z "${2:-}" ]] || row="$(jq -c --arg c "$1" --arg r "$2" '. + {continues: $c, reason: $r}' <<< "$row")"
-	if [[ "$(jq -r .kind <<< "$row")" == provider_fault ]]; then append "$row"; return; fi
-	if [[ -n "${1:-}" && -n "${2:-}" && "$(jq -r .role <<< "$row")" == worker ]]; then
-		first="$(jq -c --arg b "$1" --arg repo "$(current_repo)" "$IN_REPO"'select(.kind == "run" and .role == "worker" and .branch == $b and in_repo($repo)) | [.provider, .model, .effort]' \
-			"$AGENT_STATE_DIR/model-runs.jsonl" 2>/dev/null | head -n1)"
-		if [[ -n "$first" ]] && ! jq -e --argjson first "$first" '[.provider, .model, .effort] == $first' <<< "$row" > /dev/null; then
-			append_handoff "$row"
-			return 0
-		fi
-	fi
 	append "$row"
 }
 
@@ -134,8 +128,9 @@ codex_usage() {
 			turns: (map(select(.type == "turn.completed")) | length)}
 		+ if $cum == null then {}
 		else ($prev // {input: 0, cached_input: 0, output: 0}) as $p
-			| {tokens_in: ($cum.input - $p.input), tokens_cached: ($cum.cached_input - $p.cached_input),
-				tokens_out: ($cum.output - $p.output)} end' "$out/result.jsonl" 2>/dev/null
+			| {tokens_in: (if $cum.input >= $p.input then $cum.input - $p.input else $cum.input end),
+				tokens_cached: (if $cum.cached_input >= $p.cached_input then $cum.cached_input - $p.cached_input else $cum.cached_input end),
+				tokens_out: (if $cum.output >= $p.output then $cum.output - $p.output else $cum.output end)} end' "$out/result.jsonl" 2>/dev/null
 	[[ -z "$cum" || "$saved" == /dev/null ]] || { mkdir -p "$(dirname "$saved")" && printf '%s\n' "$cum" > "$saved"; }
 }
 
@@ -178,9 +173,10 @@ child_row() {
 			;;
 		*) return 0 ;;
 	esac
-	local agent final status task
+	local agent final status task exit_code
 	agent="$(read_file "$out/agent")"
 	task="$(basename "${cwd:-}")"
+	exit_code="$(read_file "$out/exit-code")"
 	if [[ "$provider" == claude ]]; then final="$(jq -r '.result // empty' "$out/result.json" 2>/dev/null)"; else final="$(read_file "$out/last-message")"; fi
 	status="$(return_status "$agent" "$final")"
 	if [[ "$provider" == antigravity && "$(read_file "$out/fault")" == quota\ * ]]; then status=provider_fault; fi
@@ -188,6 +184,11 @@ child_row() {
 	if [[ "$agent" == worker-* && -n "$cwd" ]]; then
 		end_rev="$(git -C "$cwd" rev-parse --verify HEAD 2>/dev/null || true)"
 		start_rev="$(start_revision "$out" "$end_rev")"
+	fi
+	if [[ "$status" == stopped && "$exit_code" == 0 ]]; then
+		if [[ ( -n "$end_rev" && -n "$start_rev" && "$end_rev" != "$start_rev" ) || "$final" =~ /pull/[0-9]+ ]]; then
+			status=finished
+		fi
 	fi
 	[[ "$status" != blocked ]] || ! open_question "$final" || question=true
 	jq -c --arg start_rev "$start_rev" --arg end_rev "$end_rev" --arg question "$question" \
@@ -208,7 +209,14 @@ child_row() {
 }
 
 branch_ticket() {
-	jq -r --arg b "$1" --arg repo "$(current_repo)" "$IN_REPO"'select(.branch == $b and .ticket != null and in_repo($repo)) | .ticket' "$AGENT_STATE_DIR/model-runs.jsonl" 2>/dev/null | tail -n1
+	local db="$AGENT_STATE_DIR/worker-draw.db" repo
+	repo="$(current_repo)"
+	if [[ -f "$db" ]] && command -v sqlite3 >/dev/null 2>&1; then
+		sqlite3 -cmd ".timeout 2000" "$db" \
+			"SELECT ticket FROM runs WHERE branch = '$(printf '%s' "$1" | sed "s/'/''/g")' AND ticket IS NOT NULL AND ('$repo' = '' OR repo = '' OR repo = '$(printf '%s' "$repo" | sed "s/'/''/g")') ORDER BY id DESC LIMIT 1;" 2>/dev/null
+		return 0
+	fi
+	jq -r --arg b "$1" --arg repo "$repo" "$IN_REPO"'select(.branch == $b and .ticket != null and in_repo($repo)) | .ticket' "$AGENT_STATE_DIR/model-runs.jsonl" 2>/dev/null | tail -n1
 }
 
 manager_row() {
@@ -261,26 +269,6 @@ review_row() {
 	printf '%s %s\n' "$sha" "$base" > "$logged"
 }
 
-exclude_native() {
-	local log revisions
-	jq -en --arg before "${1:-}" '$before | fromdateiso8601' > /dev/null 2>&1 \
-		|| { echo "Usage: model-runs.sh exclude-native <before, e.g. 2026-12-05T06:36:27Z>" >&2; return 2; }
-	for log in model-runs model-runs-handoffs; do
-		[[ -f "$AGENT_STATE_DIR/$log.jsonl" ]] || continue
-		revisions="$(jq -nc --arg before "$1" '
-			[inputs] as $all
-			| [$all[] | select(.kind == "run_revision" and .unscored == true) | [.run_id, .ts]] as $done
-			| $all[]
-			| select((.kind == "run" or .kind == "provider_fault") and .provider == "ant" and .tokens_out_exact == false and (.agent | strings | startswith("worker-"))
-				and (.ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) < ($before | fromdateiso8601)
-				and ([.run_id, .ts] | IN($done[]) | not))
-			| {kind: "run_revision", repo, task, ts, run_id, unscored: true}' "$AGENT_STATE_DIR/$log.jsonl")" || return 1
-		printf '%s: %s rows left out\n' "$log" "$(grep -c . <<< "$revisions")"
-		[[ -n "$revisions" ]] || continue
-		if [[ "$log" == model-runs ]]; then append "$revisions"; else append_handoff "$revisions"; fi
-	done
-}
-
 case "${1:-}" in
 	native-prompt)
 		source "$here/model-runs-native.sh"
@@ -295,10 +283,6 @@ case "${1:-}" in
 		source "$here/model-runs-native.sh"
 		native_session_end "$(cat)"
 		;;
-	exclude-native)
-		exclude_native "${2:-}"
-		exit $?
-		;;
 	child) [[ -d "${2:-}" ]] && child_row "$2" ;;
 	review) [[ -n "${2:-}" && -n "${4:-}" ]] && review_row "$2" "$3" "$4" ;;
 	tl-return)
@@ -306,6 +290,6 @@ case "${1:-}" in
 		else echo "Usage: model-runs.sh tl-return <branch> --reason bounce|stop|question" >&2; fi
 		;;
 	po_rework) if [[ -n "${2:-}" ]]; then manager_row po_rework "$2"; else echo "Usage: model-runs.sh po_rework <branch>" >&2; fi ;;
-	*) echo "Usage: model-runs.sh <child|review|tl-return|po_rework|native-prompt|subagent-start|subagent-stop|session-end|exclude-native> [arguments]" ;;
+	*) echo "Usage: model-runs.sh <child|review|tl-return|po_rework|native-prompt|subagent-start|subagent-stop|session-end> [arguments]" ;;
 esac
 exit 0

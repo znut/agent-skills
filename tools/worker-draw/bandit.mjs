@@ -318,7 +318,7 @@ if (import.meta.main) {
 		process.exit(1)
 	}
 	const now = Date.now()
-	const rows = readRows(stateDir)
+	const rows = readRows(stateDir, mode === "backtest" ? 0 : now - 60 * DAY_MS)
 	const rand = seed ? seededRandom(seed) : Math.random
 	const candidates = drawCandidates(registry, providerWeights, cells.length ? cells : registryCells(registry))
 	const size = taskSize || null

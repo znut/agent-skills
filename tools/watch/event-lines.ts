@@ -394,6 +394,10 @@ function completionLines(task: string, record: string, waitFile: string): string
 	}
 	const result = parseResult(message)
 	const ask = result.questions.length ? [`${id} needs-help ${JSON.stringify(result.questions.map((q) => cap(q, COMMENT_CHARS)))}`] : []
+	if (exit === "0" && !result.status) {
+		const prMatch = /\/pull\/(\d+)/.exec(message)?.[1]
+		if (prMatch) return [`${id} done pr:${prMatch}`, ...ask]
+	}
 	if (exit !== "0" || !["pass", "blocked", "awaiting_external", "review_pending"].includes(result.status ?? "")) {
 		const last = cap(lastLine(message) || lastLine(read(join(record, "stderr.log"))), REASON_CHARS)
 		return [`${id} stopped exit ${exit || "?"}${last ? ` ${JSON.stringify([last])}` : ""}`]
