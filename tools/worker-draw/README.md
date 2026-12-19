@@ -13,7 +13,7 @@ Copied from a product repo's `scripts/lib/`:
 Logic is as it was, except the env names below, where `state-dir.sh` and
 `stateDirFor` find the state dir (§Env), and the draw in `bandit.mjs` (§Draw).
 
-New: `draw.sh`, `record.sh`, `run-db.mjs`, `score.mjs`, `sync-github.mjs`, `worker-draw.test.ts`. The caller
+New: `draw.sh`, `record.sh`, `run-db.mjs`, `score.mjs`, `sync-github.mjs`, `worker-draw.test.ts`, `slot-count.test.ts`. The caller
 chooses which providers it can run.
 
 ## Config
@@ -33,6 +33,10 @@ See [state-dir.sh](state-dir.sh) for derived paths.
 |---|---|
 | `AGENT_DRAW_SEED` | Seed for the draw. |
 | `$AGENT_TOOLS_HOME/worker-caps.json` | Machine-wide limits for active workers. |
+
+## Slots
+
+Reviewers never count; liveness = live pid + start time, or owner session alive + subagent not finished; marker files never decide. See [slot-count.test.ts](slot-count.test.ts).
 
 ## Commands
 

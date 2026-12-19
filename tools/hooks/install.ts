@@ -31,14 +31,13 @@ const claude: Hooks = {
 	],
 	SubagentStart: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh", hooks: [modelRuns("subagent-start")] }],
 	SubagentStop: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh|reviewer", hooks: [modelRuns("subagent-stop")] }],
-	SessionEnd: [{ hooks: [modelRuns("session-end")] }],
 }
 const codexWatchGuard = command("bun --config=/dev/null --no-env-file", "hooks/codex-watch-guard.mjs", "watch-guard", 15)
 const codex: Hooks = {
 	PreToolUse: [{ matcher: "^Bash$", hooks: ["reset-guard", "force-push-guard"].map(bashGuard) }],
 	Stop: [{ hooks: [codexWatchGuard] }],
 }
-const retiredClaudeStopCommands = new Set([bashGuard("watch-guard").command, codexWatchGuard.command])
+const retiredClaudeCommands = new Set([bashGuard("watch-guard").command, codexWatchGuard.command, modelRuns("session-end").command])
 
 function mergeHooks(settings: Settings, additions: Hooks) {
 	const events = settings.hooks ?? {}
@@ -60,17 +59,16 @@ function mergeHooks(settings: Settings, additions: Hooks) {
 function mergeClaude(settings: Settings) {
 	mergeHooks(settings, claude)
 	const hooks = settings.hooks as Hooks
-	if (!Array.isArray(hooks.Stop)) return
-	let removed = false
-	const groups = hooks.Stop.flatMap(group => {
-		const kept = group.hooks.filter(hook => !retiredClaudeStopCommands.has(hook.command))
-		if (kept.length === group.hooks.length) return [group]
-		removed = true
-		return kept.length ? [{ ...group, hooks: kept }] : []
-	})
-	if (removed) {
-		if (groups.length) hooks.Stop = groups
-		else delete hooks.Stop
+	const retired = (group: HookGroup) => group?.hooks?.some(hook => retiredClaudeCommands.has(hook.command))
+	for (const [event, groups] of Object.entries(hooks)) {
+		if (!Array.isArray(groups) || !groups.some(retired)) continue
+		const kept = groups.flatMap(group => {
+			if (!retired(group)) return [group]
+			const commands = group.hooks.filter(hook => !retiredClaudeCommands.has(hook.command))
+			return commands.length ? [{ ...group, hooks: commands }] : []
+		})
+		if (kept.length) hooks[event] = kept
+		else delete hooks[event]
 	}
 }
 

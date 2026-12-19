@@ -120,7 +120,7 @@ native_hook() {
 		local match_mode
 		for match_mode in exact mention; do
 			for candidate in "$RUN_RECORD_DIR"/*; do
-				[[ "$event" == subagent-start || ! -f "$candidate/done" || "$(read_file "$candidate/agent-id")" == "$agent_id" ]] || continue
+				[[ ! -f "$candidate/done" || "$(read_file "$candidate/agent-id")" == "$agent_id" ]] || continue
 				native_record_owned "$candidate" "$session" || continue
 				if [[ "$match_mode" == exact ]]; then
 					jq -ej . <<< "$prompt_json" | native_record_matches "$candidate" "$agent_type" || continue
@@ -145,7 +145,6 @@ native_hook() {
 	if [[ "$event" == subagent-start ]]; then
 		[[ -n "$record" ]] || return 0
 		touch "$record/started"
-		[[ ! -f "$record/done" ]] || { touch -c "$record/native" && rm -f "$record/done"; }
 		return
 	fi
 	hook_cwd="$(jq -r '.cwd // empty' <<< "$input")"
@@ -154,19 +153,6 @@ native_hook() {
 		native_locked "$input"
 	) < /dev/null > /dev/null 2>&1 &
 	disown
-}
-
-native_session_end() {
-	local input="$1" session reason record
-	session="$(jq -r '.session_id // empty' <<< "$input")"
-	reason="$(jq -r '.reason // empty' <<< "$input")"
-	[[ -n "$session" ]] || return 0
-	case "$reason" in prompt_input_exit | other | logout) ;; *) return 0 ;; esac
-	for record in "$RUN_RECORD_DIR"/*; do
-		[[ -f "$record/started" && ! -f "$record/done" ]] || continue
-		native_record_owned "$record" "$session" && touch "$record/done"
-	done
-	return 0
 }
 
 native_row() {

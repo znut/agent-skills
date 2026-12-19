@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-readonly NATIVE_STALE_DAYS=3
-readonly NATIVE_LAUNCH_DAYS=0.0104
 readonly DRAW_LOCK="${AGENT_RUNTIME_DIR:-}/spawn-worker-draw.lock"
 
 load_heavy_slots() {
@@ -77,6 +75,15 @@ owner_session_live() {
 	return 1
 }
 
+# The one liveness rule for a native worker: its owner Claude session runs and Claude Code's own
+# subagent meta does not say finished. Marker files (started, done) never keep it alive.
+native_live() {
+	local session id
+	[[ -f "$1/native" ]] && session="$(cat "$1/owner-session" 2>/dev/null)" && owner_session_live "$session" || return 1
+	id="$(cat "$1/agent-id" 2>/dev/null)" || return 0
+	! jq -e '.finished == true' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$session/subagents/agent-$id.meta.json" > /dev/null 2>&1
+}
+
 is_worker() { [[ "$1" == worker || "$1" == worker-* ]]; }
 
 reap_run_tree() {
@@ -107,21 +114,9 @@ count_workers() {
 	claude_live=0 codex_live=0 antigravity_live=0
 	for d in "$RUN_RECORD_DIR"/* "$RUN_RECORD_DIR"/.external/*; do
 		[[ -d "$d" && ! -f "$d/done" ]] || continue
-		if [[ -f "$d/native" && ! "$d/pid" -nt "$d/native" ]]; then
-			[[ -f "$d/owner-session" ]] || continue
-			if perl -e 'exit !(-M $ARGV[0] >= $ARGV[1])' "$d/native" "$NATIVE_STALE_DAYS"; then
-				touch "$d/done"
-				continue
-			fi
-			if [[ ! -f "$d/started" ]] && perl -e 'exit !(-M $ARGV[0] >= $ARGV[1])' "$d/native" "$NATIVE_LAUNCH_DAYS"; then
-				continue
-			fi
-			owner_session_live "$(<"$d/owner-session")" || continue
-			if [[ "$(cat "$d/native")" == native ]]; then
-				provider=claude
-			else
-				provider="$(jq -r '.provider // "claude"' "$d/native")" || continue
-			fi
+		if [[ -f "$d/native" ]]; then
+			native_live "$d" || continue
+			provider=claude
 		elif [[ -f "$d/pid" && -f "$d/agent" && -f "$d/provider" ]] && is_worker "$(<"$d/agent")"; then
 			provider="$(<"$d/provider")"
 			case "$provider" in claude | openai | codex | antigravity) ;; *) continue ;; esac
@@ -217,7 +212,9 @@ admit_native() {
 }
 
 require_free_record() {
-	if [[ -f "$1/queue-pid" && ! -f "$1/done" ]] && ! process_matches "$1"; then
+	if [[ -f "$1/native" && ! -f "$1/done" ]]; then
+		native_live "$1" || touch "$1/done"
+	elif [[ -f "$1/queue-pid" && ! -f "$1/done" ]] && ! process_matches "$1"; then
 		echo 137 > "$1/exit-code"
 		touch "$1/done"
 	fi

@@ -129,7 +129,7 @@ record_dependencies() {
 		other_ticket="$(cat "$record/ticket" 2>/dev/null || true)"
 		if [[ "${record##*/}" != "$after" ]]; then
 			[[ -n "$ticket" && "$ticket" == "$other_ticket" && ! -f "$record/done" ]] || continue
-			[[ -f "$record/native" ]] || process_matches "$record" || continue
+			native_live "$record" || process_matches "$record" || continue
 		fi
 		if [[ -s "$record/dispatch-ms" ]]; then
 			[[ "$(cat "$record/dispatch-state")" == "$AGENT_STATE_DIR" ]] || continue
