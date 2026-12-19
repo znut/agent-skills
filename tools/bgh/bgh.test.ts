@@ -192,3 +192,8 @@ esac
 		rmSync(jdir, { recursive: true, force: true })
 	}
 })
+
+test("pr close also deletes the branch", () => {
+	expect(run(["pr", "close", "7"]).log[0]).toBe("pr close 7 --delete-branch");
+	expect(run(["pr", "close", "7", "-d"]).log[0]).toBe("pr close 7 -d");
+});

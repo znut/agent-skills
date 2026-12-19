@@ -333,6 +333,10 @@ record_write() {
 }
 
 run_gh() {
+	# Repo auto-delete only fires on merge; closing also deletes the branch.
+	if [ "${1:-} ${2:-}" = 'pr close' ]; then
+		case " $* " in *' --delete-branch '*|*' -d '*) ;; *) set -- "$@" --delete-branch ;; esac
+	fi
 	log=
 	if [ -n "${CLAUDE_CODE_SESSION_ID:-}${PI_SESSION_ID:-}${CODEX_THREAD_ID:-}${BGH_SELF_LOG:-}" ]; then
 		case "${1:-} ${2:-}" in
