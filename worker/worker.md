@@ -69,7 +69,8 @@ fetched), the ticket number, the paths of the worker rules and the
 checklist, and the changed paths. Do not name the model that wrote the
 change.
 
-- `PASS` from every reviewer: stop editing and report.
+- `PASS` from every reviewer: stop editing and report. If you
+  pushed a branch and open no PR, delete it remotely before you return.
 - `BLOCK`: fix only the named defects, smallest edit, no new mechanism;
   rerun the checks, commit, push, and start a
   fresh reviewer with the last reviewed SHA and the open findings; it reviews

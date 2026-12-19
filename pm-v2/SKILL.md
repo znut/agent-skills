@@ -107,6 +107,8 @@ A choice exists only once it is in the repo or the tracker.
   column/flag jargon. Flag unexpected bloat (net `+LOC` on a reuse/cleanup
   task, unrequested tables/columns/pages, or docs repeating code) instead of
   blindly forwarding.
+- Close an unmerged PR with `gh pr close --delete-branch`. Repo auto-delete
+  only fires on merge, so closed PRs leave their branches behind.
 - When the repo's `plan` tracker and automated dispatcher are active, mark
   settled tickets `ready` (with `after` dependencies) instead of hand-polling
   workers; close the PM session when grilling is done.
