@@ -771,3 +771,36 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(fs.readFileSync(path.join(w.repo, `.git/.review-verdicts/${key}-audit.md`), "utf-8")).toStartWith("BLOCK\n");
 	});
 });
+
+test("spawn-worker --continues --reason block flips an open ready PR back to draft", () => {
+	const w = world();
+	w.fake("codex", "exit 1");
+	w.fake("agy", "exit 1");
+	const calls = path.join(w.root, "gh-calls");
+	w.fake("gh", `printf '%s\\n' "$*" >> "${calls}"`);
+	const statusDir = path.join(w.state, "gh-status", "status");
+	fs.mkdirSync(statusDir, { recursive: true });
+	fs.writeFileSync(path.join(statusDir, "pr-42.json"), JSON.stringify({ number: 42, state: "OPEN", isDraft: false, branch: "feat/fix-me" }));
+	fs.writeFileSync(path.join(statusDir, "pr-43.json"), JSON.stringify({ number: 43, state: "OPEN", isDraft: true, branch: "feat/already-draft" }));
+	const prompt1 = path.join(w.root, "p1.md");
+	const wt1 = path.join(`${w.repo}-worktrees`, "fix-me");
+	fs.writeFileSync(prompt1, `Work on #42, lane platform. Worktree ${wt1}, detached at origin/main abc1234; branch feat/fix-me. Follow AGENTS.md.\n`);
+	const r1 = w.run("spawn-worker.sh", [
+		"--task", "fix-me", "--class", "backend", "--size", "s", "--lane", "platform",
+		"--prompt-file", prompt1, "--continues", "feat/fix-me", "--reason", "block",
+	], { env: { AGENT_DRAW_SEED: "x" } });
+	expect(r1.status).toBe(0);
+	expect(r1.stderr).toContain("flipped PR #42 back to Draft (--reason block)");
+	expect(fs.readFileSync(calls, "utf-8").trim()).toBe("pr ready 42 --undo");
+
+	fs.rmSync(calls, { force: true });
+	const prompt2 = path.join(w.root, "p2.md");
+	const wt2 = path.join(`${w.repo}-worktrees`, "already-draft");
+	fs.writeFileSync(prompt2, `Work on #43, lane platform. Worktree ${wt2}, detached at origin/main abc1234; branch feat/already-draft. Follow AGENTS.md.\n`);
+	const r2 = w.run("spawn-worker.sh", [
+		"--task", "already-draft", "--class", "backend", "--size", "s", "--lane", "platform",
+		"--prompt-file", prompt2, "--continues", "feat/already-draft", "--reason", "block",
+	], { env: { AGENT_DRAW_SEED: "x" } });
+	expect(r2.status).toBe(0);
+	expect(fs.existsSync(calls)).toBe(false);
+});

@@ -129,3 +129,27 @@ test("a native record frees for re-dispatch once its owner session ends, without
 	const busy = w.native("running", "owner", "y");
 	expect(w.sh(`require_free_record "$1"`, busy).status).toBe(1);
 });
+
+test("optional per-lane cap blocks only that lane and queues until a same-lane worker finishes", async () => {
+	const w = world();
+	fs.writeFileSync(path.join(w.root, "worker-caps.json"), JSON.stringify({
+		claude: 4, codex: 4, antigravity: 2, total: 6, lanes: { platform: 1 },
+	}));
+	w.session("owner", true);
+	w.meta("owner", "plat", false);
+	w.native("plat-1", "owner", "plat", { lane: "platform\n" });
+	expect(w.sh(`worker_capacity claude owner platform && echo "$busy"`).stdout.trim()).toBe("lane platform 1/1 busy");
+	expect(w.sh(`worker_capacity claude owner opd && echo "$busy"`).stdout.trim()).toBe("");
+
+	w.meta("owner", "plat", true);
+	const out = path.join(w.root, "queued-plat");
+	fs.mkdirSync(out);
+	fs.writeFileSync(path.join(out, "lane"), "platform\n");
+	const script = path.join(w.root, "child.sh");
+	const marker = path.join(w.root, "admitted-plat");
+	fs.writeFileSync(script, `echo "$1" > "${marker}"\n`);
+	const queued = w.sh(`CHILD_OUT="$1"; echo $$ > "$CHILD_OUT/queue-pid"; queued_child_main "$2" claude`, out, script);
+	expect(queued.status).toBe(0);
+	for (let i = 0; i < 100 && !fs.existsSync(marker); i++) await Bun.sleep(20);
+	expect(fs.readFileSync(marker, "utf8")).toBe("_child\n");
+});

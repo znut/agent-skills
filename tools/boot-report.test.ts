@@ -13,7 +13,7 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 		for (const state of [configured, overridden]) {
 			mkdirSync(join(state, "notes"), { recursive: true });
 		}
-		writeFileSync(join(configured, "notes/pm-cc-platform.md"), "Configured handoff\n");
+		writeFileSync(join(configured, "notes/pm-cc-platform.md"), "Configured handoff\n## First thing tomorrow\n- Measure CPU\n");
 		writeFileSync(join(overridden, "notes/pm-cc-platform.md"), "Override handoff\n".repeat(80) + "Hidden line\n");
 		writeFileSync(join(dir, "agent.env"), `# settings\r\nstate_dir=${configured}\r\n`);
 		expect(spawnSync("git", ["init", "-q", checkout]).status).toBe(0);
@@ -60,6 +60,7 @@ esac
 		expect(fromFile.status).toBe(0);
 		expect(fromFile.stdout).toContain(join(import.meta.dir, "watch/README.md"));
 		expect(fromFile.stdout).toContain("Configured handoff");
+		expect(fromFile.stdout).toContain("action:  lead your boot reply with ## First thing tomorrow");
 		expect(fromFile.stdout).toContain("Watched lanes: platform control-plane");
 		expect(fromFile.stdout).toContain("identity: test-bot (via gh)\n");
 		const shim = join(dir, "shim");
@@ -80,10 +81,16 @@ esac
 		expect(fromEnv.status).toBe(0);
 		expect(fromEnv.stdout).toContain("Override handoff");
 		expect(fromEnv.stdout).not.toContain("Hidden line");
+		expect(fromEnv.stdout).not.toContain("action:  lead your boot reply");
 		const open = fromEnv.stdout.split("## Open PRs")[1].split("## Board Ready")[0];
 		expect(open).toContain("#17");
 		expect(open).toContain("#19");
 		expect(open).not.toContain("#18");
+		expect(open).not.toContain("warn:");
+		for (const n of [20, 21, 22]) {
+			writeFileSync(join(status, `pr-${n}.json`), JSON.stringify({ number: n, labels: ["lane:platform"], state: "OPEN", isDraft: true }) + "\n");
+		}
+		expect(run(overridden).stdout).toContain("warn: 3 Draft PRs open — finish, cut scope, or close before opening more");
 		expect(fromEnv.stdout).not.toContain("unrouted comment");
 		const qa = run(overridden, "pm-cd-qa");
 		expect(qa.stdout).toContain("watch-lane pm-cd-qa --mcp-server");

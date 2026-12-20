@@ -178,6 +178,9 @@ elif [ -f "$handoff" ]; then
 	printf 'file:    %s (modified %s)\n' "$handoff" "$(date -r "$handoff" '+%Y-%m-%d %H:%M' 2>/dev/null || stat -c %y "$handoff" 2>/dev/null | cut -c1-16)"
 	head -80 "$handoff"
 	if [ "$(wc -l < "$handoff")" -gt 80 ]; then printf '… (truncated at 80 lines; REWRITE DUE at wrap — state only, at most 80 lines)\n'; fi
+	if grep -qE '^## (First thing tomorrow|Waiting on PO)' "$handoff" 2>/dev/null; then
+		printf 'action:  lead your boot reply with ## First thing tomorrow and ## Waiting on PO above before reactive work\n'
+	fi
 else
 	printf '(none at %s)\n' "$handoff"
 fi
@@ -245,6 +248,8 @@ else
 		if length == 0 then "none"
 		else .[:20][] | "#\(.number) \(.isDraft // false | if . then "[DRAFT] " else "" end)\(.title) [\(.branch)] (\(.updatedAt))"
 		end,
+		([.[] | select(.isDraft == true)] | length) as $drafts |
+		if $drafts >= 3 then "warn: \($drafts) Draft PRs open — finish, cut scope, or close before opening more" else empty end,
 		if $lanes != null then "other open PRs: \(($open | length) - length) (other lanes, omitted)" else empty end'
 fi
 

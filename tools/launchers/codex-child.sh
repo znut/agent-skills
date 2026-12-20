@@ -115,7 +115,7 @@ run() {
 	if is_worker "$agent"; then
 		acquire_draw_lock
 		register_worker_out "$out"
-		worker_capacity codex "$owner"
+		worker_capacity codex "$owner" "$(cat "$out/lane" 2>/dev/null || true)"
 		child_dispatch_admission "$out"
 		if [[ "$busy" == codex* && -n "$no_queue" ]]; then
 			echo "$busy"

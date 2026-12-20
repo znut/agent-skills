@@ -169,8 +169,22 @@ fail_dispatch() {
 	release_draw_lock
 }
 
+flip_ready_pr_to_draft() {
+	[[ "$reason" == block && -n "$continues" && -d "${AGENT_GH_STATUS_DIR:-}/status" ]] || return 0
+	local pr
+	pr="$(jq -rs --arg branch "$continues" '[.[] | select(.state == "OPEN" and .branch == $branch and (.isDraft | not)) | .number][0] // empty' \
+		"$AGENT_GH_STATUS_DIR"/status/pr-*.json 2>/dev/null || true)"
+	[[ -n "$pr" ]] || return 0
+	if gh pr ready "$pr" --undo >/dev/null 2>&1; then
+		echo "flipped PR #$pr back to Draft (--reason block)" >&2
+	else
+		echo "warning: could not flip PR #$pr back to Draft" >&2
+	fi
+}
+
 ensure_worktree() {
 	local role
+	flip_ready_pr_to_draft
 	acquire_draw_lock
 	require_free_record "$out"
 	record_dependencies
@@ -221,7 +235,7 @@ native_line() {
 		if [[ -f "$out/done" || "$(cat "$out/queue-pid")" != "$$" ]]; then
 			die "dispatch '$task' was cancelled"
 		fi
-		worker_capacity claude "$owner"
+		worker_capacity claude "$owner" "$lane"
 		worker_dependency "$out"
 		[[ -n "$busy" ]] || break
 		[[ -n "$queued" ]] || { worker_queued 2> "$out/admission"; cat "$out/admission" >&2; }

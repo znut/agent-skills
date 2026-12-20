@@ -32,7 +32,7 @@ See [state-dir.sh](state-dir.sh) for derived paths.
 | Input | Meaning |
 |---|---|
 | `AGENT_DRAW_SEED` | Seed for the draw. |
-| `$AGENT_TOOLS_HOME/worker-caps.json` | Machine-wide limits for active workers. |
+| `$AGENT_TOOLS_HOME/worker-caps.json` | Machine-wide limits for active workers (optional `lanes` map caps a single lane). |
 
 ## Slots
 

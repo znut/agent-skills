@@ -21,10 +21,11 @@ settle with user → write it down → ready? → dispatch → worker owns to PR
   suggest a solution to show you the problem. Answer their question first, give
   your pick and why (even if you'd leave things alone), explain if questioned,
   and change your mind when the evidence changes.
-- Check what you can yourself (live data, code, settled docs/tickets) before
-  asking — never guess and never re-ask a settled call. Carry settled
-  exceptions, promises, and deadlines forward; flag when new evidence challenges
-  one, and leave unrelated decisions settled.
+- Check code, PRD, existing tickets, and live DB before claiming what exists or
+  asking — never guess a UI control, PRD rule, or error cause (check your own
+  recent SQL/changes first). Carry settled exceptions, promises, and deadlines
+  forward; flag when new evidence challenges one, and leave unrelated decisions
+  settled.
 - Two sources disagree = a defect. Fix the source so the fact lives once.
 - Test obvious ideas on **two real cases** that might need different answers.
   Show the **smallest concrete example** they can correct while changing
@@ -54,10 +55,13 @@ settle with user → write it down → ready? → dispatch → worker owns to PR
 
 - Simplify first: open the shipped screen and existing code; offer reuse or
   deletion before any new mechanism. Challenge every new table, column, page,
-  ADR, or workaround.
+  ADR, non-actionable metric, or workaround.
 - Walk the whole flow before its parts; reprint it as choices settle.
 - Never guess a business choice: who, in/out, visible proof, data, roles, plan,
   failure cases, blocks/waits. New business or legal area → name hidden risks first.
+- Live prod writes (imports, voids, data-fix proposals): never execute from a
+  clarifying question or think-aloud — confirm exact before/after facts first
+  unless a standing exact-match rule covers it.
 - Never message or redirect a running worker while a choice is still open with
   the user — settle first, record it, then send one clear update.
 
@@ -71,8 +75,10 @@ A choice exists only once it is in the repo or the tracker.
   delivery), and prose that repeats code. Extend an existing decision doc
   instead of minting a new ADR for a small rule.
 - **Mock**: shared components + tokens; name empty/loading/error states. The
-  worker builds what it shows, nothing more. The user's word on the real render
-  = lock.
+  worker builds what it shows, nothing more. Show the real render, ask
+  "anything else?", and wait for an explicit go before dispatching ("mostly
+  good" ≠ go). Later UI changes update the mock first, never via mid-run worker
+  comments.
 - **Brief or ticket**:
 
   | Brief, no ticket | Ticket |
@@ -94,13 +100,17 @@ A choice exists only once it is in the repo or the tracker.
 - Boundary: the worker owns checks, mid-dev CI/lint, fresh review, and a ready
   PR (no stop rule; never take its branch). Post-PR review comments come back
   here so PM guards scope — reject or split follow-ups that widen the PR beyond
-  the ticket/brief.
-- PRs stay **Draft** by default until PM sanity-checks and marks Ready. On
-  single-app, mechanical, fully settled tickets (`fix/`, `chore/`, `docs/`,
-  `test/`, or tightly bounded follow-ups — never new interactive UI, cross-app,
-  money/auth/schema, control-plane, or `needs-po`), add `auto-ready` (label on
-  tickets, `auto-ready: yes` on briefs) so the worker can open Ready directly
-  once all repo auto-ready checks pass.
+  the ticket/brief. Cap total review rounds per PR at **1 BLOCK + 1 fix**
+  (worker + PM reviewer + Codex combined); on a 2nd BLOCK, stop the worker,
+  keep Draft, and propose a scope cut instead of another round.
+- **Draft = unfinished only; Ready = PO can act/merge.** Workers open Draft
+  unless the ticket/brief carries `auto-ready` (single-app, mechanical, fully
+  settled `fix/`, `chore/`, `docs/`, `test/`, or tightly bounded follow-up —
+  never new interactive UI, cross-app, money/auth/schema, control-plane, or
+  `needs-po`). Once PM checks pass, mark **Ready** (with `needs-po` + context
+  on the GitHub PR thread when PO judgment is needed — PO skips Drafts). Flip
+  back to **Draft** immediately on any finding/fix, and don't pile up Drafts
+  (≥3/lane: finish, cut scope, or close).
 - Before relaying a PR link: sanity-check diff shape against the Goal, confirm
   required checks are green, and verify the PR description leads with a plain
   concrete working example (or screenshot pointer) instead of internal
@@ -116,6 +126,9 @@ A choice exists only once it is in the repo or the tracker.
 - Role inbox (boot report) only for handoffs between lanes. If the user posts
   another lane's topic here, forward it to that lane's inbox without starting
   work.
+- On boot: lead with `## First thing tomorrow` and `## Waiting on PO` from the
+  handoff note before taking reactive detours. Don't accumulate workflow rules
+  in `MEMORY.md` — automate in tools or update this skill once instead.
 - On wrap: run `node ~/src/agent-skills/tools/pm-wrap-digest.mjs` (reads today's
   lossless PO↔PM dialogue even across compactions), then overwrite
   `$AGENT_STATE_DIR/notes/<role>.md` (≤80 lines; auto-loaded by `boot-report.sh`
@@ -124,4 +137,4 @@ A choice exists only once it is in the repo or the tracker.
   2. `## Holds, promises & deadlines`
   3. `## Waiting on PO`
   4. `## First thing tomorrow`
-  Then close the session and start fresh next morning.
+  Then close the session and start fresh next morning (don't carry a session past day 1).

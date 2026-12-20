@@ -237,6 +237,7 @@ function releaseLine(event: CiLogEvent): string {
 }
 
 const RELEASE_TYPES = new Set(["release-run", "release-promoted", "release-red", "deploy-live"])
+const SKIP_CI = new Set(["host-strain", "ci-queued"])
 
 export function ciLine(event: CiLogEvent, jobs: Map<number, Failure>) {
 	const sha = event.sha ? ` ${sha9(event.sha)}` : ` run ${event.run ?? "?"}`
@@ -252,7 +253,7 @@ export function ciLine(event: CiLogEvent, jobs: Map<number, Failure>) {
 		line = `main:red${sha}${job?.detail || (event.workflow ? ` [${quote(event.workflow)}]` : "")}`
 	} else if (event.type === "main-green") line = `main:green${sha}`
 	else if (RELEASE_TYPES.has(event.type ?? "")) line = releaseLine(event)
-	else if (event.type && event.type !== "host-strain") line = `ci:${event.type} ${event.branch ?? "?"} run ${event.run ?? "?"}`
+	else if (event.type && !SKIP_CI.has(event.type)) line = `ci:${event.type} ${event.branch ?? "?"} run ${event.run ?? "?"}`
 	return { line, failure, infrastructure }
 }
 

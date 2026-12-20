@@ -534,3 +534,20 @@ test("a review GraphQL and REST both report is one line, whatever the bot login 
 		w.close()
 	}
 })
+
+test("ci-queued and host-strain stay silent while ci-slow still reaches platform", () => {
+	const w = fixture()
+	try {
+		w.poll()
+		writeFileSync(join(w.logs, "ci.log"), jsonl(
+			{ type: "ci-queued", branch: "feat/other", run: 101 },
+			{ type: "host-strain", branch: "main", run: 102 },
+			{ type: "ci-slow", branch: "main", run: 103 },
+		))
+		w.poll()
+		expect(w.lines(PLATFORM)).toBe("ci:ci-slow main run 103\n")
+		expect([PRODUCT, OPD, QA].map(w.lines)).toEqual(["", "", ""])
+	} finally {
+		w.close()
+	}
+})

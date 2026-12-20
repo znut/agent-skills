@@ -30,6 +30,13 @@ load_worker_caps() {
 	done
 }
 
+load_lane_cap() {
+	local file="${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/worker-caps.json" lane="${1:-}"
+	lane_cap=""
+	[[ -n "$lane" && -f "$file" ]] || return 0
+	lane_cap="$(jq -er --arg l "$lane" '.lanes[$l] // empty | select(type == "number" and . >= 0 and . == floor)' "$file" 2>/dev/null || true)"
+}
+
 acquire_draw_lock() {
 	local waited=0 holder start
 	mkdir -p "$(dirname "$DRAW_LOCK")"
@@ -110,8 +117,8 @@ register_worker_out() {
 }
 
 count_workers() {
-	local d provider record counted=()
-	claude_live=0 codex_live=0 antigravity_live=0
+	local target_lane="${1:-}" d provider wlane record counted=()
+	claude_live=0 codex_live=0 antigravity_live=0 lane_live=0
 	for d in "$RUN_RECORD_DIR"/* "$RUN_RECORD_DIR"/.external/*; do
 		[[ -d "$d" && ! -f "$d/done" ]] || continue
 		if [[ -f "$d/native" ]]; then
@@ -138,13 +145,22 @@ count_workers() {
 			openai | codex) codex_live=$((codex_live + 1)) ;;
 			antigravity) antigravity_live=$((antigravity_live + 1)) ;;
 		esac
+		if [[ -n "$target_lane" ]]; then
+			wlane="$(cat "$d/lane" 2>/dev/null || true)"
+			if [[ -z "$wlane" && -f "$d/native" ]]; then
+				wlane="$(jq -r '.lane // empty' "$d/native" 2>/dev/null || true)"
+			fi
+			[[ "$wlane" != "$target_lane" ]] || lane_live=$((lane_live + 1))
+		fi
 	done
 	total_live=$((claude_live + codex_live + antigravity_live))
 }
 
 worker_capacity() {
+	local target_lane="${3:-}"
 	load_worker_caps || return 1
-	count_workers
+	load_lane_cap "$target_lane"
+	count_workers "$target_lane"
 	case "$1" in
 		claude) provider_live=$claude_live provider_cap=$CLAUDE_CAP ;;
 		codex) provider_live=$codex_live provider_cap=$CODEX_CAP ;;
@@ -155,6 +171,8 @@ worker_capacity() {
 		busy="total $total_live/$TOTAL_CAP busy (machine-wide)"
 	elif (( provider_live >= provider_cap )); then
 		busy="$1 $provider_live/$provider_cap busy (machine-wide)"
+	elif [[ -n "$lane_cap" ]] && (( lane_live >= lane_cap )); then
+		busy="lane $target_lane $lane_live/$lane_cap busy"
 	fi
 }
 
@@ -293,7 +311,7 @@ queued_child_main() {
 			release_draw_lock
 			return
 		fi
-		worker_capacity "$2" "$CHILD_OWNER" 2>> "$CHILD_OUT/admission" || {
+		worker_capacity "$2" "$CHILD_OWNER" "$(cat "$CHILD_OUT/lane" 2>/dev/null || true)" 2>> "$CHILD_OUT/admission" || {
 			echo 1 > "$CHILD_OUT/exit-code"
 			touch "$CHILD_OUT/done"
 			release_draw_lock

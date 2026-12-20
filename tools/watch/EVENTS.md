@@ -38,7 +38,7 @@ Each line has the form `<source>:<id> <event> [details]`.
 | `release:alpha promoted 37a7b4a95 [smilescape]` | A SHA newly deployed to the listed tenants pinned to that channel. Each poll groups tenants promoted to the same SHA. Gate promotions omit the tenant list. Reaches QA only |
 | `release:rc red ["reason"]` | The gate channel's newest verdict turned red, with its first reason |
 | `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. Only demo deploys are delivered, to QA only |
-| `ci:<type> <branch> run 47368239901` | Platform-lane CI log events |
+| `ci:<type> <branch> run 47368239901` | Platform-lane CI log events (`ci-queued` and `host-strain` omitted) |
 | `bus:pm-cc-product 20261205-x.md "subject"` | Inbox note from the sender in `from:`; only the addressed role receives it |
 | `keep-warm 2/8: just end turn` | Cache refresh while idle |
 
