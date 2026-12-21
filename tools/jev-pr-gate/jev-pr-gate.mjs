@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -158,8 +159,26 @@ export async function callJev({ baseUrl, apiKey, model, state, questions, timeou
 	return { data, ms }
 }
 
+function auditLogPath(env) {
+	return env.JEV_LOG_FILE !== undefined ? env.JEV_LOG_FILE : join(agentToolsHome(env), "var/jev-pr-gate.jsonl")
+}
+
+// Scores vary between calls, so the first answer for the same diff stands.
+function firstReview(key, env) {
+	const logPath = auditLogPath(env)
+	if (!logPath || !existsSync(logPath)) return null
+	const line = readFileSync(logPath, "utf8")
+		.split("\n")
+		.find((l) => l.includes(key))
+	try {
+		return line ? JSON.parse(line) : null
+	} catch {
+		return null
+	}
+}
+
 function appendAuditLog(record, env = process.env) {
-	const logPath = env.JEV_LOG_FILE !== undefined ? env.JEV_LOG_FILE : join(agentToolsHome(env), "var/jev-pr-gate.jsonl")
+	const logPath = auditLogPath(env)
 	if (!logPath) return
 	try {
 		mkdirSync(dirname(logPath), { recursive: true })
@@ -256,6 +275,10 @@ export async function evaluateReview(payload, opts = {}) {
 		diff_excerpt: payload.diffExcerpt ? String(payload.diffExcerpt).slice(0, 3000) : undefined,
 	}
 
+	const key = createHash("sha256").update(JSON.stringify([state, REVIEW_QUESTIONS, REVIEW_THRESHOLD])).digest("hex")
+	const first = firstReview(key, env)
+	if (first) return first
+
 	try {
 		const { data, ms } = await callJev({
 			baseUrl,
@@ -278,7 +301,7 @@ export async function evaluateReview(payload, opts = {}) {
 			ms,
 			usage: data.usage ?? null,
 		}
-		appendAuditLog({ ...result, repo: payload.repo, title: state.title }, env)
+		appendAuditLog({ key, ...result, repo: payload.repo, title: state.title }, env)
 		return result
 	} catch (err) {
 		const result = {

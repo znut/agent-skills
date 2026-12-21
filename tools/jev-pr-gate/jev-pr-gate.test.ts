@@ -161,3 +161,14 @@ test("CLI exit codes: 10 on hold, 0 on pass, 2 on review unavailable", () => {
 	})
 	expect(r3.status).toBe(2)
 })
+
+test("evaluateReview keeps the first answer for the same diff", async () => {
+	const env = { JEV_API_KEY: "k", JEV_LOG_FILE: join(dir, "review.jsonl") }
+	const scores = [0.8, 0.75, 0.7]
+	const fetchImpl = (async () => Response.json({ answers: { code_risk: { noul: scores.shift() } } })) as unknown as typeof fetch
+	const review = (diffExcerpt: string) => evaluateReview({ commits: "fix", files: [], diffExcerpt }, { env, fetchImpl })
+	expect((await review("+a")).needsReview).toBe(true)
+	expect((await review("+a")).needsReview).toBe(true)
+	expect((await review("+b")).needsReview).toBe(false)
+	expect(scores).toEqual([0.7])
+})
