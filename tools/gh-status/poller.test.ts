@@ -173,9 +173,9 @@ describe("ciTransitions", () => {
 		expect(ciTransitions([green, ...runs], NOW, "main", first.fired, null, calm, first.red).events.map(e => e.type)).toEqual(["main-green"])
 	})
 
-	it("ci-slow counts from run_started_at", () => {
-		expect(types([run(1, "in_progress", 30, { run_started_at: ago(5) })]).events).toEqual([])
-		expect(types([run(1, "in_progress", 30, { run_started_at: ago(12) })]).events.map((e) => e.type)).toEqual(["ci-slow"])
+	it("ci-slow counts from the job start, not the time in the queue", () => {
+		expect(types([run(1, "in_progress", 30, { updated_at: ago(5) })]).events).toEqual([])
+		expect(types([run(1, "in_progress", 30, { updated_at: ago(12) })]).events.map((e) => e.type)).toEqual(["ci-slow"])
 	})
 
 	it("no memory reading skips the memory check and never throws", () => {

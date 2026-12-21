@@ -160,7 +160,7 @@ type PollState = {
 } & Record<string, unknown>
 
 export type CiType = "main-red" | "main-green" | "ci-queued" | "ci-slow" | "host-strain"
-export type CiRun = { id: number; head_branch: string; head_sha?: string; name: string | null; event?: string; status: string; conclusion: string | null; created_at: string; run_started_at?: string | null }
+export type CiRun = { id: number; head_branch: string; head_sha?: string; name: string | null; event?: string; status: string; conclusion: string | null; created_at: string; updated_at?: string }
 export type CiEvent = { at: string; type: CiType; run: number; branch: string; workflow: string; event?: string; sha?: string; minutes?: number; detail?: string }
 export type HostSample = { load: number; freeGb: number }
 
@@ -221,7 +221,8 @@ export function ciTransitions(
 		}
 		if (r.status === "in_progress") {
 			running ??= r
-			const minutes = Math.floor((now - Date.parse(r.run_started_at ?? r.created_at)) / 60_000)
+			// run_started_at is when the run was queued; updated_at moves when a job starts.
+			const minutes = Math.floor((now - Date.parse(r.updated_at ?? r.created_at)) / 60_000)
 			if (minutes > CI_SLOW_MIN) fire("ci-slow", r, { minutes })
 		}
 	}
