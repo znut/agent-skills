@@ -16,12 +16,13 @@ uses its own agent file format.
 | `pm-v2` | Settle product choices, prepare a ticket, and dispatch a worker. |
 | [Worker procedure](worker/worker.md) | Own one task through checks, review, and delivery. |
 | `review-gate` | Review the committed diff and return PASS, BLOCK, or ERROR. |
+| `ui-visual-check` | Inspect rendered UI screenshots for alignment, heights, clipping, overflow, and reference match before committing. |
 | `upload-screenshot` | Upload synthetic UI screenshots to R2 and print Markdown for the PR body. |
 
 ## Install
 
-Clone this repo. Link `pm-v2/`, `review-gate/`, and `upload-screenshot/` into
-the skill folder for the harness you use:
+Clone this repo. Link `pm-v2/`, `review-gate/`, `ui-visual-check/`, and
+`upload-screenshot/` into the skill folder for the harness you use:
 
 - Claude Code: `~/.claude/skills/`
 - Codex: `~/.codex/skills/`

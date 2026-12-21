@@ -804,3 +804,74 @@ test("spawn-worker --continues --reason block flips an open ready PR back to dra
 	expect(r2.status).toBe(0);
 	expect(fs.existsSync(calls)).toBe(false);
 });
+
+test("spawn-worker parses punctuated branches, fails fast when missing, and writes dispatch.log", () => {
+	const w = world();
+	w.fake("codex", "exit 1");
+	w.fake("agy", "exit 1");
+	const wt = path.join(`${w.repo}-worktrees`, "comma-br");
+	const pComma = path.join(w.root, "p-comma.md");
+	fs.writeFileSync(pComma, `Work on #10906, lane hrm. Worktree ${wt}, detached at origin/main abc1234; branch feat/10906-comma, follow AGENTS.md.\n`);
+	const r = w.run("spawn-worker.sh", [
+		"--task", "comma-br", "--class", "backend", "--size", "s", "--lane", "hrm", "--prompt-file", pComma,
+	], { env: { AGENT_DRAW_SEED: "x" } });
+	expect(r.status).toBe(0);
+	const rec = path.join(w.runtime, "run-records", "comma-br");
+	expect(fs.readFileSync(path.join(rec, "dispatch-branch"), "utf-8").trim()).toBe("feat/10906-comma");
+	const logRow = JSON.parse(fs.readFileSync(path.join(rec, "dispatch.log"), "utf-8").trim().split("\n")[0]!);
+	expect(logRow).toMatchObject({ action: "dispatch", task: "comma-br", ticket: "10906", branch: "feat/10906-comma", lane: "hrm" });
+
+	const pMissing = path.join(w.root, "p-missing.md");
+	const wt2 = path.join(`${w.repo}-worktrees`, "no-br");
+	fs.writeFileSync(pMissing, `Work on #10907, lane hrm. Worktree ${wt2}, detached at origin/main abc1234. Follow AGENTS.md.\n`);
+	const bad = w.run("spawn-worker.sh", [
+		"--task", "no-br", "--class", "backend", "--size", "s", "--lane", "hrm", "--prompt-file", pMissing,
+	], { env: { AGENT_DRAW_SEED: "x" } });
+	expect(bad.status).toBe(1);
+	expect(bad.stderr).toContain("CONTRACT_BRANCH_REQUIRED");
+});
+
+test("codex-child resume preserves original prompt-file and stop kills grandchildren in process group", async () => {
+	const w = world();
+	const out = path.join(w.runtime, "run-records", "pg-kill");
+	const origPrompt = path.join(w.root, "orig.md");
+	const resumePrompt = path.join(w.root, "resume.md");
+	const grandPidFile = path.join(w.root, "grandchild.pid");
+	fs.writeFileSync(origPrompt, "Work on #99, lane platform. Original contract.\n");
+	fs.writeFileSync(resumePrompt, "Fix one bug.\n");
+	w.fake("codex", `case "$*" in
+		"exec resume --help") exit 0 ;;
+		"login status") exit 0 ;;
+		*"mcp list --json"*) echo '[]'; exit 0 ;;
+		*)
+			if [ -n "\${SPAWN_GRANDCHILD:-}" ]; then
+				sh -c 'sleep 60 & echo $! > "${grandPidFile}"; wait' &
+				wait
+			fi
+			echo '{"type":"thread.started","thread_id":"thr-1"}'
+			echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+			exit 0 ;;
+	esac`);
+	const r1 = w.run("codex-child.sh", [
+		"run", "--model", oaiModel, "--agent", "worker-low", "--effort", "low",
+		"--cwd", w.repo, "--prompt-file", origPrompt, "--out", out,
+	]);
+	expect(r1.status).toBe(0);
+	expect(w.run("codex-child.sh", ["wait", out, "--max-wait", "15"]).status).toBe(0);
+	expect(fs.readFileSync(path.join(out, "prompt-file"), "utf-8").trim()).toBe(origPrompt);
+
+	const r2 = w.run("codex-child.sh", [
+		"run", "--model", oaiModel, "--agent", "worker-low", "--effort", "low",
+		"--cwd", w.repo, "--prompt-file", resumePrompt, "--out", out, "--resume", "thr-1",
+	], { env: { SPAWN_GRANDCHILD: "1" } });
+	expect(r2.status).toBe(0);
+	expect(fs.readFileSync(path.join(out, "prompt-file"), "utf-8").trim()).toBe(origPrompt);
+	expect(fs.readFileSync(path.join(out, "resume-prompt-file"), "utf-8").trim()).toBe(resumePrompt);
+	for (let i = 0; i < 100 && !fs.existsSync(grandPidFile); i++) await Bun.sleep(50);
+	const gpid = Number(fs.readFileSync(grandPidFile, "utf-8").trim());
+	expect(gpid).toBeGreaterThan(0);
+	expect(w.run("codex-child.sh", ["stop", out]).status).toBe(0);
+	let alive = true;
+	try { process.kill(gpid, 0); } catch { alive = false; }
+	expect(alive).toBe(false);
+});

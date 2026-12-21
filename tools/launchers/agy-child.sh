@@ -190,9 +190,19 @@ run() {
 	printf '%s\n' "$AGY_PROVIDER" > "$out/provider"
 	printf '%s\n' "$agent" > "$out/agent"
 	printf '%s\n' "$effort" > "$out/effort"
-	printf '%s\n' "$prompt_file" > "$out/prompt-file"
+	if [[ -n "$resume" && -s "$out/prompt-file" ]]; then
+		printf '%s\n' "$prompt_file" > "$out/resume-prompt-file"
+	else
+		printf '%s\n' "$prompt_file" > "$out/prompt-file"
+		[[ "$prompt_file" -ef "$out/prompt" ]] || cp "$prompt_file" "$out/prompt"
+	fi
 	printf '%s\n' "$cwd" > "$out/cwd"
 	printf '%s\n' "$owner" > "$out/owner-session"
+	jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg action "${resume:+resume}" --arg provider "$AGY_PROVIDER" \
+		--arg model "$full_model" --arg agent "$agent" --arg effort "$effort" --arg cwd "$cwd" \
+		--arg prompt_file "$prompt_file" --arg resume "$resume" \
+		'{ts: $ts, action: ($action | if . == "" then "run" else . end), provider: $provider, model: $model, agent: $agent, effort: $effort, cwd: $cwd, prompt_file: $prompt_file, resume: ($resume | select(. != "") // null)}' \
+		>> "$out/dispatch.log" 2>/dev/null || true
 	local agent_def="$cwd/.claude/agents/$agent.md" agent_body="" full_prompt_file="$out/full-prompt.md"
 	[[ -f "$agent_def" ]] && agent_body="$(awk 'BEGIN{n=0} /^---$/{n++; next} n>=2{print}' "$agent_def")"
 	{
@@ -235,8 +245,7 @@ stop() {
 		return 0
 	fi
 	pid="$(cat "$out/pid")"
-	pkill -P "$pid" 2> /dev/null || true
-	kill "$pid" 2> /dev/null || true
+	stop_child_tree "$pid"
 	echo 143 > "$out/exit-code"
 	date +%s > "$out/end-epoch"
 	[[ -f "$out/fault" ]] || bash "$AGY_CHILD_DIR/model-runs.sh" child "$out"

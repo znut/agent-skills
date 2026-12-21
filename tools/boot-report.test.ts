@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -109,6 +109,31 @@ esac
 		expect(product.stdout).toContain("#18");
 		expect(product.stdout).not.toContain("#17");
 		expect(run(overridden, "tl-platform").status).toBe(2);
+		const slug = realpathSync(checkout).replaceAll("/", "-");
+		const claudeCfg = join(dir, "claude-cfg");
+		const projDir = join(claudeCfg, "projects", slug);
+		mkdirSync(projDir, { recursive: true });
+		writeFileSync(join(projDir, "sess-old.jsonl"), '{"subtype":"compact_boundary"}\n'.repeat(3));
+		const rotated = spawnSync("bash", [link, "pm-cc-platform"], {
+			cwd: checkout,
+			env: {
+				...process.env,
+				PATH: `${dir}:${dirname(process.execPath)}:${process.env.PATH}`,
+				BGH_TOKEN_FILE: gh,
+				AGENT_STATE_DIR: overridden,
+				AGENT_TOOLS_HOME: dir,
+				GH_CONFIG_DIR: dir,
+				GH_TOKEN: "",
+				GITHUB_TOKEN: "",
+				CLAUDE_CONFIG_DIR: claudeCfg,
+				CLAUDE_CODE_SESSION_ID: "sess-old",
+				CODEX_THREAD_ID: "",
+				PI_SESSION_ID: "",
+			},
+			encoding: "utf8",
+		});
+		expect(rotated.status).toBe(0);
+		expect(rotated.stdout).toContain("warn:    this session already has 3 compactions");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

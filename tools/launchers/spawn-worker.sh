@@ -82,10 +82,11 @@ contract_has_worktree || die "WORKTREE_PATH_REQUIRED: contract must contain $wor
 
 ticket="$(sed -n 's/^Work on #\([0-9][0-9]*\).*/\1/p' "$prompt_file" | head -n1)"
 contract_branch() {
-	sed -nE 's/.*; branch ([A-Za-z0-9._/-]+)([[:space:]].*|$)/\1/p' "$1" | sed -n '1{s/\.$//;p;}'
+	sed -nE 's/.*; branch ([A-Za-z0-9._/-]+)([[:space:],;.)].*|$)/\1/p' "$1" | sed -n '1{s/[.,;:)]*$//;p;}'
 }
 branch="$(contract_branch "$prompt_file")"
 branch="${branch:-$continues}"
+[[ -n "$branch" ]] || die "CONTRACT_BRANCH_REQUIRED: could not parse '; branch <name>' from $prompt_file (include '; branch <name>' or pass --continues <branch>)"
 if [[ -n "$gpt" ]]; then
 	model_id oai "$gpt" > /dev/null 2>&1 || die "--gpt must be one of: $(model_names oai | paste -sd, -)"
 	[[ -n "$agent" ]] || die "--gpt needs --agent for its effort"
@@ -214,6 +215,14 @@ ensure_worktree() {
 	ps -o lstart= -p "$$" > "$out/pid-start"
 	printf '%s\n' "$$" > "$out/queue-pid"
 	rm -f "$out/done"
+	jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg action dispatch --arg task "$task" \
+		--arg ticket "$ticket" --arg branch "$branch" --arg lane "$lane" --arg role "$role" \
+		--arg class "$task_class" --arg size "$task_size" --arg continues "$continues" \
+		--arg reason "$reason" --arg after "$after" --arg worktree "$worktree" \
+		--arg prompt_file "$prompt_file" --arg deps "$dependencies" --arg cell "${cell:-$gpt}" \
+		--arg agent "$agent" --arg override "$override" \
+		'{ts: $ts, action: $action, task: $task, ticket: ($ticket | select(. != "") // null), branch: $branch, lane: ($lane | select(. != "") // null), role: ($role | select(. != "") // null), class: $class, size: $size, continues: ($continues | select(. != "") // null), reason: ($reason | select(. != "") // null), after: ($after | select(. != "") // null), worktree: $worktree, prompt_file: $prompt_file, dependencies: ($deps | split("\n") | map(select(. != ""))), cell: ($cell | select(. != "") // null), agent: ($agent | select(. != "") // null), override: ($override | select(. != "") // null)}' \
+		>> "$out/dispatch.log" 2>/dev/null || true
 	release_draw_lock
 	cwd="$worktree"
 	if [[ ! -d "$cwd" ]]; then

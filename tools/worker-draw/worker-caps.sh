@@ -264,12 +264,30 @@ reap_dead_queued_child() {
 	release_draw_lock
 }
 
+stop_child_tree() {
+	local pid="$1" i
+	[[ "$pid" =~ ^[0-9]+$ ]] || return 0
+	kill -TERM -- "-$pid" 2>/dev/null || true
+	pkill -TERM -P "$pid" 2>/dev/null || true
+	kill -TERM "$pid" 2>/dev/null || true
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null || return 0
+		sleep 0.2
+	done
+	kill -KILL -- "-$pid" 2>/dev/null || true
+	pkill -KILL -P "$pid" 2>/dev/null || true
+	kill -KILL "$pid" 2>/dev/null || true
+}
+
 stop_queued_child() {
+	local qpid=""
 	acquire_draw_lock || exit 1
 	if [[ -f "$1/queue-pid" && ! -f "$1/done" ]]; then
+		qpid="$(cat "$1/queue-pid" 2>/dev/null || true)"
 		echo 143 > "$1/exit-code"
 		touch "$1/done"
 		release_draw_lock
+		stop_child_tree "$qpid"
 		return 0
 	fi
 	release_draw_lock

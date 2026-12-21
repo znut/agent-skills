@@ -188,7 +188,8 @@ fi
 # 2d. Memory index — Claude Code auto-memory index for this checkout, if any.
 section "Memory index"
 mem_slug=$(printf '%s' "$repo_root" | sed 's|/|-|g')
-mem_index="$HOME/.claude/projects/${mem_slug}/memory/MEMORY.md"
+claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+mem_index="$claude_dir/projects/${mem_slug}/memory/MEMORY.md"
 if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$mem_index" ]; then
 	mem_lines=$(wc -l < "$mem_index" | tr -d ' ')
 	mem_bytes=$(wc -c < "$mem_index" | tr -d ' ')
@@ -198,6 +199,16 @@ if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$mem_index" ]; then
 	printf 'index:   %s lines · %s bytes · %s\n' "$mem_lines" "$mem_bytes" "$verdict"
 else
 	printf '(no Claude memory index for this checkout)\n'
+fi
+if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+	sess_log="$claude_dir/projects/${mem_slug}/${CLAUDE_CODE_SESSION_ID}.jsonl"
+	if [ -f "$sess_log" ]; then
+		compacts=$(grep -c '"compact_boundary"' "$sess_log" 2>/dev/null || true)
+		compacts=${compacts:-0}
+		if [ "$compacts" -ge 3 ]; then
+			printf 'warn:    this session already has %s compactions — wrap and start a fresh session to avoid context drift\n' "$compacts"
+		fi
+	fi
 fi
 
 # 3. Bus inbox

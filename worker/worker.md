@@ -36,8 +36,11 @@ repo rules, and the repo rules win over this file.
   type: a comment is a second copy of a fact and goes stale. Only the forms
   the repo's lint allows survive.
 - Branch as `feat/<slug>`, `fix/<slug>`, or `chore/<slug>`. Run the repo's
-  checks for the changed paths; fix or report each failure. Stage only task
-  files. Commit before review.
+  checks for the changed paths; fix or report each failure. When a change
+  touches UI, capture the rendered screen(s) with the repo's capture tool, open
+  and inspect the PNG yourself (following `/ui-visual-check`), and fix
+  alignment, height, clipping, overflow, or reference-drift defects before
+  committing. Stage only task files. Commit before review.
 
 ## Waits
 
