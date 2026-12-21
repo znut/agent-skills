@@ -32,6 +32,12 @@ export const REVIEW_QUESTIONS = {
 	},
 }
 
+// The PM quotes the PO in the PR body: PO decided (21 Dec): "their words". It settles
+// product direction only; a new page or a big mock still waits for the PO.
+export function poDecision(body) {
+	return String(body || "").match(/^[>\s*]*PO decided\b[^\n"“]*["“][^"”\n]+["”]/im)?.[0].trim() ?? null
+}
+
 export function agentToolsHome(env = process.env) {
 	return env.AGENT_TOOLS_HOME || join(homedir(), ".config/agent-tools")
 }
@@ -228,7 +234,8 @@ export async function evaluatePo(payload, opts = {}) {
 		if (typeof ui !== "number" || typeof dir !== "number") {
 			throw new Error("invalid Jev response")
 		}
-		const hold = ui >= PO_UI_THRESHOLD || dir >= PO_DIR_THRESHOLD
+		const decided = poDecision(payload.body)
+		const hold = ui >= PO_UI_THRESHOLD || (dir >= PO_DIR_THRESHOLD && !decided)
 		const result = {
 			mode: "po",
 			source: "jev",
@@ -236,6 +243,7 @@ export async function evaluatePo(payload, opts = {}) {
 			hold,
 			ui: Number(ui.toFixed(3)),
 			dir: Number(dir.toFixed(3)),
+			...(decided ? { decided } : {}),
 			ms,
 			usage: data.usage ?? null,
 		}

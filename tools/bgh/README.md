@@ -72,6 +72,8 @@ non-draft `bgh pr create` and `bgh pr ready` run `tools/jev-pr-gate/jev-pr-gate.
 *before* the PR becomes ready. When Jev (`jev-preview`) flags a new page, big UI mock, or
 product-direction change (or the deterministic fallback triggers when offline/unkeyed), `bgh`
 attaches `needs-po` before GitHub fires `ready_for_review`, preventing a race with `ezopd-gate`.
+A PR body line `PO decided (21 Dec): "their exact words"` settles the product-direction question; a new
+page or a big mock still waits for the PO. The quote is kept in the audit log.
 Set `BGH_SKIP_JEV_PO=1` to bypass for a single call.
 
 ## Auto-merge

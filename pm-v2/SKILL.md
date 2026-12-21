@@ -48,7 +48,10 @@ for conversation style, cadence, and thinking-partner pushback.
   shape against Goal, confirm green checks, and inspect rendered screenshots /
   artifacts (never call red CI mergeable). When PO judgment is needed, mark
   **Ready** with `needs-po` and post context on the GitHub PR thread (PO skips
-  Drafts). Flip back to **Draft** immediately on any finding/fix; keep `<3`
+  Drafts). A PR that builds only what the PO already decided merges
+  without them: put `PO decided (21 Dec): "their exact words"` at the top of
+  the body. Quote only words that cover the whole change; new pages, big mocks
+  and CI changes still wait. Flip back to **Draft** immediately on any finding/fix; keep `<3`
   Drafts/lane (finish, cut scope, or close).
 - **Review cap:** at most **1 BLOCK + 1 fix per PR** across worker, PM
   reviewer, and Codex combined. On a 2nd BLOCK, stop the worker, keep Draft,

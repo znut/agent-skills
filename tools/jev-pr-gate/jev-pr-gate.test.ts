@@ -10,6 +10,7 @@ import {
 	fallbackNeedsPo,
 	loadJevKey,
 	normalizeGhPrView,
+	poDecision,
 } from "./jev-pr-gate.mjs"
 
 const dir = mkdtempSync(join(tmpdir(), "jev-pr-gate-"))
@@ -103,6 +104,21 @@ test("evaluatePo holds/passes via Jev and falls back cleanly on 402 or missing k
 
 	const lines = readFileSync(logFile, "utf8").trim().split("\n")
 	expect(lines).toHaveLength(4)
+})
+
+test("a quoted PO decision settles product direction, never a new page", async () => {
+	expect(poDecision('## Goal\n> PO decided (21 Dec): "add it to the Inventory matrix"\n')).toContain("add it to the Inventory matrix")
+	expect(poDecision("**PO decided (21 Dec):** “go”")).toContain("go")
+	expect(poDecision("PO decided this already")).toBeNull()
+	expect(poDecision('The PO decided "x"')).toBeNull()
+	const scores = (ui: number) => async () =>
+		Response.json({ model: "m", answers: { new_page_or_mock: { noul: ui }, product_direction: { noul: 0.9 } } })
+	const body = 'PO decided (21 Dec): "go"'
+	const run = (ui: number, text: string) =>
+		evaluatePo({ title: "t", body: text, files: [] }, { apiKey: "k", fetchImpl: scores(ui), env: { JEV_LOG_FILE: "" } })
+	expect(await run(0.1, body)).toMatchObject({ hold: false, decided: body })
+	expect((await run(0.1, "no quote")).hold).toBe(true)
+	expect((await run(0.9, body)).hold).toBe(true)
 })
 
 test("evaluateReview returns needsReview at threshold 0.80 and unavailable on error", async () => {
