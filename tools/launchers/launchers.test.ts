@@ -229,6 +229,24 @@ describe("spawn-worker", () => {
 		}
 	});
 
+	test("a Claude draw outside Claude Code runs through claude-child and is logged with its task", async () => {
+		const w = world();
+		w.fake("codex", "exit 1");
+		w.fake("agy", "exit 1");
+		w.fake("claude", `cat > /dev/null
+echo '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":1000,"usage":{"input_tokens":5,"output_tokens":2}}'`);
+		const prompt = path.join(w.root, "contract");
+		fs.writeFileSync(prompt, `Work on #13, lane platform. Worktree ${w.worktrees}/t2, detached at origin/main abc123; branch feat/t2. Follow AGENTS.md.`);
+		const r = w.run("spawn-worker.sh", ["--task", "t2", "--lane", "platform", "--class", "docs", "--size", "s", "--prompt-file", prompt], {
+			env: { AGENT_DRAW_SEED: "x", CODEX_THREAD_ID: "codex-session" },
+		});
+		expect(r.status).toBe(0);
+		expect(r.stdout).toContain("claude out=");
+		expect(r.stdout).not.toContain("native agent=");
+		await finished(path.join(w.runtime, "run-records", "t2"));
+		expect(rows(w.state).at(-1)).toMatchObject({ kind: "run", provider: "ant", task: "t2", ticket: 13 });
+	});
+
 	test("queues repeated tickets and explicit predecessors until their PRs are terminal", async () => {
 		const w = world();
 		const records = path.join(w.runtime, "run-records");

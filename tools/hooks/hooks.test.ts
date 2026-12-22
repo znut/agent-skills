@@ -567,13 +567,12 @@ test("native hook matches the exact launcher prompt and writes one linked run wi
 			session_id: "owner", tool_input: { subagent_type: "worker-medium", prompt: text },
 		}))
 		expect(invokePrompt(prompt.trimEnd()).status).toBe(0)
-		mkdirSync(join(w.repo, ".agent"))
-		writeFileSync(join(w.repo, ".agent/orchestrate.md"), "Dispatch with `spawn-worker --task NAME`.\n")
 		expect(invokePrompt(prompt).status).toBe(0)
 		rmSync(join(record, "started"))
 		expect(invokePrompt(prompt.trimEnd()).status).toBe(0)
 		expect(existsSync(join(record, "started"))).toBe(true)
-		expect(invokePrompt(`${prompt}x`).status).toBe(2)
+		expect(invokePrompt(`${prompt}x`).status).toBe(0)
+		expect(invokePrompt("Fix the watcher.").status).toBe(2)
 		const head = w.git("rev-parse", "HEAD")
 		writeFileSync(join(record, "start-rev"), `${head} ${head} ${head}\n`)
 		const transcript = join(w.root, "agent.jsonl")
@@ -632,7 +631,7 @@ test("native hooks still link record, touch started/done, and log branch when PM
 		writeFileSync(join(record, "start-rev"), `${head} ${head} ${head}\n`)
 
 		const modelRuns = ["bash", join(tools, "launchers/model-runs.sh")]
-		// Without native_prompt_guard, native-prompt touches started via worktree mention
+		// An edited prompt still links to its record through the worktree path
 		const pre = w.run([...modelRuns, "native-prompt"], JSON.stringify({
 			session_id: "owner", tool_input: { subagent_type: "worker-medium", prompt: editedPrompt },
 		}))

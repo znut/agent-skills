@@ -42,7 +42,7 @@ native_record_mentions() {
 }
 
 native_prompt() {
-	local input="$1" agent cwd policy session record files="" prompt_text="" mention_match=""
+	local input="$1" agent session record files="" prompt_text="" mention_match=""
 	agent="$(jq -r '.tool_input.subagent_type // empty' <<< "$input")" || return 2
 	[[ "$agent" == worker-* ]] || return 0
 	session="$(jq -r '.session_id // empty' <<< "$input")" || return 2
@@ -62,19 +62,8 @@ native_prompt() {
 		done
 	fi
 
-	cwd="$(jq -r '.cwd // empty' <<< "$input")"
-	cwd="$(git -C "${cwd:-$PWD}" rev-parse --show-toplevel 2>/dev/null)" || {
-		[[ -n "$mention_match" ]] && touch "$mention_match/started"
-		return 0
-	}
-	policy="$cwd/.agent/orchestrate.md"
-	# Honor the explicit setting, and recognize the existing launcher contract.
-	if grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*off([[:space:]]|$)' "$policy" 2>/dev/null; then
-		[[ -n "$mention_match" ]] && touch "$mention_match/started"
-		return 0
-	fi
-	if ! grep -qE '^[[:space:]]*-[[:space:]]*native_prompt_guard:[[:space:]]*on([[:space:]]|$)|^Dispatch with `spawn-worker([[:space:]]|`)' "$policy" 2>/dev/null; then
-		[[ -n "$mention_match" ]] && touch "$mention_match/started"
+	if [[ -n "$mention_match" ]]; then
+		touch "$mention_match/started"
 		return 0
 	fi
 

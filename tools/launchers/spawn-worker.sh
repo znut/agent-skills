@@ -14,6 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
 readonly CODEX_CHILD="$SCRIPT_DIR/codex-child.sh"
 readonly AGY_CHILD="$SCRIPT_DIR/agy-child.sh"
+readonly CLAUDE_CHILD="$SCRIPT_DIR/claude-child.sh"
 draw_dir="$SCRIPT_DIR/../worker-draw"
 die() { echo "error: $1" >&2; exit 1; }
 
@@ -238,6 +239,12 @@ ensure_worktree() {
 
 native_line() {
 	local picked="$1" fallback="${2:-}" queued="" owner
+	# Only Claude Code can start a native subagent.
+	if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]]; then
+		[[ -z "$fallback" ]] || echo "$fallback, draw fell back to claude" >&2
+		launch_child claude "$CLAUDE_CHILD" "$picked"
+		return
+	fi
 	owner="$(worker_owner_session)"
 	while :; do
 		acquire_draw_lock

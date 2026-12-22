@@ -30,10 +30,9 @@ Code PM sessions. Remove superseded project hook entries at cutover.
 - `binary-source-guard` reports binary files classified as
   source in the current checkout's Git diff. It also works as a standalone CLI.
 - `worktree-create` and `model-runs` use the shared
-  [launcher configuration](../launchers/README.md). The prompt guard runs in checkouts that declare
-  `- native_prompt_guard: on` or already document a `Dispatch with` line for
-  `spawn-worker` in `.agent/orchestrate.md`. Set `- native_prompt_guard: off`
-  there to turn it off.
+  [launcher configuration](../launchers/README.md). The prompt guard refuses a
+  `worker-*` agent that has no open `spawn-worker` record in this session, so
+  every native run is logged with its task, ticket and branch.
 
 ## Codex Stop guard
 
