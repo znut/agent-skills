@@ -47,8 +47,8 @@ the local branch, or from the PR itself for `pr edit <number|url>`. The comparis
 `origin/main`). Run body edits from the PR's head branch with its base
 configured locally.
 
-`pr create` adds `lane:<lane>` from the worker's run record or the session's
-role, and creates the label when it is missing. The lane `main` adds no label.
+`pr create` adds `lane:<lane>` for the session that sent the worker or opened
+the PR, and creates the label when it is missing. The lane `main` adds no label.
 
 ## Ready check
 

@@ -138,6 +138,9 @@ case "${1:-} ${2:-}" in
 					matched=1
 				fi
 				[ -n "$matched" ] || continue
+				# The session that sent the worker watches its own lane, whatever lane the worker was given.
+				role=$(cat "$record/role" 2>/dev/null || true)
+				case $role in pm-*-*) lane=${role##*-} ;; esac
 				break
 			done
 			# A checkout with no run record (one the lane session made by hand)
