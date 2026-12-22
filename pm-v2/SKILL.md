@@ -80,9 +80,6 @@ a chat message.
 - Draft means unfinished. Ready means the user can act on it: the diff matches
   the spec, checks are green, and you have opened the screenshots yourself.
   Return it to Draft when a finding needs a fix.
-- When the repo holds PRs for the user with `needs-po`, a PR that builds only
-  what they already decided carries `PO decided: "their exact words"` as its
-  first line. Quote words that cover the whole change.
 - Before a write to live data, show the exact before and after and get a go,
   unless a standing rule covers that exact case.
 - Reply where the user spoke, such as the PR thread or the ticket.
