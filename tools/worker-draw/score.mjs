@@ -69,6 +69,24 @@ const costOf = (runs, registry) => {
 const severityCount = (findings, level) =>
 	findings.filter((e) => String(e.severity ?? "").toUpperCase() === level).length
 
+const wallOf = (runs) => {
+	const lastTs = new Map()
+	let total = 0
+	for (const r of runs) {
+		const raw = Number.isFinite(r.wall_s) && r.wall_s > 0 ? r.wall_s : 0
+		let add = raw
+		if (r.run_id && Number.isFinite(r.ts_ms)) {
+			const prev = lastTs.get(r.run_id)
+			if (prev != null && r.ts_ms > prev) {
+				add = Math.min(raw, Math.round((r.ts_ms - prev) / 1000))
+			}
+			lastTs.set(r.run_id, r.ts_ms)
+		}
+		total += add
+	}
+	return total
+}
+
 export const branchScore = (runs, events, now) => {
 	const workers = runs.filter((r) => r.role === "worker")
 	const real = workers.filter((r) => r.status !== "provider_fault")
@@ -80,7 +98,7 @@ export const branchScore = (runs, events, now) => {
 	const reworks = kinds.get("po_rework")?.length ?? 0
 	const findings = kinds.get("codex_finding") ?? []
 	const endMs = Math.max(runs.at(-1)?.ts_ms ?? 0, events.at(-1)?.ts_ms ?? 0)
-	const wall = real.reduce((total, r) => total + (Number.isFinite(r.wall_s) ? r.wall_s : 0), 0)
+	const wall = wallOf(real)
 	const verdict = (y, reason) => ({ y, reason, first, endMs, wall })
 	if (!first) return verdict(null, workers.length ? "provider_fault" : "no worker")
 	if (workers.some((r) => r.handoff_reason === "quota")) return verdict(null, "quota")

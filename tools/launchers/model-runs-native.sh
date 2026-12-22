@@ -200,7 +200,7 @@ native_row() {
 		| ($lines | map(select(.type == "assistant" and .message.id != null and .message.usage != null
 			and .message.model != "<synthetic>"))) as $asst
 		| ($asst | group_by(.message.id) | map(.[-1].message)) as $msgs
-		| ($lines | map(.timestamp // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) as $ts
+		| ($lines | map(select(.type == "user" or .type == "assistant") | .timestamp // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) as $ts
 		| ($msgs | map(.usage | ant_tokens)) as $u
 		| ([$asst[] | .message | {id, content}]
 			| group_by(.id) | map([.[].content[]?] | unique_by(tojson)) | add // []

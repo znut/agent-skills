@@ -425,6 +425,20 @@ describe("bandit.mjs scores", () => {
 		expect(byCell["ant:slow@medium"].relWall).toBeGreaterThanOrEqual(4);
 		expect(byCell["oai:fast@high"].relWall).toBeCloseTo(1, 1);
 	});
+
+	test("caps resumed same-run_id wall_s by elapsed ts_ms instead of double-counting deferred attachment timestamps", async () => {
+		const { branchScore } = await import(path.join(here, "score.mjs"));
+		const t0 = Date.now() - 60_000;
+		const runs = [
+			{ role: "worker", provider: "ant", model: "m", effort: "high", run_id: "r1", task_size: "m", status: "finished", wall_s: 2600, ts_ms: t0 },
+			{ role: "worker", provider: "ant", model: "m", effort: "high", run_id: "r1", task_size: "m", status: "finished", wall_s: 3400, ts_ms: t0 + 15_000 },
+		];
+		const events = [{ kind: "review", blocks: 0, ts_ms: t0 + 20_000 }];
+		const out = branchScore(runs, events, Date.now());
+		expect(out.wall).toBe(2615);
+		expect(out.y).toBe(1);
+		expect(out.reason).toBe("pass");
+	});
 });
 
 describe("sync-github.mjs", () => {
