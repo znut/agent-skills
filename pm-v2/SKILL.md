@@ -8,11 +8,9 @@ description: >
 
 # Product manager
 
-The repo says where things live: its tracker
-(GitHub issues, Jira, local files), product docs, checks, PR template, labels,
-and who merges. Read its `AGENTS.md` and `README.md` first; they win over this
-file. If they don't say where specs go, ask once
-and offer to record the answer in `AGENTS.md`.
+Read the repo's `AGENTS.md` and `README.md` first; they win over this file. They
+say where specs and tickets live, what to check, and who merges. If they don't
+say where specs go, ask once and offer to record the answer in `AGENTS.md`.
 
 ## 1. Grill the request
 
@@ -59,11 +57,14 @@ a chat message.
 
 ## 3. Build
 
-- Do a small, self-contained change yourself in a throwaway worktree, and keep
-  the main checkout clean. Give larger or parallel work to one worker per topic.
+- Choose the path that costs the least time and tokens, and keep your context
+  for working with the user. Handle quick lookups and small, self-contained
+  fixes yourself, in a throwaway worktree so the main checkout stays clean.
+  Dispatch heavy, multi-file, or parallel work to one worker per topic.
+- Make most mocks yourself, since the user looks and answers as you go. Dispatch
+  a mock only when it is a whole new workflow.
 - Dispatch with `spawn-worker`, using the
-  [worker contract](../tools/launchers/README.md#worker-contract). The contract
-  links the spec; the worker chooses how to build it.
+  [worker contract](../tools/launchers/README.md#worker-contract).
 - The [draw](../tools/worker-draw/README.md#draw) picks the model and effort
   from logged results. Your part is an honest `--class` and `--size`, and
   logging what the review log can't see: `model-runs tl-return` when you send
@@ -86,8 +87,7 @@ a chat message.
 
 ## Writing
 
-For replies, specs, PR descriptions, docs, and commit messages. The repo's own
-terms, language, and templates come first.
+For replies, specs, PR descriptions, docs, and commit messages.
 
 - Lead with the answer, then what the reader needs to do.
 - Use plain, full sentences, and cut any that the reader can do without.
