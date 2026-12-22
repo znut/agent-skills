@@ -158,6 +158,7 @@ native_row() {
 	local input="$1" effort cursor seen=0 total prev_started prev_rev start_rev="" end_rev=""
 	cursor="$AGENT_STATE_DIR/model-runs.cursor/$agent_id"
 	[[ ! -f "$cursor" ]] || read -r seen prev_started prev_rev < "$cursor"
+	# The transcript can grow after this count. Read with sed: `tail | head` breaks its pipe then, which loses the row.
 	total="$(wc -l < "$transcript" | tr -d ' ')"
 	[[ "$seen" =~ ^[0-9]+$ && "$seen" -le "$total" ]] || seen=0
 	[[ "$total" -gt "$seen" ]] || return 0
@@ -181,14 +182,14 @@ native_row() {
 		branch="$(branch_at "${hook_cwd:-.}" "$sha")"
 	fi
 	local result final handback status
-	result="$(tail -n "+$((seen + 1))" "$transcript" | head -n "$((total - seen))" | jq -sc "$NATIVE_FINAL" 2>/dev/null)"
+	result="$(sed -n "$((seen + 1)),${total}p" "$transcript" | jq -sc "$NATIVE_FINAL" 2>/dev/null)"
 	final="$(jq -r '.final // ""' <<< "$result")"
 	handback="$(jq -r '.handback // false' <<< "$result")"
 	status="$(native_status "$agent_type" "$final" "$handback")"
 	native_paused "$final" "$handback" || ended=true
 	local question="" row
 	[[ "$status" != blocked ]] || ! open_question "$final" || question=true
-	row="$(tail -n "+$((seen + 1))" "$transcript" | head -n "$((total - seen))" \
+	row="$(sed -n "$((seen + 1)),${total}p" "$transcript" \
 		| jq -cn --argjson in "$input" --argjson meta "$meta" \
 			--argjson weights "$(jq -c . "${record:+$record/draw-weights}" 2>/dev/null || echo null)" \
 			--arg why "$(read_file "${record:+$record/draw-why}")" --arg override "$(read_file "${record:+$record/override}")" \

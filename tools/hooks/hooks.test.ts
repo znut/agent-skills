@@ -685,6 +685,9 @@ test("a general-purpose worker is logged by its record, and other general-purpos
 		await Bun.sleep(300)
 		expect(existsSync(join(record, "done"))).toBe(false)
 		expect(existsSync(join(w.state, "model-runs.jsonl"))).toBe(false)
+		// Claude Code keeps writing the transcript while the hook reads it.
+		const wc = spawnSync("sh", ["-c", "command -v wc"], { encoding: "utf8" }).stdout.trim()
+		w.fake("wc", `${wc} "$@"; case "$1" in -l) yes '{"type":"attachment"}' | head -n 200000 >> "${join(w.root, "worker1.jsonl")}" ;; esac`)
 		expect(stop("worker1", prompt)).toBe(0)
 		for (let i = 0; i < 200 && !existsSync(join(record, "done")); i++) await Bun.sleep(25)
 		const rows = readFileSync(join(w.state, "model-runs.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line))

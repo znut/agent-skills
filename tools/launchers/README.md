@@ -43,11 +43,11 @@ Use this contract shape, whatever tracker the repo uses. `<agent-skills>` is the
 path of this clone.
 
 ```text
-Work on <#N | spec link or path>, lane L. Worktree <abs path>, detached at <origin/default> <sha>; branch <b>. Follow AGENTS.md.
+Work on <#N | spec link or path>, lane L. Worktree <abs path>, detached at <default branch> <sha>; branch <b>. Follow AGENTS.md.
 Stay in that worktree, keep scratch files in mktemp paths, stop only processes you started, and use your own headless browser.
 Build what the spec says; if it leaves the behaviour undefined, return blocked with the question.
 Run the repo's checks, commit, and get the review the repo asks for with spawn-reviewer (--ticket or --spec). After a second BLOCK, stop and return the findings.
-Push and open the PR the way the repo says, described by the Writing section of <agent-skills>/pm-v2/SKILL.md.
+Deliver the branch the way the repo says. If that is a PR, push, open it, and describe it by the Writing section of <agent-skills>/pm-v2/SKILL.md.
 Wait for your own commands to finish before you return. For an outside wait such as CI, push and return awaiting_external.
 End your last message with:
 status: pass | blocked | awaiting_external
@@ -84,8 +84,8 @@ through a child script.
 For a subagent, `spawn-worker` starts nothing. It prints a `native` line, and you
 start the subagent with exactly those values and the text of the `prompt` file:
 
-- Claude Code: the Agent tool with `subagent_type` = `agent`, `model`, and
-  `effort`.
+- Claude Code: the Agent tool, with the printed `agent` value as
+  `subagent_type`, and the printed `model` and `effort`.
 - Codex: `spawn_agent` with `task_name`, `model`, `reasoning_effort` = `effort`,
   and `fork_turns` = `none`.
 

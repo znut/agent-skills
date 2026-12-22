@@ -18,11 +18,12 @@ from logged results.
 | `review-gate` | Review the committed diff and return PASS, BLOCK, or ERROR. |
 | `ui-visual-check` | Inspect rendered UI screenshots for alignment, heights, clipping, overflow, and reference match before committing. |
 | `upload-screenshot` | Upload synthetic UI screenshots to R2 and print Markdown for the PR body. |
+| `znut-advisor` | Fresh-context advisor for PM decision forks, pushbacks, and overnight go/hold calls. |
 
 ## Install
 
-Clone this repo. Link `pm-v2/`, `review-gate/`, `ui-visual-check/`, and
-`upload-screenshot/` into the skill folder for the harness you use:
+Clone this repo. Link `pm-v2/`, `review-gate/`, `ui-visual-check/`,
+`upload-screenshot/`, and `znut-advisor/` into the skill folder for the harness you use:
 
 - Claude Code: `~/.claude/skills/`
 - Codex: `~/.codex/skills/`
