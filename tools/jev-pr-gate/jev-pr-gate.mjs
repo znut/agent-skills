@@ -32,7 +32,7 @@ export const REVIEW_QUESTIONS = {
 	},
 }
 
-// The PM quotes the PO in the PR body: PO decided (21 Dec): "their words". It settles
+// The PM quotes the PO in the PR body: PO decided: "their words". It settles
 // product direction only; a new page or a big mock still waits for the PO.
 export function poDecision(body) {
 	return String(body || "").match(/^[>\s*]*PO decided\b[^\n"“]*["“][^"”\n]+["”]/im)?.[0].trim() ?? null

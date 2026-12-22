@@ -49,7 +49,7 @@ for conversation style, cadence, and thinking-partner pushback.
   artifacts (never call red CI mergeable). When PO judgment is needed, mark
   **Ready** with `needs-po` and post context on the GitHub PR thread (PO skips
   Drafts). A PR that builds only what the PO already decided merges
-  without them: put `PO decided (21 Dec): "their exact words"` at the top of
+  without them: put `PO decided: "their exact words"` at the top of
   the body. Quote only words that cover the whole change; new pages, big mocks
   and CI changes still wait. Flip back to **Draft** immediately on any finding/fix; keep `<3`
   Drafts/lane (finish, cut scope, or close).

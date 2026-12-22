@@ -113,7 +113,7 @@ test("a quoted PO decision settles product direction, never a new page", async (
 	expect(poDecision('The PO decided "x"')).toBeNull()
 	const scores = (ui: number) => async () =>
 		Response.json({ model: "m", answers: { new_page_or_mock: { noul: ui }, product_direction: { noul: 0.9 } } })
-	const body = 'PO decided (21 Dec): "go"'
+	const body = 'PO decided: "go"'
 	const run = (ui: number, text: string) =>
 		evaluatePo({ title: "t", body: text, files: [] }, { apiKey: "k", fetchImpl: scores(ui), env: { JEV_LOG_FILE: "" } })
 	expect(await run(0.1, body)).toMatchObject({ hold: false, decided: body })

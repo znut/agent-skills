@@ -16,7 +16,7 @@ and a reviewer reviews against; both apply the same ones.
 ## Checks
 
 ```
-bun test        # every package, from the repo root
+bun test        # from the repo root; skips plugins/*, whose tests README.md covers
 ```
 
 A change that touches a CLI adds a test that runs the CLI, not only its helpers.
