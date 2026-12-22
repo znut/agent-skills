@@ -290,6 +290,73 @@ echo '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":10
 		expect(rows(w.state).filter((r) => r.kind === "run").map((r) => r.task)).toEqual(["one", "two"]);
 	}, 60_000);
 
+	test("a new machine without a caps file dispatches, and a repo without commits says what to do", async () => {
+		const w = world();
+		w.fake("codex", "exit 1");
+		w.fake("agy", "exit 1");
+		w.fake("claude", `cat > /dev/null\necho '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":1,"usage":{}}'`);
+		fs.rmSync(path.join(w.home, ".config", "agent-tools", "worker-caps.json"));
+		const prompt = path.join(w.root, "prompt.md");
+		const args = (task: string) => ["--task", task, "--class", "docs", "--size", "s", "--prompt-file", prompt];
+		fs.writeFileSync(prompt, `Work on docs/a.md. Worktree ${w.worktrees}/one, detached at main x; branch feat/one. Follow AGENTS.md.`);
+		const first = w.run("spawn-worker.sh", args("one"));
+		expect(first.stderr).toContain("claude 1/3 · total 1/6");
+		expect(first.status).toBe(0);
+		await finished(path.join(w.runtime, "run-records", "one"));
+		const empty = path.join(w.root, "empty");
+		fs.mkdirSync(empty);
+		git(empty, "init", "-b", "main");
+		fs.writeFileSync(prompt, `Work on docs/a.md. Worktree ${w.root}/trees/two, detached at main x; branch feat/two. Follow AGENTS.md.`);
+		const none = w.run("spawn-worker.sh", args("two"), { cwd: empty, env: { AGENT_WORKTREES_DIR: `${w.root}/trees` } });
+		expect(none.status).not.toBe(0);
+		expect(none.stderr).toContain("no commits yet; make a first commit");
+	}, 30_000);
+
+	describe("a worker runs as the session's own subagent only for the session's provider", () => {
+		const session = (o: { harness: "claude" | "codex" | "shell"; draw: "claude" | "codex"; hooks?: boolean; sandbox?: string }) => {
+			const w = world();
+			const caps = { claude: 0, codex: 0, antigravity: 0, total: 2, [o.draw]: 2 };
+			fs.writeFileSync(path.join(w.home, ".config/agent-tools/worker-caps.json"), JSON.stringify(caps));
+			w.fake("agy", "exit 1");
+			w.fake("claude", `cat > /dev/null\necho '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":1,"usage":{}}'`);
+			const codexHome = path.join(w.home, ".codex");
+			fs.mkdirSync(path.join(w.home, ".claude"), { recursive: true });
+			fs.mkdirSync(path.join(codexHome, "sessions/2026/12/22"), { recursive: true });
+			if (o.hooks !== false) {
+				fs.writeFileSync(path.join(w.home, ".claude/settings.json"), JSON.stringify({ hooks: { SubagentStop: [{ matcher: "general-purpose", hooks: [{ command: "model-runs.sh subagent-stop" }] }] } }));
+				fs.writeFileSync(path.join(codexHome, "config.toml"), `[hooks.state."${codexHome}/hooks.json:subagent_stop:0:0"]\n`);
+			}
+			fs.writeFileSync(path.join(codexHome, "sessions/2026/12/22/rollout-x-thread-1.jsonl"),
+				JSON.stringify({ type: "turn_context", payload: { sandbox_policy: { type: o.sandbox ?? "danger-full-access" } } }) + "\n");
+			const prompt = path.join(w.root, "prompt.md");
+			fs.writeFileSync(prompt, `Work on docs/a.md. Worktree ${w.worktrees}/one-task, detached at main x; branch feat/one. Follow AGENTS.md.`);
+			// The Codex child and the Codex session are both found by the name of their program.
+			const bin = path.join(w.root, "session");
+			fs.mkdirSync(bin);
+			fs.symlinkSync(spawnSync("bash", ["-c", "command -v bash"], { encoding: "utf-8" }).stdout.trim(), path.join(bin, "codex"));
+			w.fake("codex", "[ \"$1\" = exec ] && cat > /dev/null\nexit 0");
+			const command = `bash '${path.join(here, "spawn-worker.sh")}' --task one-task --class docs --size s --prompt-file '${prompt}'; exit $?`;
+			return spawnSync(o.harness === "codex" ? path.join(bin, "codex") : "bash", ["-c", command], {
+				cwd: w.repo, encoding: "utf-8", env: {
+					...w.env, AGENT_OWNER_SESSION: "", CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: "",
+					CLAUDE_CODE_SESSION_ID: o.harness === "claude" ? "session-1" : "", CODEX_THREAD_ID: o.harness === "codex" ? "thread-1" : "",
+				},
+			}).stdout;
+		};
+		test("same provider", () => {
+			expect(session({ harness: "claude", draw: "claude" })).toMatch(/^native agent=general-purpose model=(haiku|sonnet|opus|fable) effort=(low|medium|high|xhigh) worktree=/m);
+			expect(session({ harness: "codex", draw: "codex" })).toMatch(/^native agent=default model=gpt-\S+ effort=(low|medium|high|xhigh) task_name=one_task worktree=/m);
+		}, 30_000);
+		test("another provider, a sandboxed Codex, missing hooks and a plain shell use the script", () => {
+			expect(session({ harness: "claude", draw: "codex" })).toMatch(/^gpt out=/m);
+			expect(session({ harness: "codex", draw: "claude" })).toMatch(/^claude out=/m);
+			expect(session({ harness: "codex", draw: "codex", sandbox: "workspace-write" })).toMatch(/^gpt out=/m);
+			expect(session({ harness: "codex", draw: "codex", hooks: false })).toMatch(/^gpt out=/m);
+			expect(session({ harness: "claude", draw: "claude", hooks: false })).toMatch(/^claude out=/m);
+			expect(session({ harness: "shell", draw: "claude" })).toMatch(/^claude out=/m);
+		}, 60_000);
+	});
+
 	test("the same ticket number in another repo does not queue, and each repo keeps its own log", async () => {
 		const w = world();
 		w.fake("codex", "exit 1");
@@ -473,7 +540,7 @@ echo '{"result":"done","session_id":"s-1","num_turns":1,"duration_ms":1000,"usag
 		const passed = fs.readFileSync(argsFile, "utf-8");
 		expect(passed).toContain("--resume s-0");
 		expect(passed).toContain("Bash(make *)");
-		expect(passed).toContain("Bash(spawn-reviewer *)");
+		for (const tool of ["bun test *", "bash scripts/*", "scripts/*", "./scripts/*", "review-focuses *", "spawn-reviewer *"]) expect(passed).toContain(`Bash(${tool})`);
 		expect(rows(w.state)).toHaveLength(1);
 		expect(rows(w.state)[0]).toMatchObject({ kind: "run", provider: "ant", run_id: "s-1", tokens_out: 2 });
 	});

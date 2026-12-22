@@ -23,7 +23,7 @@ function fixture() {
 	for (const dir of [bin, status, logs, join(root, "config"), join(root, "var")]) mkdirSync(dir, { recursive: true })
 	symlinkSync(state, join(root, "var/project"))
 	const config = join(root, "config/project.json")
-	const project = { name: "project", org: "org", repo: "app" }
+	const project = { name: "project", org: "org", repo: "app", watch: { platform: PLATFORM, qa: QA, qaTargets: ["demo"] } }
 	for (const role of roles) mkdirSync(join(state, "session-bus", role + "-inbox"), { recursive: true })
 	writeFileSync(config, JSON.stringify(project))
 	const env = { ...process.env, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: root, AGENT_STATE_DIR: state,
@@ -460,6 +460,26 @@ test("a repo with no config is polled with its own gh login once a session has b
 		expect(output.trim()).toBe("chosen-login someone/chosen")
 		expect(readFileSync(join(state, "events/pm-cc-main"), "utf8").trim().split("\n").sort()).toEqual(["ci:ci-slow main run 9", "pr:5 conflict"])
 		expect(existsSync(join(state, "events", PLATFORM))).toBe(false)
+	} finally {
+		w.close()
+	}
+})
+
+test("without watch roles in the config, main gets releases, deploys and unmatched failures", () => {
+	const w = fixture()
+	try {
+		const MAIN = "pm-cc-main"
+		writeFileSync(w.config, JSON.stringify({ ...w.project, watch: undefined }))
+		mkdirSync(join(w.state, "session-bus", MAIN + "-inbox"))
+		w.poll()
+		writeFileSync(join(w.logs, "ci.log"), jsonl(
+			{ type: "release-promoted", channel: "alpha", sha: sha("3") },
+			{ type: "deploy-live", target: "demo", sha: sha("4") },
+			{ type: "release-red", channel: "rc", reason: "broken" },
+		))
+		w.poll()
+		expect(w.lines(MAIN)).toBe('release:alpha promoted 333333333\ndeploy:demo 444444444 live\nrelease:rc red ["broken"]\n')
+		expect([PLATFORM, QA].map(w.lines)).toEqual(["", ""])
 	} finally {
 		w.close()
 	}

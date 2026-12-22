@@ -35,10 +35,10 @@ Each line has the form `<source>:<id> <event> [details]`.
 | `main:red 87f1abfe0 [Heavy checks "Test: @acme/api#test killed at the step time limit (exit 124)"]` / `main:green 9a8b7c6d5` | Main red: each failed job with its failed step and real error; a gate job that only reports exit code 1 is left out. Green only after a red. Push recoveries reach subscribed roles |
 | `release:47477810385 published 7044e9ad9 [built: api,web skipped: docs]` | Release run finished and published, with the built and skipped apps the [release module](../README.md#config-contract-agent_tools_homeconfignamejson) reports. Logged, not delivered: the demo deploy line follows it |
 | `release:47303279593 regression failed ["DIFF orders list: [200]"]` | A failed job and the module's reason. Other endings give the conclusion (`cancelled`) and reach the platform lane |
-| `release:alpha promoted 37a7b4a95 [acme]` | A SHA newly deployed to the listed tenants pinned to that channel. Each poll groups tenants promoted to the same SHA. Gate promotions omit the tenant list. Reaches QA only |
+| `release:alpha promoted 37a7b4a95 [acme]` | A SHA newly deployed to the listed tenants pinned to that channel. Each poll groups tenants promoted to the same SHA. Gate promotions omit the tenant list. Reaches only QA when the config names a QA role |
 | `release:rc red ["reason"]` | The gate channel's newest verdict turned red, with its first reason |
-| `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. Only demo deploys are delivered, to QA only |
-| `ci:<type> <branch> run 47368239901` | Platform-lane CI log events (`ci-queued` and `host-strain` omitted) |
+| `deploy:demo 6c217d2d1 live` | A deploy target serves a SHA it did not serve on the last poll; never per-worker deploys. With a QA role, only deploys to its `qaTargets` are delivered, to QA only |
+| `ci:<type> <branch> run 47368239901` | CI log events for `main` and the platform role (`ci-queued` and `host-strain` omitted) |
 | `bus:pm-cc-product 20261205-x.md "subject"` | Inbox note from the sender in `from:`; only the addressed role receives it |
 | `keep-warm 2/8: just end turn` | Cache refresh while idle |
 

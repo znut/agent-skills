@@ -26,12 +26,12 @@ native_record_owned() {
 
 native_record_matches() {
 	# $(…) drops trailing newlines on both sides: the record's prompt file ends in one, the Agent prompt does not.
-	[[ -s "$1/prompt" ]] && jq -e --arg agent "$2" '.agent == $agent' "$1/native" >/dev/null 2>&1 && [[ "$(cat)" == "$(cat "$1/prompt")" ]]
+	[[ -s "$1/prompt" ]] && jq -e --arg agent "$2" '(.type // .agent) == $agent' "$1/native" >/dev/null 2>&1 && [[ "$(cat)" == "$(cat "$1/prompt")" ]]
 }
 
 native_record_mentions() {
 	local record="$1" agent="$2" text="$3" wt="" branch=""
-	jq -e --arg agent "$agent" '.agent == $agent' "$record/native" >/dev/null 2>&1 || return 1
+	jq -e --arg agent "$agent" '(.type // .agent) == $agent' "$record/native" >/dev/null 2>&1 || return 1
 	wt="$(jq -r '.worktree // empty' "$record/native" 2>/dev/null || true)"
 	[[ -n "$wt" ]] || wt="$(read_file "$record/cwd")"
 	branch="$(read_file "$record/dispatch-branch")"
@@ -41,10 +41,15 @@ native_record_mentions() {
 	[[ -n "$branch" && "$text" == *"$branch"* ]]
 }
 
+# A general-purpose agent that only mentions a worktree is the worker while no other agent has the run.
+native_unclaimed() {
+	[[ "$2" == worker-* || ! -s "$1/agent-id" || "$(<"$1/agent-id")" == "${3:-}" ]]
+}
+
 native_prompt() {
 	local input="$1" agent session record files="" prompt_text="" mention_match=""
 	agent="$(jq -r '.tool_input.subagent_type // empty' <<< "$input")" || return 2
-	[[ "$agent" == worker-* ]] || return 0
+	[[ "$agent" == worker-* || "$agent" == general-purpose ]] || return 0
 	session="$(jq -r '.session_id // empty' <<< "$input")" || return 2
 	prompt_text="$(jq -r '.tool_input.prompt | strings' <<< "$input" 2>/dev/null || true)"
 
@@ -56,7 +61,7 @@ native_prompt() {
 				touch "$record/started"
 				return 0
 			fi
-			if [[ -z "$mention_match" && -n "$prompt_text" ]] && native_record_mentions "$record" "$agent" "$prompt_text"; then
+			if [[ -z "$mention_match" && -n "$prompt_text" ]] && native_unclaimed "$record" "$agent" && native_record_mentions "$record" "$agent" "$prompt_text"; then
 				mention_match="$record"
 			fi
 		done
@@ -67,6 +72,7 @@ native_prompt() {
 		return 0
 	fi
 
+	[[ "$agent" == worker-* ]] || return 0
 	if [[ -n "$files" ]]; then
 		printf 'Use the exact text of the launcher prompt file for %s. Open native runs owned by this session:%s\n' "$agent" "$files" >&2
 	else
@@ -93,7 +99,7 @@ native_hook() {
 	IFS=$'\t' read -r agent_type agent_id < <(jq -r '[.agent_type // "-", .agent_id // "-"] | @tsv' <<< "$input")
 	[[ "$agent_type" != - && "$agent_id" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || return 0
 	if [[ "$event" == subagent-start ]]; then
-		[[ "$agent_type" == worker-* ]] || return 0
+		[[ "$agent_type" == worker-* || "$agent_type" == general-purpose ]] || return 0
 		transcript="$(jq -r '.transcript_path // empty' <<< "$input")"
 		[[ "$transcript" == *.jsonl ]] || return 0
 		transcript="${transcript%.jsonl}/subagents/agent-$agent_id.jsonl"
@@ -105,7 +111,7 @@ native_hook() {
 	first="$(jq -cn 'first(inputs | select(.type == "user" and .isMeta != true))' "$transcript" 2>/dev/null)"
 	prompt_json="$(jq -c '.message.content | if type == "string" then . else map(.text? // empty) | join("\n") end' <<< "$first" 2>/dev/null)"
 	prompt="$(jq -r . <<< "$prompt_json")"
-	if [[ "$agent_type" == worker-* && -n "$session" ]]; then
+	if [[ ( "$agent_type" == worker-* || "$agent_type" == general-purpose ) && -n "$session" ]]; then
 		local match_mode
 		for match_mode in exact mention; do
 			for candidate in "$RUN_RECORD_DIR"/*; do
@@ -114,7 +120,7 @@ native_hook() {
 				if [[ "$match_mode" == exact ]]; then
 					jq -ej . <<< "$prompt_json" | native_record_matches "$candidate" "$agent_type" || continue
 				else
-					native_record_mentions "$candidate" "$agent_type" "$prompt" || continue
+					native_unclaimed "$candidate" "$agent_type" "$agent_id" && native_record_mentions "$candidate" "$agent_type" "$prompt" || continue
 				fi
 				candidate_started="$(read_file "$candidate/start-ms")"
 				timestamp="$(jq -r 'try (.timestamp | capture("^(?<second>[^.Z]+)(?:\\.(?<ms>[0-9]+))?Z$")
@@ -130,6 +136,10 @@ native_hook() {
 				break 2
 			done
 		done
+	fi
+	if [[ "$agent_type" == general-purpose ]]; then
+		[[ -n "$record" ]] || return 0
+		agent_type="$(jq -r '.agent' <<< "$meta")"
 	fi
 	if [[ "$event" == subagent-start ]]; then
 		[[ -n "$record" ]] || return 0
@@ -182,7 +192,7 @@ native_row() {
 		| jq -cn --argjson in "$input" --argjson meta "$meta" \
 			--argjson weights "$(jq -c . "${record:+$record/draw-weights}" 2>/dev/null || echo null)" \
 			--arg why "$(read_file "${record:+$record/draw-why}")" --arg override "$(read_file "${record:+$record/override}")" \
-			--arg task "$task" --arg branch "$branch" --arg effort "$effort" --arg class "$(jq -r '.class // empty' <<< "$meta")" \
+			--arg agent "$agent_type" --arg task "$task" --arg branch "$branch" --arg effort "$effort" --arg class "$(jq -r '.class // empty' <<< "$meta")" \
 			--arg status "$status" --arg start_rev "$start_rev" --arg end_rev "$end_rev" --arg question "$question" "
 		def ant_tokens: $ANT_TOKENS;"'
 		[inputs] as $lines
@@ -195,7 +205,7 @@ native_row() {
 			| group_by(.id) | map([.[].content[]?] | unique_by(tojson)) | add // []
 			| map(if .type == "text" then (.text | strings | length) elif .type == "tool_use" then (.input | tojson | length) else 0 end)
 			| add // 0) as $visible_chars
-		| {provider: "ant", model: ($msgs | last | .model // null), agent: $in.agent_type,
+		| {provider: "ant", model: ($msgs | last | .model // null), agent: $agent,
 			effort: ($effort | select(. != "") // null), task_class: ($class | select(. != "") // null), task: ($task | select(. != "") // null),
 			task_size: $meta.size, ticket: $meta.ticket, status: ($status | select(. != "") // null),
 			branch: ($branch | select(. != "") // null), lane: $meta.lane, draw_weights: $weights,
@@ -235,4 +245,43 @@ native_locked() {
 		[[ -z "$worktree" ]] || reap_native_tree "$worktree"
 	fi
 	rm -rf "$lock"
+}
+
+# Codex hooks. The record gets the files codex-child writes, so the run is logged the same way.
+codex_hook() {
+	local event="$1" input="$2" agent_id session transcript name candidate record="" worktree
+	IFS=$'\t' read -r agent_id session transcript < <(jq -r '[.agent_id // "-", .session_id // "-", .agent_transcript_path // .transcript_path // "-"] | @tsv' <<< "$input")
+	[[ "$agent_id" =~ ^[A-Za-z0-9_-]+$ && -f "$transcript" ]] || return 0
+	name="$(jq -rn 'first(inputs | select(.type == "session_meta")) | .payload.agent_path // "" | split("/") | last // ""' "$transcript" 2>/dev/null)"
+	[[ -n "$name" ]] || return 0
+	for candidate in "$RUN_RECORD_DIR"/*; do
+		[[ "$(basename "$candidate" | tr - _)" == "$name" ]] && native_record_owned "$candidate" "$session" || continue
+		[[ "$(jq -r '.provider // empty' "$candidate/native")" == codex ]] || continue
+		[[ ! -f "$candidate/done" || "$(read_file "$candidate/agent-id")" == "$agent_id" ]] || continue
+		record="$candidate"
+		break
+	done
+	[[ -n "$record" ]] || return 0
+	printf '%s\n' "$agent_id" > "$record/agent-id"
+	touch "$record/started"
+	[[ "$event" == codex-stop ]] || return 0
+	(
+		trap '' HUP
+		export AGENT_STATE_DIR
+		AGENT_STATE_DIR="$(read_file "$record/dispatch-state")"
+		echo codex > "$record/provider"
+		jq -r '.agent' "$record/native" > "$record/agent"
+		jq -r '.effort' "$record/native" > "$record/effort"
+		jq -r '.model' <<< "$input" | tee "$record/model" > "$record/full-model"
+		jq -r '.last_assistant_message // ""' <<< "$input" > "$record/last-message"
+		jq -c --arg id "$agent_id" -n '[inputs | select(.type == "event_msg" and .payload.type == "token_count") | .payload.info.total_token_usage // empty] | last
+			| {type: "thread.started", thread_id: $id}, {type: "turn.completed", usage: .}' "$transcript" > "$record/result.jsonl"
+		date +%s > "$record/end-epoch"
+		echo 0 > "$record/exit-code"
+		child_row "$record"
+		worktree="$(read_file "$record/cwd")"
+		touch "$record/done"
+		[[ -z "$worktree" ]] || reap_native_tree "$worktree"
+	) < /dev/null > /dev/null 2>&1 &
+	disown
 }

@@ -214,7 +214,7 @@ function laneFixture(roles = ["pm-cc-platform"]) {
 	for (const role of roles) mkdirSync(join(w.state, "session-bus", `${role}-inbox`), { recursive: true })
 	for (const dir of ["config", "var"]) mkdirSync(join(w.machine, dir), { recursive: true })
 	symlinkSync(w.state, join(w.machine, "var/project"))
-	writeFileSync(join(w.machine, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", lanes: subscriptions }))
+	writeFileSync(join(w.machine, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", lanes: subscriptions, watch: { platform: "pm-cc-platform", qa: "pm-cd-qa", qaTargets: ["demo"] } }))
 	writeFileSync(join(status, "pr-21.json"), JSON.stringify({ labels: ["lane:platform"] }))
 	const replies = join(w.root, "replies")
 	mkdirSync(replies)
@@ -653,6 +653,76 @@ test("native hooks still link record, touch started/done, and log branch when PM
 		expect(existsSync(join(record, "done"))).toBe(true)
 		const rows = readFileSync(join(w.state, "model-runs.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line))
 		expect(rows[0]).toMatchObject({ kind: "run", task: "paraphrased", ticket: 9800, branch: "feat/9800-mock", status: "finished" })
+	} finally {
+		rmSync(w.root, { recursive: true, force: true })
+	}
+}, 20_000)
+
+test("a general-purpose worker is logged by its record, and other general-purpose agents run unlogged", async () => {
+	const w = fixture()
+	try {
+		const record = join(w.runtime, "run-records/generic")
+		mkdirSync(record, { recursive: true })
+		const prompt = `Work on docs/a.md. Worktree ${w.repo}, detached at main; branch feat/generic.`
+		writeFileSync(join(record, "native"), JSON.stringify({ provider: "claude", type: "general-purpose", agent: "worker-low", effort: "low", class: "docs", worktree: w.repo }))
+		writeFileSync(join(record, "owner-session"), "owner\n")
+		writeFileSync(join(record, "prompt"), prompt)
+		writeFileSync(join(record, "dispatch-state"), w.state + "\n")
+		const hook = (event: string, input: object) => w.run(["bash", join(tools, "launchers/model-runs.sh"), event], JSON.stringify({ session_id: "owner", ...input }), w.root)
+		const stop = (id: string, text: string) => {
+			const transcript = join(w.root, id + ".jsonl")
+			writeFileSync(transcript, JSON.stringify({ type: "user", message: { content: text } }) + "\n"
+				+ JSON.stringify({ type: "assistant", message: { id, model: "fixture", usage: { output_tokens: 9 }, content: [{ type: "text", text: "status: pass" }] } }) + "\n")
+			return hook("subagent-stop", { agent_type: "general-purpose", agent_id: id, agent_transcript_path: transcript, cwd: w.root }).status
+		}
+		expect(hook("native-prompt", { tool_input: { subagent_type: "general-purpose", prompt: "Say ok." } }).status).toBe(0)
+		expect(existsSync(join(record, "started"))).toBe(false)
+		expect(hook("native-prompt", { tool_input: { subagent_type: "general-purpose", prompt } }).status).toBe(0)
+		expect(existsSync(join(record, "started"))).toBe(true)
+		writeFileSync(join(record, "agent-id"), "worker1\n")
+		expect(stop("other", "Say ok.")).toBe(0)
+		expect(stop("reader", `Read the files in ${w.repo}.`)).toBe(0)
+		await Bun.sleep(300)
+		expect(existsSync(join(record, "done"))).toBe(false)
+		expect(existsSync(join(w.state, "model-runs.jsonl"))).toBe(false)
+		expect(stop("worker1", prompt)).toBe(0)
+		for (let i = 0; i < 200 && !existsSync(join(record, "done")); i++) await Bun.sleep(25)
+		const rows = readFileSync(join(w.state, "model-runs.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line))
+		expect(rows).toHaveLength(1)
+		expect(rows[0]).toMatchObject({ task: "generic", agent: "worker-low", effort: "low", status: "finished", run_id: "worker1" })
+	} finally {
+		rmSync(w.root, { recursive: true, force: true })
+	}
+}, 20_000)
+
+test("a Codex subagent is logged by its task name, and others are ignored", async () => {
+	const w = fixture()
+	try {
+		const record = join(w.runtime, "run-records/one-task")
+		mkdirSync(record, { recursive: true })
+		writeFileSync(join(record, "native"), JSON.stringify({ provider: "codex", type: "default", agent: "worker-high", effort: "high", model: "gpt-x" }))
+		for (const [name, text] of Object.entries({ "owner-session": "thread", "dispatch-state": w.state, cwd: w.repo, class: "docs" })) writeFileSync(join(record, name), text + "\n")
+		const send = (event: string, id: string, name: string) => {
+			const transcript = join(w.root, id + ".jsonl")
+			writeFileSync(transcript, [
+				{ type: "session_meta", payload: { id, agent_path: `/root/${name}` } },
+				{ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 7 } } } },
+			].map(row => JSON.stringify(row)).join("\n") + "\n")
+			return w.run(["bash", join(tools, "launchers/model-runs.sh"), event], JSON.stringify({
+				session_id: "thread", agent_id: id, agent_type: "default", model: "gpt-x", last_assistant_message: "status: pass",
+				...(event === "codex-stop" ? { agent_transcript_path: transcript } : { transcript_path: transcript }),
+			}), w.root).status
+		}
+		expect(send("codex-stop", "a0", "something_else")).toBe(0)
+		expect(existsSync(join(record, "agent-id"))).toBe(false)
+		expect(send("codex-start", "a1", "one_task")).toBe(0)
+		expect(readFileSync(join(record, "agent-id"), "utf8")).toBe("a1\n")
+		expect(existsSync(join(record, "done"))).toBe(false)
+		expect(send("codex-stop", "a1", "one_task")).toBe(0)
+		for (let i = 0; i < 200 && !existsSync(join(record, "done")); i++) await Bun.sleep(25)
+		const rows = readFileSync(join(w.state, "model-runs.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line))
+		expect(rows).toHaveLength(1)
+		expect(rows[0]).toMatchObject({ agent: "worker-high", provider: "oai", model: "gpt-x", effort: "high", status: "finished", run_id: "a1", tokens_in: 100, tokens_cached: 40, tokens_out: 7 })
 	} finally {
 		rmSync(w.root, { recursive: true, force: true })
 	}

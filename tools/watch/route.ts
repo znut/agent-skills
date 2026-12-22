@@ -2,14 +2,15 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Write } from "../bgh/self-events"
-import { agentStateDir } from "../lib/config.mjs"
+import { agentStateDir, stateConfig } from "../lib/config.mjs"
 import { writeAtomic } from "../lib/fs-util.mjs"
 import { capSources, ciLine, ghJson, handedOverFailure, timelineLines, workerLines, type CiLogEvent, type Failure, type TimelineEvent } from "./event-lines"
 import { rolePattern } from "./read-events.mjs"
 import { type Dispatch, creatorsOf, ownersOf, prOwner, roleLane, type Owner, watchesPr } from "../../plugins/agent-ui/hooks/owners"
 
-const PLATFORM = "pm-cc-platform"
-const QA = "pm-cd-qa"
+const stateDir = agentStateDir()
+const { platform: PLATFORM = "pm-cc-main", qa: QA, qaTargets = [] }: { platform?: string; qa?: string; qaTargets?: string[] } =
+	(stateDir && stateConfig(stateDir)?.watch) || {}
 type Lanes = Record<string, string[]>
 type Position = { ino: number; offset: number; matched?: Record<string, number> }
 type Snapshot = {
@@ -141,7 +142,7 @@ function dispatches(state: string, records: string, roles: string[]) {
 		const time = Number(read(join(record, "dispatch-ms")))
 		dispatched.push({ role, branch, time })
 	}
-	return { owners: ownersOf(dispatched), tasks }
+	return { owners: ownersOf(dispatched, QA), tasks }
 }
 
 function routeCi(
@@ -171,9 +172,9 @@ function routeCi(
 			}
 		} else if (event.type === "main-green" && (!event.event || event.event === "push")) {
 			for (const role of Object.keys(watching)) add(role, line)
-		} else if ((event.type === "deploy-live" && event.target === "demo") || event.type === "release-promoted") {
+		} else if (QA && ((event.type === "deploy-live" && qaTargets.includes(event.target ?? "")) || event.type === "release-promoted")) {
 			add(QA, line)
-		} else if (event.type !== "deploy-live" && event.outcome !== "published") {
+		} else if ((!QA || event.type !== "deploy-live") && event.outcome !== "published") {
 			add(PLATFORM, line)
 		}
 	}
@@ -294,9 +295,9 @@ function route(state: string) {
 		return batch
 	}
 
-	const creators = creatorsOf(files(join(state, "self-events")).filter(name => name.endsWith(".writes")).flatMap(name => jsonLines<Write>(read(join(state, "self-events", name))).map(write => ({ ...write, role: name.slice(0, -".writes".length) }))), process.env.GH_REPO ?? "")
+	const creators = creatorsOf(files(join(state, "self-events")).filter(name => name.endsWith(".writes")).flatMap(name => jsonLines<Write>(read(join(state, "self-events", name))).map(write => ({ ...write, role: name.slice(0, -".writes".length) }))), process.env.GH_REPO ?? "", QA)
 	function prRecipients(number: string, pr: Snapshot) {
-		const owner = prOwner(pr.branch, pr.labels ?? [], owners, creators.get(number))
+		const owner = prOwner(pr.branch, pr.labels ?? [], owners, creators.get(number), QA)
 		if (owner) return [...new Set([owner, ...mains])]
 		return roles.filter(role => watchesPr(role, pr.labels ?? []))
 	}
@@ -336,7 +337,7 @@ function route(state: string) {
 }
 
 if (import.meta.main) {
-	const state = agentStateDir()
+	const state = stateDir
 	if (process.argv.length !== 3 || process.argv[2] !== "--once" || !state) {
 		console.error(`usage: bun route.ts --once
 Process one gh-status batch and role inboxes for the launchd poller.

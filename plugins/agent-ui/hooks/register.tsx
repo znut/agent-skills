@@ -319,7 +319,7 @@ async function runRecordsDir($: $): Promise<string> {
   return `${base.replace(/\/+$/, '')}/${RUN_RECORDS}`
 }
 
-async function readPrOwners($: $, state: string, branches: Set<string>): Promise<Map<string, Owner[]>> {
+async function readPrOwners($: $, state: string, branches: Set<string>, qa?: string): Promise<Map<string, Owner[]>> {
   if (!branches.size) return new Map()
   const [dir, statePath] = await Promise.all([runRecordsDir($), realpath($, state)])
   const entries = (await listDir($, dir)).filter(entry => /^[a-z0-9-]+$/.test(entry.name))
@@ -333,7 +333,7 @@ async function readPrOwners($: $, state: string, branches: Set<string>): Promise
     if (project && project !== state && (!statePath || await realpath($, project) !== statePath)) return null
     return { role, branch, time: Number(time) }
   }))
-  return ownersOf(records.filter(record => record !== null))
+  return ownersOf(records.filter(record => record !== null), qa)
 }
 
 type RecordAgent = { mtimeMs: number; agentId: string; done: boolean }
@@ -367,7 +367,7 @@ function unfinishedAgents(agents: AgentInfo[], finished: Set<string>): AgentInfo
   })
 }
 
-async function readCreators($: $, state: string, repo: string | null): Promise<Map<string, string>> {
+async function readCreators($: $, state: string, repo: string | null, qa?: string): Promise<Map<string, string>> {
   const dir = `${state}/self-events`
   const files = (await listDir($, dir)).filter(entry => entry.kind === 'file' && entry.name.endsWith('.writes'))
   const writes = await Promise.all(files.map(async entry => {
@@ -382,7 +382,7 @@ async function readCreators($: $, state: string, repo: string | null): Promise<M
     })
     return rows
   }))
-  return creatorsOf(writes.flat(), repo ?? '')
+  return creatorsOf(writes.flat(), repo ?? '', qa)
 }
 
 async function readReadyPrs($: $): Promise<PrRow[]> {
@@ -390,17 +390,19 @@ async function readReadyPrs($: $): Promise<PrRow[]> {
   if (!root) return []
   const [state, role] = await Promise.all([resolveStateDir($), sessionRole($)])
   if (!state) return []
-  const [cache, repo] = await Promise.all([
+  const [cache, repo, config] = await Promise.all([
     refreshPrCache($, `${state}/gh-status`),
     resolveRepo($),
+    repoConfig($),
   ])
+  const qa = (config?.watch as { qa?: string } | undefined)?.qa
   const prs = [...cache.open.values()]
   const [owners, creators] = await Promise.all([
-    readPrOwners($, state, new Set(prs.map(pr => pr.branch).filter(Boolean))),
-    readCreators($, state, repo),
+    readPrOwners($, state, new Set(prs.map(pr => pr.branch).filter(Boolean)), qa),
+    readCreators($, state, repo, qa),
   ])
   return sortPrs(prs.filter(pr => {
-    const owner = prOwner(pr.branch, pr.labels, owners, creators.get(String(pr.number)))
+    const owner = prOwner(pr.branch, pr.labels, owners, creators.get(String(pr.number)), qa)
     return owner === role || ((!owner || roleLane(role) === 'main') && watchesPr(role, pr.labels))
   }))
 }
@@ -609,19 +611,31 @@ async function repoRoot($: $): Promise<string | null> {
   return (await gitCommonDir($))?.replace(/\/\.git$/, '') ?? null
 }
 
+async function toolsBase($: $): Promise<string> {
+  const [home, toolsHome] = await Promise.all([$.env.get('HOME'), $.env.get('AGENT_TOOLS_HOME')])
+  return (toolsHome || `${home}/.config/agent-tools`).replace(/^~(?=\/|$)/, () => home ?? '')
+}
+
+async function repoConfig($: $): Promise<Record<string, unknown> | null> {
+  return perRoot($, 'config', async () => {
+    const repo = (await resolveRepo($))?.toLowerCase()
+    if (!repo) return null
+    const base = await toolsBase($)
+    const entries = (await listDir($, `${base}/config`)).filter(entry => entry.name.endsWith('.json'))
+    const configs = await Promise.all(entries.map(async entry => jsonObject(await readText($, `${base}/config/${entry.name}`))))
+    return configs.find(one => `${one?.org}/${one?.repo}`.toLowerCase() === repo) ?? null
+  })
+}
+
 async function resolveStateDir($: $): Promise<string | null> {
   return perRoot($, 'state', async () => {
     const state = await $.env.get('AGENT_STATE_DIR')
     if (state) return state
-    const [home, toolsHome] = await Promise.all([$.env.get('HOME'), $.env.get('AGENT_TOOLS_HOME')])
-    const base = (toolsHome || `${home}/.config/agent-tools`).replace(/^~(?=\/|$)/, () => home ?? '')
+    const [home, base] = await Promise.all([$.env.get('HOME'), toolsBase($)])
     // Match agentStateDir in tools/lib/config.mjs: each repo has its own state.
     const primary = await repoRoot($)
     if (primary) {
-      const repo = (await resolveRepo($))?.toLowerCase()
-      const entries = repo ? (await listDir($, `${base}/config`)).filter(entry => entry.name.endsWith('.json')) : []
-      const configs = await Promise.all(entries.map(async entry => jsonObject(await readText($, `${base}/config/${entry.name}`))))
-      const config = configs.find(one => `${one?.org}/${one?.repo}`.toLowerCase() === repo)
+      const config = await repoConfig($)
       const slug = (home && primary.startsWith(`${home}/`) ? primary.slice(home.length + 1) : primary.slice(1)).replaceAll('/', '-')
       const dir = config ? `${base}/var/${config.name}` : `${base}/var/repos/${slug}`
       return (await realpath($, dir)) || dir

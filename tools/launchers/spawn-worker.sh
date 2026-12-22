@@ -248,21 +248,57 @@ ensure_worktree() {
 	printf '%s\n' "$cwd" > "$out/cwd"
 }
 
-native_line() {
-	local picked="$1" fallback="${2:-}" queued="" owner
-	# Only Claude Code can start a native subagent, and only one with a definition.
-	if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" || ! ( -f "$cwd/.claude/agents/$agent.md" || -f "$HOME/.claude/agents/$agent.md" ) ]]; then
-		[[ -z "$fallback" ]] || echo "$fallback, draw fell back to claude" >&2
-		launch_child claude "$CLAUDE_CHILD" "$picked"
-		return
-	fi
+# A worker from the session's own provider runs as its subagent; any other runs through a child script.
+# Prints the subagent type, or fails when this session cannot start and log one.
+native_type() {
+	local codex_home="${CODEX_HOME:-$HOME/.codex}" transcript
+	case "$1" in
+		claude)
+			[[ -n "${CLAUDE_CODE_SESSION_ID:-}" ]] || return 1
+			if [[ -f "$cwd/.claude/agents/$agent.md" || -f "$HOME/.claude/agents/$agent.md" ]]; then
+				echo "$agent"
+				return
+			fi
+			jq -e 'any(.hooks.SubagentStop[]? | select((.matcher // "") | split("|") | index("general-purpose")) | .hooks[].command; test("model-runs"))' \
+				"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" > /dev/null 2>&1 || return 1
+			echo general-purpose
+			;;
+		codex)
+			[[ -z "${CLAUDE_CODE_SESSION_ID:-}" && -n "${CODEX_THREAD_ID:-}" ]] || return 1
+			grep -qF "[hooks.state.\"$codex_home/hooks.json:subagent_stop:" "$codex_home/config.toml" 2>/dev/null || return 1
+			# A sandboxed session needs an approval for each commit, and its subagents inherit that.
+			transcript="$(find "$codex_home/sessions" -name "rollout-*-$CODEX_THREAD_ID.jsonl" 2>/dev/null | head -n1)"
+			[[ -n "$transcript" ]] && grep '"type":"turn_context"' "$transcript" | tail -n1 |
+				jq -e '.payload.sandbox_policy.type == "danger-full-access"' > /dev/null 2>&1 || return 1
+			codex_session_pid > /dev/null || return 1
+			echo default
+			;;
+	esac
+}
+
+codex_session_pid() {
+	local pid="$$"
+	while [[ "$pid" =~ ^[0-9]+$ ]] && (( pid > 1 )); do
+		[[ "$(basename -- "$(ps -o comm= -p "$pid")")" != codex ]] || { echo "$pid"; return; }
+		pid="$(ps -o ppid= -p "$pid" | tr -d ' ')"
+	done
+	return 1
+}
+
+start_native() {
+	local provider="$1" type="$2" picked="$3" fallback="${4:-}" queued="" owner pid task_name=""
 	owner="$(worker_owner_session)"
 	while :; do
 		acquire_draw_lock
 		if [[ -f "$out/done" || "$(cat "$out/queue-pid")" != "$$" ]]; then
 			die "dispatch '$task' was cancelled"
 		fi
-		worker_capacity claude "$owner" "$lane"
+		worker_capacity "$provider" "$owner" "$lane"
+		if [[ -n "$busy" && "$provider" == codex && -z "$gpt" ]] && provider_available native; then
+			release_draw_lock
+			native_draw "$busy"
+			return
+		fi
 		worker_dependency "$out"
 		[[ -n "$busy" ]] || break
 		[[ -n "$queued" ]] || { worker_queued 2> "$out/admission"; cat "$out/admission" >&2; }
@@ -270,15 +306,21 @@ native_line() {
 		release_draw_lock
 		sleep 5
 	done
-	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/started"
+	rm -f "$out/pid" "$out/pid-start" "$out/queue-pid" "$out/provider" "$out/agent" "$out/started" "$out/owner-pid"
 	[[ -z "$queued" ]] || touch "$out/native-queued"
 	if [[ ! "$prompt_file" -ef "$out/prompt" ]]; then
 		cp "$prompt_file" "$out/prompt"
 	fi
 	printf '%s\n' "$owner" > "$out/owner-session"
-	jq -cn --arg agent "$agent" --arg model "$picked" --arg effort "${agent#worker-}" --arg task "$task" --arg class "$task_class" \
+	if [[ "$provider" == codex ]]; then
+		pid="$(codex_session_pid)"
+		printf '%s\n%s\n' "$pid" "$(ps -o lstart= -p "$pid")" > "$out/owner-pid"
+		# Codex encrypts the message it gives a subagent, so its hooks find the run by this name.
+		task_name=" task_name=${task//-/_}"
+	fi
+	jq -cn --arg provider "$provider" --arg type "$type" --arg agent "$agent" --arg model "$picked" --arg effort "${agent#worker-}" --arg task "$task" --arg class "$task_class" \
 		--arg worktree "$cwd" --arg lane "$lane" --arg size "$task_size" --arg ticket "$ticket" \
-		'{agent: $agent, model: $model, effort: $effort, class: $class, size: $size, ticket: ($ticket | tonumber? // null),
+		'{provider: $provider, type: $type, agent: $agent, model: $model, effort: $effort, class: $class, size: $size, ticket: ($ticket | tonumber? // null),
 			task: $task, worktree: $worktree, lane: ($lane | select(. != "") // null)}' \
 		> "$out/native"
 	if [[ -n "$fallback" ]]; then
@@ -286,9 +328,30 @@ native_line() {
 	fi
 	rm -f "$out/start-rev"
 	record_worker_start "$out" "$cwd"
-	admit_native "$out" claude
+	admit_native "$out" "$provider"
 	release_draw_lock
-	printf 'native agent=%s model=%s worktree=%s prompt=%s\n' "$agent" "$picked" "$cwd" "$out/prompt"
+	printf 'native agent=%s model=%s effort=%s%s worktree=%s prompt=%s\n' "$type" "$picked" "${agent#worker-}" "$task_name" "$cwd" "$out/prompt"
+}
+
+start_claude() {
+	local type family
+	if type="$(native_type claude)"; then
+		# The Agent tool takes a model family, not a version.
+		family="$(model_id ant "$1" | sed -nE 's/^claude-([a-z]+)-.*/\1/p')"
+		start_native claude "$type" "${family:-$1}" "${2:-}"
+		return
+	fi
+	[[ -z "${2:-}" ]] || echo "$2, draw fell back to claude" >&2
+	launch_child claude "$CLAUDE_CHILD" "$1"
+}
+
+start_codex() {
+	local type
+	if type="$(native_type codex)"; then
+		start_native codex "$type" "$(model_id oai "$1")"
+		return
+	fi
+	launch_child gpt "$CODEX_CHILD" "$@"
 }
 
 compatible_review=""
@@ -344,7 +407,7 @@ record_draw() {
 native_draw() {
 	draw_worker ant
 	record_draw
-	native_line "${cell#ant:}" "$1"
+	start_claude "${cell#ant:}" "$1"
 }
 
 launch_child() {
@@ -370,7 +433,7 @@ out="$RUN_RECORD_DIR/$task"
 
 if [[ -n "$gpt" ]]; then
 	ensure_worktree
-	launch_child gpt "$CODEX_CHILD" "$gpt"
+	start_codex "$gpt"
 	exit 0
 fi
 
@@ -398,11 +461,11 @@ record_draw
 
 case "$cell" in
 	ant:*)
-		native_line "${cell#ant:}"
+		start_claude "${cell#ant:}"
 		exit 0
 		;;
 	oai:*)
-		launch_child gpt "$CODEX_CHILD" "${cell#oai:}" draw
+		start_codex "${cell#oai:}" draw
 		;;
 	gem:*)
 		launch_child agy "$AGY_CHILD" "${cell#gem:}" draw

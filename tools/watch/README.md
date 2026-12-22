@@ -39,12 +39,10 @@ that PR or a watched issue. A shared GitHub login does not identify a role.
 Workers report to the dispatching PM. A main or release failure goes to
 the PM who dispatched the merged branch. Without a matching record, the
 subscriber with the latest owned merge in an affected lane takes it.
-Ties without any merge history use role name order. Platform takes
-unmatched failures, step time limits with exit 124 and runner faults. `main`
-gets all of these too, so a repo without lanes needs no platform session.
-
-Platform receives deploys. The QA role `pm-cd-qa` receives only demo
-deploys, promoted releases and its own inbox.
+Ties without any merge history use role name order. Unmatched failures, step
+time limits with exit 124 and runner faults go to the `main` session, which gets
+every other CI event too. A repo can name its own platform and QA roles in the
+[config](../README.md#config-contract-agent_tools_homeconfignamejson)'s `watch`.
 
 ## Role inboxes
 

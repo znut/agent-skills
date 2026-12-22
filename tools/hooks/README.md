@@ -14,7 +14,7 @@ checkout, so run the installer from the permanent clone after the change lands.
 | Harness | User settings | Installed entries |
 | --- | --- | --- |
 | Claude Code | `~/.claude/settings.json` | WorktreeCreate, Bash and Monitor guards, native worker prompt and run hooks |
-| Codex | `${CODEX_HOME:-~/.codex}/hooks.json` | Bash guards and the Stop watch guard |
+| Codex | `${CODEX_HOME:-~/.codex}/hooks.json` | Bash guards, native worker run hooks and the Stop watch guard |
 | Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json` | The role event reader, unless already loaded by its standard extension symlink |
 
 Restart Claude Code and Codex and reload Pi. Open `/hooks` in Codex to inspect
@@ -32,7 +32,8 @@ Code PM sessions. Remove superseded project hook entries at cutover.
 - `worktree-create` and `model-runs` use the shared
   [launcher configuration](../launchers/README.md). The prompt guard refuses a
   `worker-*` agent that has no open `spawn-worker` record in this session, so
-  every native run is logged with its task, ticket and branch.
+  every native run is logged with its task, ticket and branch. Other
+  `general-purpose` agents run as usual and are not logged.
 
 ## Codex Stop guard
 

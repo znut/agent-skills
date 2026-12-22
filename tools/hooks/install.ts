@@ -29,12 +29,16 @@ const claude: Hooks = {
 		{ matcher: "Agent", hooks: [modelRuns("native-prompt", "native-worker-prompt")] },
 		{ matcher: "Monitor", hooks: [bashGuard("monitor-loop-guard")] },
 	],
-	SubagentStart: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh", hooks: [modelRuns("subagent-start")] }],
-	SubagentStop: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh|reviewer", hooks: [modelRuns("subagent-stop")] }],
+	SubagentStart: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh", hooks: [modelRuns("subagent-start")] },
+		{ matcher: "general-purpose", hooks: [modelRuns("subagent-start")] }],
+	SubagentStop: [{ matcher: "worker-low|worker-medium|worker-high|worker-xhigh|reviewer", hooks: [modelRuns("subagent-stop")] },
+		{ matcher: "general-purpose", hooks: [modelRuns("subagent-stop")] }],
 }
 const codexWatchGuard = command("bun --config=/dev/null --no-env-file", "hooks/codex-watch-guard.mjs", "watch-guard", 15)
 const codex: Hooks = {
 	PreToolUse: [{ matcher: "^Bash$", hooks: ["reset-guard", "force-push-guard"].map(bashGuard) }],
+	SubagentStart: [{ hooks: [modelRuns("codex-start")] }],
+	SubagentStop: [{ hooks: [modelRuns("codex-stop")] }],
 	Stop: [{ hooks: [codexWatchGuard] }],
 }
 const retiredClaudeCommands = new Set([bashGuard("watch-guard").command, codexWatchGuard.command, modelRuns("session-end").command])

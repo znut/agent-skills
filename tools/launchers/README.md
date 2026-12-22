@@ -16,8 +16,8 @@ Links each launcher and [review command](../review/README.md) into `~/.local/bin
 `.sh`, as `boot-report` is linked. Run it from the clone the skills install
 uses so the launcher links keep pointing at the installed clone.
 
-Then set how many workers may run at once, in
-`~/.config/agent-tools/worker-caps.json`:
+To change how many workers may run at once, write
+`~/.config/agent-tools/worker-caps.json`. Without it these limits apply:
 
 ```json
 { "claude": 3, "codex": 3, "antigravity": 3, "total": 6 }
@@ -69,6 +69,28 @@ Keep the PR on the branch named in the contract so the launcher can release
 the next worker when GitHub reports the PR merged or closed.
 
 The launcher passes the contract through verbatim.
+
+## Native or script
+
+A worker from the session's own provider runs as its subagent. Any other runs
+through a child script.
+
+| Session | Claude worker | GPT worker | Antigravity worker |
+|---|---|---|---|
+| Claude Code | subagent | script | script |
+| Codex with full access | script | subagent | script |
+| Codex in a sandbox, Pi, a plain shell | script | script | script |
+
+For a subagent, `spawn-worker` starts nothing. It prints a `native` line, and you
+start the subagent with exactly those values and the text of the `prompt` file:
+
+- Claude Code: the Agent tool with `subagent_type` = `agent`, `model`, and
+  `effort`.
+- Codex: `spawn_agent` with `task_name`, `model`, `reasoning_effort` = `effort`,
+  and `fork_turns` = `none`.
+
+The [run hooks](../hooks/README.md) log it. Without them, or before Codex trusts
+them in `/hooks`, the script runs instead.
 
 ## Worker delivery
 

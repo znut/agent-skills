@@ -82,8 +82,10 @@ shows the shape (fill-me-in placeholders); copy it to
 | `board.owner` | board-snapshot, gh-status board probe | yes, if using board-snapshot | GitHub org that owns the ProjectV2 board |
 | `board.projectNumber` | board-snapshot, gh-status board probe | yes, if using board-snapshot | ProjectV2 number (the `N` in `github.com/orgs/<org>/projects/N`) |
 | `releaseModule` | gh-status | no | Absolute path to a module exporting `pollRelease(config, prevState, headers)`, called each cycle; it returns `{events, state}`: the events (`release-run`, `release-promoted`, `release-red`, `deploy-live`, shapes in [EVENTS.md](watch/EVENTS.md)) append to `events/ci.log`, the state persists in `state.json`. The module reads any other fields it needs from the same config |
+| `watch` | watch, agent-ui | no | `platform`: the role that takes failures no PM owns (default `pm-cc-main`). `qa`: a role that gets only promoted releases, deploys to its `qaTargets`, and its inbox; without it these go to `platform` |
 
-A repo needs a config only for a board, a release module, or its own token.
+A repo needs a config only for a board, a release module, its own token, or
+these roles.
 Without one, the poller covers the repo once `boot-report` has run there, using
 that checkout's `gh` login.
 

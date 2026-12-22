@@ -69,6 +69,18 @@ export function agentStateDir(env = process.env, cwd = process.cwd()) {
 	}
 }
 
+/** The config whose var/<name> is this state directory, if any. */
+export function stateConfig(state) {
+	const real = path => {
+		try {
+			return realpathSync(path)
+		} catch {
+			return path
+		}
+	}
+	return configsIn(configDir()).find(c => real(varDir(c.name)) === real(state))
+}
+
 /** Provider quota belongs to the account, so every repo on the machine shares it. */
 export function providersDir(env = process.env) {
 	if (env.AGENT_PROVIDERS_DIR) return env.AGENT_PROVIDERS_DIR

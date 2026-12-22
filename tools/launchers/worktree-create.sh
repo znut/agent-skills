@@ -51,6 +51,7 @@ if [ -z "$base" ] && git -C "$primary" show-ref -q refs/remotes/origin/main; the
 	base=origin/main
 fi
 [ "$mode" != codex ] || [ -n "$base" ] || { echo "worktree-create: fetched default branch is missing" >&2; exit 2; }
+[ -n "$base" ] || git rev-parse -q --verify HEAD > /dev/null || { echo "worktree-create: this repo has no commits yet; make a first commit, then try again" >&2; exit 1; }
 if [ "$mode" = codex ]; then
 	mkdir -p "$RUN_RECORD_DIR/$name"
 	source "$here/../worker-draw/worker-caps.sh"

@@ -12,10 +12,7 @@ load_heavy_slots() {
 
 load_worker_caps() {
 	local file="${AGENT_TOOLS_HOME:-$HOME/.config/agent-tools}/worker-caps.json" val key
-	[[ -f "$file" ]] || {
-		echo "worker-caps: missing caps file: $file" >&2
-		return 1
-	}
+	[[ -f "$file" ]] || { CLAUDE_CAP=3 CODEX_CAP=3 ANTIGRAVITY_CAP=3 TOTAL_CAP=6; return 0; }
 	for key in claude codex antigravity total; do
 		val="$(jq -er --arg k "$key" '.[$k] | select(type == "number" and . >= 0 and . == floor)' "$file" 2>/dev/null)" || {
 			echo "worker-caps: missing or invalid key '$key' in $file" >&2
@@ -82,10 +79,18 @@ owner_session_live() {
 	return 1
 }
 
+native_provider() { jq -r '.provider // "claude"' "$1/native" 2>/dev/null || echo claude; }
+
 # The one liveness rule for a native worker: its owner Claude session runs and Claude Code's own
 # subagent meta does not say finished. Marker files (started, done) never keep it alive.
+# A Codex one lives while the Codex process that started it runs.
 native_live() {
-	local session id
+	local session id pid
+	if [[ -f "$1/native" && "$(native_provider "$1")" == codex ]]; then
+		pid="$(sed -n 1p "$1/owner-pid" 2>/dev/null)"
+		[[ -n "$pid" && "$(ps -o lstart= -p "$pid" 2>/dev/null)" == "$(sed -n 2p "$1/owner-pid")" ]]
+		return
+	fi
 	[[ -f "$1/native" ]] && session="$(cat "$1/owner-session" 2>/dev/null)" && owner_session_live "$session" || return 1
 	id="$(cat "$1/agent-id" 2>/dev/null)" || return 0
 	! jq -e '.finished == true' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$session/subagents/agent-$id.meta.json" > /dev/null 2>&1
@@ -123,7 +128,7 @@ count_workers() {
 		[[ -d "$d" && ! -f "$d/done" ]] || continue
 		if [[ -f "$d/native" ]]; then
 			native_live "$d" || continue
-			provider=claude
+			provider="$(native_provider "$d")"
 		elif [[ -f "$d/pid" && -f "$d/agent" && -f "$d/provider" ]] && is_worker "$(<"$d/agent")"; then
 			provider="$(<"$d/provider")"
 			case "$provider" in claude | openai | codex | antigravity) ;; *) continue ;; esac

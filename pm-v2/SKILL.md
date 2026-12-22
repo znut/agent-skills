@@ -64,7 +64,10 @@ a chat message.
 - Make most mocks yourself, since the user looks and answers as you go. Dispatch
   a mock only when it is a whole new workflow.
 - Dispatch with `spawn-worker`, using the
-  [worker contract](../tools/launchers/README.md#worker-contract).
+  [worker contract](../tools/launchers/README.md#worker-contract). When it prints
+  a `native` line, start that
+  [subagent](../tools/launchers/README.md#native-or-script) yourself with the
+  printed model and effort.
 - The [draw](../tools/worker-draw/README.md#draw) picks the model and effort
   from logged results. Your part is an honest `--class` and `--size`, and
   logging what the review log can't see: `model-runs tl-return` when you send

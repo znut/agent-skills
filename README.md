@@ -38,11 +38,12 @@ setup script using the same links for the harness that runs the task.
 
 1. Write an `AGENTS.md` that says where specs live, how to run the checks, how
    work is delivered, and who merges.
-2. Allow the check commands in the repo's `.claude/settings.json`, such as
-   `{"permissions": {"allow": ["Bash(npm test *)"]}}`. A background Claude
-   worker can't ask, so it can't run a command that isn't allowed.
+2. A background Claude worker can run Bun commands and the repo's `scripts/`.
+   If the checks use anything else, such as `npm test` or `make`, allow it in
+   the repo's `.claude/settings.json`:
+   `{"permissions": {"allow": ["Bash(npm test *)"]}}`.
 3. Open the repo in Claude Code and accept the trust prompt. Until then Claude
-   ignores that list.
+   ignores that file.
 4. Run `/pm-v2`.
 
 To send work to `spawn-worker`, first install the
