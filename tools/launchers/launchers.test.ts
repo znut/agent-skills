@@ -568,6 +568,8 @@ describe("model-runs tl-return", () => {
 		expect(rows(w.state)[0]).toMatchObject({ kind: "tl_return", branch: "feat/x", reason: "bounce" });
 		const bad = w.run("model-runs.sh", ["tl-return", "feat/x", "--reason", "nope"]);
 		expect(bad.stderr).toContain("Usage: model-runs.sh tl-return");
+		expect(w.run("model-runs.sh", ["po_rework", "--help"]).stderr).toContain("Usage: model-runs.sh po_rework");
+		expect(w.run("model-runs.sh", ["tl-return", "--help", "--reason", "bounce"]).stderr).toContain("Usage: model-runs.sh tl-return");
 		expect(rows(w.state)).toHaveLength(1);
 	});
 });

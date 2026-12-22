@@ -35,7 +35,9 @@ function isNoise(text) {
 }
 
 function cleanUserText(text) {
-	return text
+	// A request typed after a slash command, such as `/pm-v2 <request>`.
+	const args = /^<command-(?:name|message)>[\s\S]*?<command-args>([\s\S]*?)<\/command-args>/.exec(text)
+	return (args ? args[1] : text)
 		.replace(/^The user sent a new message while you were working:\s*\n/, "")
 		.replace(/\n\nThis is how Claude Code surfaces messages the user sends mid-turn[\s\S]*$/, "")
 		.trim()
@@ -58,6 +60,7 @@ export function extractDigest(jsonlPath, { hours = 24, now = Date.now(), maxRepl
 	const cutoff = now - hours * 3600_000
 	const raw = readFileSync(jsonlPath, "utf8")
 	const turns = []
+	const seen = new Set()
 	let current = null
 	let lastTs = Number.NaN
 
@@ -78,7 +81,10 @@ export function extractDigest(jsonlPath, { hours = 24, now = Date.now(), maxRepl
 		const texts = extractText(msg.content)
 		if (msg.role === "user") {
 			const poTexts = texts.map((t) => cleanUserText(t.trim())).filter((t) => !isNoise(t))
+				// Saved API requests repeat messages that already have their own row.
+				.filter((t) => !obj.type || obj.type === "user" || !seen.has(t))
 			if (!poTexts.length) continue
+			for (const t of poTexts) seen.add(t)
 			if (current) turns.push(current)
 			current = {
 				ts: new Date(ts).toISOString().slice(0, 16).replace("T", " ") + "Z",
@@ -99,7 +105,7 @@ export function extractDigest(jsonlPath, { hours = 24, now = Date.now(), maxRepl
 
 export function resolveSessionFile({ file, sessionId, cwd = process.cwd(), projectsRoot = join(homedir(), ".claude", "projects") } = {}) {
 	if (file) return resolve(file)
-	const slug = resolve(cwd).replaceAll("/", "-")
+	const slug = resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-") // the way Claude Code names the folder
 	const dir = join(projectsRoot, slug)
 	if (!existsSync(dir)) return null
 	if (sessionId) {

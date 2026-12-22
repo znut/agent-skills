@@ -27,24 +27,30 @@ test("extractDigest keeps pre-compaction PO turns, strips fyi/tool noise, and pa
 			// Afternoon PO turn after compaction
 			{ timestamp: "2026-12-16T08:00:00Z", message: { role: "user", content: [{ type: "text", text: "Use opt-in auto-ready label only" }] } },
 			{ timestamp: "2026-12-16T08:00:20Z", message: { role: "assistant", content: [{ type: "text", text: "Updated skills and sent Platform the 4 guardrails." }] } },
+			// A request typed after a slash command
+			{ timestamp: "2026-12-16T09:00:00Z", message: { role: "user", content: "<command-message>pm-v2</command-message>\n<command-name>/pm-v2</command-name>\n<command-args>Work through the specs tonight</command-args>" } },
+			{ timestamp: "2026-12-16T09:00:00Z", type: "api-request-blob", message: { role: "user", content: [{ type: "text", text: "<system-reminder>x</system-reminder>" }, { type: "text", text: "<command-name>/pm-v2</command-name>\n<command-args>Work through the specs tonight</command-args>" }] } },
+			{ timestamp: "2026-12-16T09:00:20Z", message: { role: "assistant", content: [{ type: "text", text: "Both are built." }] } },
 		]
 		const file = join(dir, "sess-1.jsonl")
 		writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n")
 
 		const turns = extractDigest(file, { hours: 24, now })
-		expect(turns).toHaveLength(2)
+		expect(turns).toHaveLength(3)
 		expect(turns[0].user).toBe("Keep d1-move for DR, drop HOSTNAME_CACHE")
 		expect(turns[0].reply).toBe("Dispatched drop HOSTNAME_CACHE; kept d1-move untouched.")
 		expect(turns[1].user).toBe("Use opt-in auto-ready label only")
 		expect(turns[1].reply).toBe("Updated skills and sent Platform the 4 guardrails.")
 
+		expect(turns[2]).toMatchObject({ user: "Work through the specs tonight", reply: "Both are built." })
+
 		const projects = join(dir, "projects")
-		const slugDir = join(projects, "-tmp-repo")
+		const slugDir = join(projects, "-tmp-my-repo-v1")
 		mkdirSync(slugDir, { recursive: true })
 		const s1 = join(slugDir, "abc.jsonl")
 		writeFileSync(s1, "")
-		expect(resolveSessionFile({ sessionId: "abc", cwd: "/tmp/repo", projectsRoot: projects })).toBe(s1)
-		expect(resolveSessionFile({ cwd: "/tmp/repo", projectsRoot: projects })).toBe(s1)
+		expect(resolveSessionFile({ sessionId: "abc", cwd: "/tmp/my_repo.v1", projectsRoot: projects })).toBe(s1)
+		expect(resolveSessionFile({ cwd: "/tmp/my_repo.v1", projectsRoot: projects })).toBe(s1)
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
 	}

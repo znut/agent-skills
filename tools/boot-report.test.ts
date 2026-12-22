@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 test("boot-report uses agent.env through its installed symlink and honors AGENT_STATE_DIR", () => {
 	const dir = mkdtempSync(join(tmpdir(), "boot-report-"));
 	try {
-		const checkout = join(dir, "checkout");
+		const checkout = join(dir, "check_out.v1");
 		const configured = join(dir, "state=");
 		const overridden = join(dir, "override");
 		for (const state of [configured, overridden]) {
@@ -105,7 +105,7 @@ esac
 		expect(portal.stdout).not.toContain("#17");
 		expect(new Set(readFileSync(join(dir, "labels"), "utf8").trim().split("\n"))).toEqual(new Set(["lane:platform", "lane:portal"]));
 		expect(run(overridden, "tl-platform").status).toBe(2);
-		const slug = realpathSync(checkout).replaceAll("/", "-");
+		const slug = realpathSync(checkout).replace(/[^a-zA-Z0-9]/g, "-");
 		const claudeCfg = join(dir, "claude-cfg");
 		const projDir = join(claudeCfg, "projects", slug);
 		mkdirSync(projDir, { recursive: true });

@@ -63,6 +63,8 @@ a chat message.
   Dispatch heavy, multi-file, or parallel work to one worker per topic.
 - Make most mocks yourself, since the user looks and answers as you go. Dispatch
   a mock only when it is a whole new workflow.
+- Links here start from this file's real path (`realpath`), not from the
+  harness's skills folder.
 - Dispatch with `spawn-worker`, using the
   [worker contract](../tools/launchers/README.md#worker-contract). When it prints
   a `native` line, start that

@@ -194,7 +194,7 @@ fi
 
 # 2d. Memory index — Claude Code auto-memory index for this checkout, if any.
 section "Memory index"
-mem_slug=$(printf '%s' "$repo_root" | sed 's|/|-|g')
+mem_slug=$(printf '%s' "$repo_root" | sed 's|[^a-zA-Z0-9]|-|g') # the way Claude Code names the folder
 claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 mem_index="$claude_dir/projects/${mem_slug}/memory/MEMORY.md"
 if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$mem_index" ]; then

@@ -68,6 +68,10 @@ Use an explicit predecessor for work that depends on a different ticket.
 Keep the PR on the branch named in the contract so the launcher can release
 the next worker when GitHub reports the PR merged or closed.
 
+To send a branch back, dispatch with `--continues <branch> --reason block`. In
+the contract, write "on branch <b> at <sha>" instead of "detached at …; branch
+<b>", and list what to fix.
+
 The launcher passes the contract through verbatim.
 
 ## Native or script
