@@ -276,7 +276,10 @@ render_brief() {
 	if [[ -n "$scan_file" ]]; then
 		printf 'Read the repository added-line scan at `%s` and apply its findings within your focus.\n\n' "$scan_file"
 	fi
-	if [[ -n "$spec" ]]; then
+	if [[ "$spec" == /* && "$spec" != "$cwd"/* && -f "$spec" ]]; then
+		# A reviewer can read only its own checkout.
+		printf 'The spec, from `%s`:\n\n<spec>\n%s\n</spec>\n\n' "$spec" "$(cat "$spec")"
+	elif [[ -n "$spec" ]]; then
 		printf 'Read the spec at `%s`.\n\n' "$spec"
 	elif [[ "$ticket" == *#* ]]; then
 		printf 'Read ticket #%s with `gh issue view %s --repo %s --json title,body,comments`.\n\n' "${ticket##*#}" "${ticket##*#}" "${ticket%#*}"
@@ -285,7 +288,7 @@ render_brief() {
 	fi
 	printf 'Apply the task Goal and the repository coding and review guidelines across real callers. Report only real blockers — never speculative races, harmless retry skew, style nits, or defensive bloat.\n\n'
 	printf '## Verdict\n\n'
-	printf 'Write nothing and start your final message with exactly `PASS` or `BLOCK`. Include a line reading exactly `Consumers:` followed by the consumer list. For each BLOCK, give the file and line, the defect and how to verify it. The launcher publishes the verdict as `.review-verdicts/%s-%s.md`.\n' "$key" "$focus"
+	printf 'Write nothing and start your final message with exactly `PASS` or `BLOCK`. Then start a line with `Consumers:` and list them. For each BLOCK, give the file and line, the defect and how to verify it. The launcher publishes the verdict as `.review-verdicts/%s-%s.md`.\n' "$key" "$focus"
 }
 
 common_dir="$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir)"
@@ -322,7 +325,7 @@ render_briefs() {
 		review_focus_diff "$base" "$sha" "$focus" "$focuses_raw" > "$patch_file"
 		prior="$verdict_dir/$previous-$base-$focus.md"
 		if [[ "$previous_scopes" == "$focuses_raw" && -s "$prior" ]] &&
-			head -n 1 "$prior" | grep -qxE 'PASS|BLOCK' && grep -qx 'Consumers:' "$prior"; then
+			head -n 1 "$prior" | grep -qxE 'PASS|BLOCK' && grep -q '^Consumers:' "$prior"; then
 			review_focus_diff "$previous" "$sha" "$focus" "$focuses_raw" > "$patch_file.delta"
 			if (( $(wc -c < "$patch_file.delta") + $(wc -c < "$prior") < $(wc -c < "$patch_file") )); then
 				patch_file="$patch_file.delta"
@@ -384,7 +387,7 @@ exit($status & 127 ? 1 : $status >> 8);
 LAUNCH
 	remaining=$((wait_seconds - SECONDS + started))
 	(( remaining >= 0 )) || remaining=0
-	if ! verdict_paths="$(cd "$cwd" && bash "$SCRIPT_DIR/wait-verdicts.sh" "$sha" "$base" --timeout "$remaining" "${focus_list[@]}" 2>&1)"; then
+	if ! verdict_paths="$(cd "$cwd" && bash "$SCRIPT_DIR/wait-verdicts.sh" "$sha" "$base" --launched --timeout "$remaining" "${focus_list[@]}" 2>&1)"; then
 		case "$verdict_paths" in
 			"error: timed out after "*) echo 'review still running, call again'; exit 75 ;;
 			*) echo "$verdict_paths" >&2; exit 1 ;;
@@ -563,7 +566,7 @@ spawn_group() {
 			session="$(resume_session_for "$focus" "$provider" "$model")" || return 1
 		else
 			session=""
-			printf '\nYour previous attempt was not published: its first line was not exactly `PASS` or `BLOCK`. Put nothing else on that line.\n' >> "$briefs_dir/${key}-${focus}.md" || return 1
+			printf '\nYour previous attempt was not published: its first line must be exactly `PASS` or `BLOCK`, and a later line must start with `Consumers:`.\n' >> "$briefs_dir/${key}-${focus}.md" || return 1
 			echo "fresh $focus session for ${sha:0:8} (attempt $((attempts + 1)))" >&2
 		fi
 		if [[ -n "$session" ]]; then

@@ -1,6 +1,6 @@
 
 validate_consumer_section() {
-	grep -qx 'Consumers:' "$1" \
+	grep -q '^Consumers:' "$1" \
 		|| { echo 'publish-verdict: reviewer final message must include a Consumers: section' >&2; return 1; }
 }
 

@@ -10,7 +10,7 @@ source "$CLAUDE_CHILD_SCRIPT_DIR/../worker-draw/worker-caps.sh"
 source "$CLAUDE_CHILD_SCRIPT_DIR/reap-worktree.sh"
 source "$CLAUDE_CHILD_SCRIPT_DIR/../review/lib/publish-verdict.sh"
 
-readonly CLAUDE_ALLOWED_TOOLS="Bash(bun run *),Bash(bun install *),Bash(bunx *),Bash(git *),Bash(bgh *),Bash(gh *),Bash(jq *),Bash(curl *),Read,Edit,Write,Glob,Grep,Agent"
+readonly CLAUDE_ALLOWED_TOOLS="Bash(bun run *),Bash(bun install *),Bash(bunx *),Bash(git *),Bash(bgh *),Bash(gh *),Bash(jq *),Bash(curl *),Bash(spawn-reviewer *),Read,Edit,Write,Glob,Grep,Agent"
 
 allowed_tools() {
 	printf '%s%s\n' "$CLAUDE_ALLOWED_TOOLS" "${AGENT_CLAUDE_ALLOWED_TOOLS_EXTRA:+,$AGENT_CLAUDE_ALLOWED_TOOLS_EXTRA}"

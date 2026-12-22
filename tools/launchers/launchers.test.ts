@@ -473,6 +473,7 @@ echo '{"result":"done","session_id":"s-1","num_turns":1,"duration_ms":1000,"usag
 		const passed = fs.readFileSync(argsFile, "utf-8");
 		expect(passed).toContain("--resume s-0");
 		expect(passed).toContain("Bash(make *)");
+		expect(passed).toContain("Bash(spawn-reviewer *)");
 		expect(rows(w.state)).toHaveLength(1);
 		expect(rows(w.state)[0]).toMatchObject({ kind: "run", provider: "ant", run_id: "s-1", tokens_out: 2 });
 	});
@@ -773,6 +774,26 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(rows(w.state).filter((row) => row.kind === "review")).toHaveLength(1);
 	});
 
+	test("an unusable verdict ends the wait, and the retry accepts consumers on one line", () => {
+		const w = world();
+		git(w.repo, "switch", "-c", "feat/verdict");
+		fs.writeFileSync(path.join(w.repo, "a.txt"), "changed\n");
+		git(w.repo, "commit", "-am", "change");
+		const head = git(w.repo, "rev-parse", "HEAD");
+		const answer = (result: string) => w.fake("claude", `cat > /dev/null\nprintf '%s\\n' '${JSON.stringify({ result, session_id: "test", is_error: false })}'`);
+		const review = () => w.run("../review/spawn-reviewer.sh", ["--sync", "--sha", head, "--cwd", w.repo, "--provider", "claude", "--wait", "60"]);
+		answer("PASS\nLooks fine.");
+		const started = Date.now();
+		const unusable = review();
+		expect(unusable.status).toBe(1);
+		expect(unusable.stderr).toContain("ended without a usable verdict; run the same command again");
+		expect(Date.now() - started).toBeLessThan(40_000);
+		answer("PASS\nConsumers: a.txt readers");
+		const retried = review();
+		expect(retried.status).toBe(0);
+		expect(retried.stdout).toContain("Consumers: a.txt readers");
+	}, 90_000);
+
 	test("retry briefs use the delta only after a valid verdict for the same base and focus", () => {
 		const w = world();
 		w.fake("claude", "exit 1");
@@ -853,6 +874,10 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		const specBrief = fs.readFileSync(path.join(briefs, `${key}-audit.md`), "utf-8");
 		expect(specBrief).toContain("Read the spec at `docs/specs/focused.md`.");
 		expect(specBrief).not.toContain("gh issue view");
+		const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "spec-")), "spec.md");
+		fs.writeFileSync(outside, "## Goal\nCount every row once.\n");
+		expect(review("spawn-reviewer", [...specArgs.slice(0, -1), outside]).status).toBe(0);
+		expect(fs.readFileSync(path.join(briefs, `${key}-audit.md`), "utf-8")).toContain("<spec>\n## Goal\nCount every row once.\n</spec>");
 		expect(review("spawn-reviewer", [...specArgs, "--ticket", "12"]).stderr).toContain("use --ticket or --spec, not both");
 		expect(fs.readFileSync(path.join(briefs, `${key}-added-lines.txt`), "utf-8")).toBe("scan-result\n");
 		expect(review("review-mark", ["feat/focused"]).stderr).toContain("missing audit PASS");
