@@ -139,6 +139,11 @@ export async function evaluateReview(payload, opts = {}) {
 	const baseUrl = opts.baseUrl || env.JEV_BASE_URL || DEFAULT_BASE_URL
 	const model = opts.model || env.JEV_MODEL || DEFAULT_MODEL
 	const timeoutMs = opts.timeoutMs ?? Number(env.JEV_REVIEW_TIMEOUT_MS || 3500)
+	const rawThreshold = opts.threshold ?? env.JEV_REVIEW_THRESHOLD
+	const threshold = rawThreshold !== undefined && rawThreshold !== "" ? Number(rawThreshold) : REVIEW_THRESHOLD
+	if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+		throw new Error(`invalid review threshold: ${rawThreshold}`)
+	}
 	if (!apiKey) {
 		return { mode: "review", source: "unavailable", needsReview: null, error: "no-key" }
 	}
@@ -153,7 +158,7 @@ export async function evaluateReview(payload, opts = {}) {
 		diff_excerpt: payload.diffExcerpt ? String(payload.diffExcerpt).slice(0, 3000) : undefined,
 	}
 
-	const key = createHash("sha256").update(JSON.stringify([state, REVIEW_QUESTIONS, REVIEW_THRESHOLD])).digest("hex")
+	const key = createHash("sha256").update(JSON.stringify([state, REVIEW_QUESTIONS, threshold])).digest("hex")
 	const first = firstReview(key, env)
 	if (first) return first
 
@@ -169,7 +174,7 @@ export async function evaluateReview(payload, opts = {}) {
 		})
 		const rev = data?.answers?.code_risk?.noul
 		if (typeof rev !== "number") throw new Error("invalid Jev response")
-		const needsReview = rev >= REVIEW_THRESHOLD
+		const needsReview = rev >= threshold
 		const result = {
 			mode: "review",
 			source: "jev",
@@ -210,8 +215,18 @@ async function main() {
 	const args = parseArgs(process.argv.slice(2))
 	const mode = args.mode
 	if (mode !== "review") {
-		console.error("usage: jev-pr-gate --mode review [--stdin | --base <ref> --tip <ref>] [--title <t>] [--json]")
+		console.error("usage: jev-pr-gate --mode review [--stdin | --base <ref> --tip <ref>] [--title <t>] [--threshold <0..1>] [--json]")
 		process.exit(1)
+	}
+
+	const opts = {}
+	if (args.threshold !== undefined) {
+		const threshold = Number(args.threshold)
+		if (args.threshold === "" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+			console.error(`jev-pr-gate: invalid --threshold "${args.threshold}" (expected 0..1)`)
+			process.exit(1)
+		}
+		opts.threshold = threshold
 	}
 
 	let payload
@@ -226,7 +241,7 @@ async function main() {
 		if (args.repo) payload.repo = args.repo
 	}
 
-	const res = await evaluateReview(payload)
+	const res = await evaluateReview(payload, opts)
 	if (args.json) console.log(JSON.stringify(res))
 	if (res.source !== "jev") {
 		console.error(`jev-pr-gate[review]: fallback (${res.error || "unavailable"})`)

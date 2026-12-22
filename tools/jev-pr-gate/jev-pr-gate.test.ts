@@ -63,3 +63,13 @@ test("evaluateReview keeps the first answer for the same diff", async () => {
 	expect((await review("+b")).needsReview).toBe(false)
 	expect(scores).toEqual([0.7])
 })
+
+test("evaluateReview respects custom threshold and caches separately", async () => {
+	const env = { JEV_API_KEY: "k", JEV_LOG_FILE: join(dir, "review-threshold.jsonl") }
+	const scores = [0.6, 0.6]
+	const fetchImpl = (async () => Response.json({ answers: { code_risk: { noul: scores.shift() } } })) as unknown as typeof fetch
+	const payload = { commits: "fix", files: [], diffExcerpt: "+x" }
+	expect((await evaluateReview(payload, { env, fetchImpl })).needsReview).toBe(false)
+	expect((await evaluateReview(payload, { env, fetchImpl, threshold: 0.5 })).needsReview).toBe(true)
+	expect(scores).toEqual([])
+})

@@ -84,11 +84,11 @@ a chat message.
 - A PR gets one BLOCK and one fix across all reviewers. On a second BLOCK, stop
   and propose a smaller scope.
 - When you hit a decision fork, a worker's `needs-help` or `blocked` with no
-  settled rule, a second `BLOCK`, a surprise pushback, or an overnight go/hold
-  call, consult `/znut-advisor` in a fresh read-only subagent before pausing on
-  the user. Pass the spec, diff or files, and your latest handoff note. On
-  `HOLD_FOR_PO`, add its `po_card` to `## Waiting on PO` and continue the next
-  non-overlapping ticket.
+  settled rule, a second `BLOCK`, a pushback the code doesn't settle, or an
+  overnight go/hold call, consult `/znut-advisor` in a fresh read-only subagent
+  before pausing on the user. Pass the spec, diff or files, and your latest
+  handoff note. On `HOLD_FOR_PO`, add its `po_card` to `## Waiting on PO` and
+  continue the next non-overlapping ticket.
 - Draft means unfinished. Ready means the user can act on it: the diff matches
   the spec, checks are green, and you have opened the screenshots yourself.
   Return it to Draft when a finding needs a fix.
