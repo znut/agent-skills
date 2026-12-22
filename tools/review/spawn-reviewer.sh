@@ -13,14 +13,14 @@ readonly MAX_EMBEDDED_PATCH_BYTES=$((200 * 1024))
 die() { echo "error: $1" >&2; exit 1; }
 
 usage() {
-	printf 'usage: %s --sha <reviewed-sha> --cwd <worktree> --sync [--base <base-sha>] [--previous-reviewed-sha <sha>] [--ticket <number|owner/repo#number>] [--wait <seconds>] [--provider <codex|claude|antigravity>] [--dry-run]\n' "$0"
+	printf 'usage: %s --sha <reviewed-sha> --cwd <worktree> --sync [--base <base-sha>] [--previous-reviewed-sha <sha>] [--ticket <number|owner/repo#number> | --spec <path|url>] [--wait <seconds>] [--provider <codex|claude|antigravity>] [--dry-run]\n' "$0"
 	printf '       %s --help\n' "$0"
 }
 
-sha="" cwd="" base="" previous="" ticket="" dry_run=0 sync=0 provider="" reviewer_model="" reviewer_model_id="" reviewer_group=""
+sha="" cwd="" base="" previous="" ticket="" spec="" dry_run=0 sync=0 provider="" reviewer_model="" reviewer_model_id="" reviewer_group=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
-		--sha | --cwd | --base | --previous-reviewed-sha | --ticket | --provider | --wait)
+		--sha | --cwd | --base | --previous-reviewed-sha | --ticket | --spec | --provider | --wait)
 			[[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$1 requires a value"
 			case "$1" in
 				--sha) sha="$2" ;;
@@ -28,6 +28,7 @@ while [[ $# -gt 0 ]]; do
 				--base) base="$2" ;;
 				--previous-reviewed-sha) previous="$2" ;;
 				--ticket) [[ "$2" =~ ^([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+#)?[1-9][0-9]*$ ]] || die "--ticket requires a positive issue number or owner/repo#number"; ticket="$2" ;;
+				--spec) [[ "$2" != *$'\n'* ]] || die "--spec takes one path or URL"; spec="$2" ;;
 				--provider) provider="$2" ;;
 				--wait) [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "--wait requires positive seconds"; wait_seconds=$2 ;;
 			esac
@@ -38,6 +39,8 @@ while [[ $# -gt 0 ]]; do
 		*) die "unknown arg \"$1\"" ;;
 	esac
 done
+
+[[ -z "$ticket" || -z "$spec" ]] || die "use --ticket or --spec, not both"
 
 case "$provider" in
 	"" | claude | codex | antigravity) ;;
@@ -205,7 +208,7 @@ if [[ -z "${REVIEW_STARTUP:-}" ]]; then
 		[[ "$previous" != "$sha" ]] && git -C "$cwd" merge-base --is-ancestor "$previous" "$sha" ||
 			die "--previous-reviewed-sha must precede --sha"
 	fi
-	if [[ -z "$ticket" ]]; then
+	if [[ -z "$ticket" && -z "$spec" ]]; then
 		branch="$(git -C "$cwd" symbolic-ref -q --short HEAD || true)"
 		if [[ "$branch" =~ ^[a-z]+/([0-9]+)- ]]; then
 			ticket="${BASH_REMATCH[1]}"
@@ -227,7 +230,7 @@ if [[ -z "${REVIEW_STARTUP:-}" ]]; then
 		exit 0
 	fi
 else
-	sha="$REVIEW_SHA" base="$REVIEW_BASE" previous="$REVIEW_PREVIOUS" ticket="$REVIEW_TICKET" focuses_raw="$REVIEW_FOCUSES"
+	sha="$REVIEW_SHA" base="$REVIEW_BASE" previous="$REVIEW_PREVIOUS" ticket="$REVIEW_TICKET" spec="${REVIEW_SPEC:-}" focuses_raw="$REVIEW_FOCUSES"
 fi
 validate_review_registry > /dev/null || die "invalid review registry in $MODELS_JSON"
 key="$sha-$base"
@@ -273,7 +276,9 @@ render_brief() {
 	if [[ -n "$scan_file" ]]; then
 		printf 'Read the repository added-line scan at `%s` and apply its findings within your focus.\n\n' "$scan_file"
 	fi
-	if [[ "$ticket" == *#* ]]; then
+	if [[ -n "$spec" ]]; then
+		printf 'Read the spec at `%s`.\n\n' "$spec"
+	elif [[ "$ticket" == *#* ]]; then
 		printf 'Read ticket #%s with `gh issue view %s --repo %s --json title,body,comments`.\n\n' "${ticket##*#}" "${ticket##*#}" "${ticket%#*}"
 	elif [[ -n "$ticket" ]]; then
 		printf 'Read ticket #%s with `gh issue view %s --json title,body,comments`.\n\n' "$ticket" "$ticket"
@@ -346,7 +351,7 @@ if [[ -z "${REVIEW_STARTUP:-}" && "$dry_run" == 0 ]]; then
 	launch_args=(--cwd "$cwd" --sync --sha "$sha")
 	[[ -z "$provider_pin" ]] || launch_args+=(--provider "$provider_pin")
 	remaining=$((wait_seconds - SECONDS + started))
-	REVIEW_SHA="$sha" REVIEW_BASE="$base" REVIEW_PREVIOUS="$previous" REVIEW_TICKET="$ticket" REVIEW_FOCUSES="$focuses_raw" \
+	REVIEW_SHA="$sha" REVIEW_BASE="$base" REVIEW_PREVIOUS="$previous" REVIEW_TICKET="$ticket" REVIEW_SPEC="$spec" REVIEW_FOCUSES="$focuses_raw" \
 	perl -MPOSIX=setsid -MFcntl=:flock -MFile::Temp=tempfile - "$panel_dir/$key/start.lock" "$remaining" "$SCRIPT_DIR/spawn-reviewer.sh" "${launch_args[@]}" <<'LAUNCH' || exit $?
 my ($lock_path, $seconds, @args) = @ARGV;
 my ($output) = tempfile(UNLINK => 1);
@@ -399,7 +404,7 @@ LAUNCH
 	fi
 	exit 0
 fi
-unset REVIEW_STARTUP REVIEW_SHA REVIEW_BASE REVIEW_PREVIOUS REVIEW_TICKET REVIEW_FOCUSES
+unset REVIEW_STARTUP REVIEW_SHA REVIEW_BASE REVIEW_PREVIOUS REVIEW_TICKET REVIEW_SPEC REVIEW_FOCUSES
 if [[ "$dry_run" == 0 ]]; then
 	needs_launch=0
 	for focus in "${focus_list[@]}"; do

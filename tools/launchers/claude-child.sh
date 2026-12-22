@@ -21,11 +21,13 @@ child_main() {
 	local prompt_file="$CHILD_PROMPT_FILE" owner="$CHILD_OWNER" child_code
 	local resume_args=() claude_args=()
 	[[ -n "$CHILD_RESUME" ]] && resume_args=(--resume "$CHILD_RESUME")
-	claude_args=(--model "$model" --effort "$effort" --permission-mode acceptEdits --output-format json
+	local full_model
+	full_model="$(source "$CLAUDE_CHILD_SCRIPT_DIR/../worker-draw/models.sh" && model_id ant "$model" 2>/dev/null)" || full_model="$model"
+	claude_args=(--model "$full_model" --effort "$effort" --permission-mode acceptEdits --output-format json
 		${resume_args[@]+"${resume_args[@]}"} --allowedTools "$(allowed_tools)")
 	set +e
 	cd "$cwd" || { echo 1 > "$out/exit-code"; touch "$out/done"; exit 1; }
-	if [[ "$agent" != reviewer || -f ".claude/agents/$agent.md" ]]; then
+	if [[ -f ".claude/agents/$agent.md" || -f "$HOME/.claude/agents/$agent.md" ]]; then
 		claude_args+=(--agent "$agent")
 	fi
 	if is_worker "$agent"; then record_worker_start "$out" "$cwd"; fi

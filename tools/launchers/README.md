@@ -16,6 +16,13 @@ Links each launcher and [review command](../review/README.md) into `~/.local/bin
 `.sh`, as `boot-report` is linked. Run it from the clone the skills install
 uses so the launcher links keep pointing at the installed clone.
 
+Then set how many workers may run at once, in
+`~/.config/agent-tools/worker-caps.json`:
+
+```json
+{ "claude": 3, "codex": 3, "antigravity": 3, "total": 6 }
+```
+
 | Command | Work |
 |---|---|
 | `spawn-worker` | Dispatches a worker with a task contract. See `spawn-worker --help`. |
@@ -32,13 +39,30 @@ uses so the launcher links keep pointing at the installed clone.
 The worker's contract must include the absolute path
 `$AGENT_WORKTREES_DIR/<task>`. For a sibling repository, dispatch from that
 checkout with `AGENT_WORKTREES_DIR` set to its absolute worktrees directory.
-Use this contract shape.
+Use this contract shape, whatever tracker the repo uses. `<agent-skills>` is the
+path of this clone.
 
 ```text
-Work on #N, lane L. Worktree <abs path>, detached at origin/main <sha>; branch <b>. Follow AGENTS.md.
+Work on <#N | spec link or path>, lane L. Worktree <abs path>, detached at <origin/default> <sha>; branch <b>. Follow AGENTS.md.
+Stay in that worktree, keep scratch files in mktemp paths, stop only processes you started, and use your own headless browser.
+Build what the spec says; if it leaves the behaviour undefined, return blocked with the question.
+Run the repo's checks, commit, and get the review the repo asks for with spawn-reviewer (--ticket or --spec). After a second BLOCK, stop and return the findings.
+Push and open the PR the way the repo says, described by the Writing section of <agent-skills>/pm-v2/SKILL.md.
+Wait for your own commands to finish before you return. For an outside wait such as CI, push and return awaiting_external.
+End your last message with:
+status: pass | blocked | awaiting_external
+pr_url: <url or n/a>
+reviewed_sha: <sha or n/a>
+review: <final verdict and open findings, or n/a>
+open_questions: [<question>]
+awaiting: <run URL or id and one check command; only with awaiting_external>
 ```
 
+The [event watcher](../watch/EVENTS.md) and the run log read those last lines.
+
 A dispatch waits for earlier queued or running workers on the same ticket.
+It waits until their PRs merge or close, or, without the
+[GitHub poller](../README.md), until their runs finish.
 Use an explicit predecessor for work that depends on a different ticket.
 Keep the PR on the branch named in the contract so the launcher can release
 the next worker when GitHub reports the PR merged or closed.
@@ -48,7 +72,7 @@ The launcher passes the contract through verbatim.
 ## Worker delivery
 
 Commit on the assigned branch and report its tip. Workers never move the
-default branch (`main` here) by merge, fast-forward, or reset. The PO merges.
+default branch by merge, fast-forward, or reset. The repo says who merges.
 
 ## Run records
 
@@ -77,7 +101,8 @@ the worktree. No file means a plain `git worktree add`. A Claude Code
 | `AGENT_OWNER_SESSION` | Session id that owns a run; falls back to the harness session id. Children get it in their environment. |
 
 A worker reads its own definition from `.claude/agents/<agent>.md` in its
-worktree when that file exists.
+worktree when that file exists. No file is needed: without one, a
+Claude draw runs as a plain `claude` process at the drawn model and effort.
 
 ## User hooks and shared commands
 

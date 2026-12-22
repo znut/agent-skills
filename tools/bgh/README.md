@@ -50,6 +50,7 @@ configured locally.
 Once main contains the path labeler, it assigns PR lanes from the changed
 files. The worker lane stays in the run record. Until then, the wrapper
 uses the run record or the dispatching session’s role to supply the lane.
+It adds a lane label only when the repo has that label.
 Explicit labels pass through in either case.
 
 ## Ready check
@@ -71,14 +72,15 @@ In repos with `.github/workflows/auto-merge.yml` (or `git config agent.jev-po-ga
 non-draft `bgh pr create` and `bgh pr ready` run `tools/jev-pr-gate/jev-pr-gate.mjs --mode po`
 *before* the PR becomes ready. When Jev (`jev-preview`) flags a new page, big UI mock, or
 product-direction change (or the deterministic fallback triggers when offline/unkeyed), `bgh`
-attaches `needs-po` before GitHub fires `ready_for_review`, preventing a race with `ezopd-gate`.
+attaches `needs-po` before GitHub fires `ready_for_review`, before any merge check runs.
 A PR body line `PO decided: "their exact words"` settles the product-direction question; a new
 page or a big mock still waits for the PO. The quote is kept in the audit log.
 Set `BGH_SKIP_JEV_PO=1` to bypass for a single call.
 
 ## Auto-merge
 
-After `pr create` without `--draft`, or `pr ready` without `--undo`, succeeds,
+The repo opts in with `.github/workflows/auto-merge.yml` or
+`git config agent.auto-merge true`. Then, after `pr create` without `--draft`, or `pr ready` without `--undo`, succeeds,
 bgh finds the PR and, when it is not a draft, runs
 `gh pr merge --auto --merge <url>` as the same identity. GitHub then merges
 once the branch rules pass, so the merge shows as that identity while the

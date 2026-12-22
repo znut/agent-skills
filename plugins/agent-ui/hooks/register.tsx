@@ -1042,8 +1042,9 @@ export const register: Register = (on, options) => {
           <Box key="chains" flexDirection="row" marginBottom={1}>
             {chain.map((run, i) => {
               const { ticket } = run
-              const label = ticket ? `#${ticket}` : run.label
-              const href = repo && ticket ? safeHref(`https://github.com/${repo}/issues/${ticket}`) : null
+              const issue = /^\d+$/.test(ticket ?? '')
+              const label = issue ? `#${ticket}` : ticket || run.label
+              const href = repo && issue ? safeHref(`https://github.com/${repo}/issues/${ticket}`) : null
               return (
                 <Box key={run.dir} flexDirection="row" flexShrink={0} hover={{ scope: `chain:${i}`, backgroundColor: COLUMN_LIT }}>
                   {i > 0 && <Text dimColor>{' → '}</Text>}

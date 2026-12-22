@@ -3,6 +3,7 @@
 Run [the launcher installer](../launchers/README.md#install) to put the review
 commands on PATH. The tools use the shared [worker-draw environment](../worker-draw/README.md#env).
 Run `spawn-reviewer --help` for launch syntax.
+Name the spec with `--ticket` for a GitHub issue, or `--spec` for any other link or file.
 For a stacked branch, supply its parent as the review base.
 The other commands print usage when given invalid arguments.
 

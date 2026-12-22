@@ -18,6 +18,7 @@ case "$1 $2" in
 	"pr create") printf '%s\\n' https://github.com/o/r/pull/7; exit "\${CREATE_RC:-0}" ;;
 	"pr view"|"pr list") [ -n "$DRAFT" ] || printf '%s\\n' "https://github.com/o/r/pull/7 \${BASE:-main}" ;;
 	"repo view") printf '%s\\n' main ;;
+	"label list") printf '%s\\n' "\${LABELS:-}" ;;
 	"pr merge") exit "\${MERGE_RC:-0}" ;;
 esac
 `);
@@ -37,6 +38,12 @@ const run = (args: string[], env: Record<string, string> = {}) => {
 	return { ...r, log };
 };
 const merge = "pr merge --auto --merge https://github.com/o/r/pull/7";
+
+test("auto-merge stays off until the repo opts in", () => {
+	expect(run(["pr", "ready", "7"]).log).toEqual(["pr ready 7"]);
+	expect(run(["pr", "create", "--title", "t"]).log).toEqual(["pr create --title t"]);
+	expect(spawnSync("git", ["config", "agent.auto-merge", "true"], { cwd: repo }).status).toBe(0);
+});
 
 test("a ready PR from pr create or pr ready gets auto-merge", () => {
 	const created = run(["pr", "create", "--title", "t", "--body", "b"]);
@@ -84,13 +91,15 @@ test("the path labeler takes over at main even for a worker on an older branch",
 	mkdirSync(record, { recursive: true })
 	writeFileSync(join(record, "cwd"), repo)
 	writeFileSync(join(record, "lane"), "platform")
-	const create = () => run(["pr", "create", "--draft", "--label", "docs"], { AGENT_RUNTIME_DIR: runtime }).log
+	const create = (LABELS = "lane:platform") =>
+		run(["pr", "create", "--draft", "--label", "docs"], { AGENT_RUNTIME_DIR: runtime, LABELS }).log.filter((l) => l.startsWith("pr create"))
 	git("commit", "--allow-empty", "--no-gpg-sign", "-m", "base")
 	git("update-ref", "refs/remotes/origin/main", "HEAD")
 	mkdirSync(join(repo, ".github"), { recursive: true })
 	writeFileSync(join(repo, ".github/labeler.yml"), "'lane:platform':\n  - changed-files: []\n")
 	git("add", ".github")
 	git("commit", "--no-gpg-sign", "-m", "path labels")
+	expect(create("")).toEqual(["pr create --draft --label docs"])
 	expect(create()).toEqual(["pr create --draft --label docs --label lane:platform"])
 	git("update-ref", "refs/remotes/origin/main", "HEAD")
 	git("checkout", "--detach", "HEAD~1")

@@ -16,6 +16,7 @@
 # A preset GH_TOKEN, or a directory outside any git repo, runs the real gh
 # unchanged: the caller chose the identity, or there is no clone to ask.
 set -eu
+auto_lane=
 
 # The real gh: the first executable named gh on PATH that is not this script.
 self=$(realpath "$0" 2>/dev/null || printf '%s' "$0")
@@ -156,7 +157,7 @@ case "${1:-} ${2:-}" in
 					case $role in pm-*-*) lane=${role##*-}; break ;; esac
 				done
 			fi
-			case $lane in "" | *[!a-z0-9-]*) ;; *) set -- "$@" --label "lane:$lane" ;; esac
+			case $lane in "" | *[!a-z0-9-]*) ;; *) auto_lane=lane:$lane ;; esac
 		fi ;;
 esac
 
@@ -309,7 +310,14 @@ ready_pr_url() {
 	fi
 }
 
+repo_auto_merges() {
+	merge_top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+	[ -f "$merge_top/.github/workflows/auto-merge.yml" ] ||
+		[ "$(git config --bool --get agent.auto-merge 2>/dev/null || true)" = true ]
+}
+
 enable_auto_merge() {
+	repo_auto_merges || return 0
 	if ! url=$(ready_pr_url < /dev/null 2>/dev/null); then
 		echo "bgh: cannot read the PR; auto-merge not enabled" >&2
 		return 0
@@ -333,6 +341,13 @@ record_write() {
 }
 
 run_gh() {
+	# GitHub refuses a PR whose label does not exist, so ask before adding one.
+	if [ -n "${auto_lane:-}" ]; then
+		if ! labels=$("$real_gh" label list ${pr_repo:+--repo "$pr_repo"} --search "$auto_lane" --json name -q '.[].name' < /dev/null 2>/dev/null) ||
+			printf '%s\n' "$labels" | grep -Fqx "$auto_lane"; then
+			set -- "$@" --label "$auto_lane"
+		fi
+	fi
 	# Repo auto-delete only fires on merge; closing also deletes the branch.
 	if [ "${1:-} ${2:-}" = 'pr close' ]; then
 		case " $* " in *' --delete-branch '*|*' -d '*) ;; *) set -- "$@" --delete-branch ;; esac

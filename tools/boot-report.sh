@@ -163,7 +163,7 @@ else
 			printf 'stamp:   mkdir -p %s && echo "%s %s" > %s\n' "$(dirname "$rules_stamp")" "$rules_tree" "$(date +%F)" "$rules_stamp"
 		fi
 	else
-		printf 'rules:   .agent/@%s never read by role %s → read .agent/orchestrate.md + the files it names, then stamp:\n' "$rules_short" "$role"
+		printf 'rules:   .agent/@%s never read by role %s → read AGENTS.md + the .agent/ files it names, then stamp:\n' "$rules_short" "$role"
 		printf 'stamp:   mkdir -p %s && echo "%s %s" > %s\n' "$(dirname "$rules_stamp")" "$rules_tree" "$(date +%F)" "$rules_stamp"
 	fi
 fi

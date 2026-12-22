@@ -34,7 +34,7 @@ function inspect(input) {
 	const cwd = run("git", ["rev-parse", "--show-toplevel"], inputCwd)
 	let policy = ""
 	try {
-		policy = readFileSync(join(cwd, ".agent/orchestrate.md"), "utf8")
+		policy = readFileSync(join(cwd, "AGENTS.md"), "utf8")
 	} catch (error) {
 		if (error.code !== "ENOENT") throw error
 	}

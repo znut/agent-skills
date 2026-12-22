@@ -193,6 +193,12 @@ worker_dependency() {
 				[[ "$started" =~ ^[0-9]+$ ]] && (( started >= dispatched )) || started="$dispatched"
 			fi
 		fi
+		# Without the GitHub poller no PR state arrives, so the finished run is enough.
+		if [[ ! -d "$AGENT_GH_STATUS_DIR/status" ]]; then
+			[[ -d "$record" && ! -f "$record/done" ]] || continue
+			busy="waiting for $task to finish"
+			return
+		fi
 		if ! jq -e -n --arg branch "$branch" --argjson started "$started" '
 			any(inputs; .branch == $branch and (.state == "MERGED" or .state == "CLOSED")
 				and (((.mergedAt // .closedAt // .updatedAt) | fromdateiso8601? // 0) * 1000 + 999 >= $started))

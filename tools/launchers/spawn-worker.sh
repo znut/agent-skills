@@ -79,9 +79,9 @@ contract_has_worktree() {
 	return 1
 }
 
-contract_has_worktree || die "WORKTREE_PATH_REQUIRED: contract must contain $worktree"$'\n'"Work on #N, lane L. Worktree <abs path>, detached at origin/main <sha>; branch <b>. Follow AGENTS.md."
+contract_has_worktree || die "WORKTREE_PATH_REQUIRED: contract must contain $worktree"$'\n'"Work on <#N | spec link or path>, lane L. Worktree <abs path>, detached at <origin/default> <sha>; branch <b>. Follow AGENTS.md."
 
-ticket="$(sed -n 's/^Work on #\([0-9][0-9]*\).*/\1/p' "$prompt_file" | head -n1)"
+ticket="$(sed -nE 's/^Work on #?([^[:space:],;]+).*/\1/p' "$prompt_file" | head -n1)"
 contract_branch() {
 	sed -nE 's/.*; branch ([A-Za-z0-9._/-]+)([[:space:],;.)].*|$)/\1/p' "$1" | sed -n '1{s/[.,;:)]*$//;p;}'
 }
@@ -239,8 +239,8 @@ ensure_worktree() {
 
 native_line() {
 	local picked="$1" fallback="${2:-}" queued="" owner
-	# Only Claude Code can start a native subagent.
-	if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]]; then
+	# Only Claude Code can start a native subagent, and only one with a definition.
+	if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" || ! ( -f "$cwd/.claude/agents/$agent.md" || -f "$HOME/.claude/agents/$agent.md" ) ]]; then
 		[[ -z "$fallback" ]] || echo "$fallback, draw fell back to claude" >&2
 		launch_child claude "$CLAUDE_CHILD" "$picked"
 		return

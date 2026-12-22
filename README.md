@@ -1,20 +1,20 @@
 # agent-skills
 
-These skills help one person run product and engineering work through
-subagents. Workers use separate git worktrees and own each task through checks,
-review, and push. Repos that use PRs get one small PR per task.
+These skills describe how one person runs product and engineering work with
+agents: grill the request, agree a scope spec, build it in a separate git
+worktree, review it, and hand over a PR that reads in a minute.
 
-The skills contain no project facts or model choices. Each repo keeps its rules
-in `.agent/orchestrate.md` and its agent definitions in the active harness's
-project files. Claude Code and Codex can read the same repo rules while each
-uses its own agent file format.
+They work in any repo and hold no project facts. Each repo keeps its own in
+`AGENTS.md` and the files it names: where specs live (GitHub issues, Jira, or
+local files), product docs, checks, PR template, and who merges. The
+[draw](tools/worker-draw/README.md#draw) picks each worker's model and effort
+from logged results.
 
 ## Skills
 
-| Skill or procedure | Work |
+| Skill | Work |
 | --- | --- |
-| `pm-v2` | Settle product choices, prepare a ticket, and dispatch a worker. |
-| [Worker procedure](worker/worker.md) | Own one task through checks, review, and delivery. |
+| `pm-v2` | Grill the request, write the scope spec, get it built, and hand over the PR. |
 | `review-gate` | Review the committed diff and return PASS, BLOCK, or ERROR. |
 | `ui-visual-check` | Inspect rendered UI screenshots for alignment, heights, clipping, overflow, and reference match before committing. |
 | `upload-screenshot` | Upload synthetic UI screenshots to R2 and print Markdown for the PR body. |
@@ -33,6 +33,21 @@ The [launcher installer](tools/launchers/README.md#install) clears dangling skil
 
 In cloud environments, install the agent-skills skills in the environment's
 setup script using the same links for the harness that runs the task.
+
+## Start in a new repo
+
+1. Write an `AGENTS.md` that says where specs live, how to run the checks, how
+   work is delivered, and who merges.
+2. Allow the check commands in the repo's `.claude/settings.json`, such as
+   `{"permissions": {"allow": ["Bash(npm test *)"]}}`. A background Claude
+   worker can't ask, so it can't run a command that isn't allowed.
+3. Open the repo in Claude Code and accept the trust prompt. Until then Claude
+   ignores that list.
+4. Run `/pm-v2`.
+
+To send work to `spawn-worker`, first install the
+[launchers](tools/launchers/README.md#install). Without them, `pm-v2` uses the
+harness's own subagents.
 
 ## Upload screenshot
 

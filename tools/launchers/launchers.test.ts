@@ -191,6 +191,9 @@ describe("spawn-worker", () => {
 
 	test("accepts a sibling worktree path and preserves the native prompt verbatim", () => {
 		const w = world();
+		const agents = path.join(w.home, ".claude", "agents");
+		fs.mkdirSync(agents, { recursive: true });
+		for (const effort of ["low", "medium", "high", "xhigh"]) fs.writeFileSync(path.join(agents, `worker-${effort}.md`), "");
 		w.fake("codex", "exit 1");
 		w.fake("agy", "exit 1");
 		const siblingWorktrees = path.join(w.root, "sibling repo-worktrees");
@@ -246,6 +249,44 @@ echo '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":10
 		await finished(path.join(w.runtime, "run-records", "t2"));
 		expect(rows(w.state).at(-1)).toMatchObject({ kind: "run", provider: "ant", task: "t2", ticket: 13 });
 	});
+
+	test("in a repo without agent files or the GitHub poller, Claude Code runs a plain claude and same-spec work waits for the run", async () => {
+		const w = world();
+		w.fake("codex", "exit 1");
+		w.fake("agy", "exit 1");
+		w.fake("claude", `cat > /dev/null
+echo "$*" > "$AGENT_STATE_DIR/args-$(basename "$PWD")"
+while [ ! -f "$AGENT_STATE_DIR/finish-$(basename "$PWD")" ]; do /bin/sleep 0.05; done
+echo '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":1000,"usage":{"input_tokens":5,"output_tokens":2}}'`);
+		const record = (task: string) => path.join(w.runtime, "run-records", task);
+		const started = async (task: string) => {
+			for (let i = 0; i < 400 && !fs.existsSync(path.join(w.state, `args-${task}`)); i++) await Bun.sleep(50);
+			return fs.readFileSync(path.join(w.state, `args-${task}`), "utf-8");
+		};
+		const dispatch = (task: string) => {
+			const prompt = path.join(w.root, `${task}.md`);
+			fs.writeFileSync(prompt, `Work on docs/specs/a.md, lane app. Worktree ${w.worktrees}/${task}, detached at origin/main abc123; branch feat/${task}. Follow AGENTS.md.`);
+			const r = w.run("spawn-worker.sh", ["--task", task, "--class", "docs", "--size", "s", "--prompt-file", prompt], {
+				env: { AGENT_DRAW_SEED: "x", CLAUDE_CODE_SESSION_ID: path.basename(w.root) },
+			});
+			expect(r.status).toBe(0);
+			expect(r.stdout).not.toContain("native agent=");
+			return r;
+		};
+		dispatch("one");
+		const args = await started("one");
+		expect(args).toContain("--effort ");
+		expect(args).not.toContain("--agent ");
+		expect(models.ant.map((m: { id: string }) => m.id)).toContain(args.match(/--model (\S+)/)?.[1]);
+		dispatch("two");
+		expect(fs.existsSync(path.join(w.state, "args-two"))).toBe(false);
+		fs.writeFileSync(path.join(w.state, "finish-one"), "");
+		await finished(record("one"));
+		await started("two");
+		fs.writeFileSync(path.join(w.state, "finish-two"), "");
+		await finished(record("two"));
+		expect(rows(w.state).filter((r) => r.kind === "run").map((r) => r.task)).toEqual(["one", "two"]);
+	}, 60_000);
 
 	test("queues repeated tickets and explicit predecessors until their PRs are terminal", async () => {
 		const w = world();
@@ -774,6 +815,12 @@ printf '%s\\n' '{"result":"PASS\\nConsumers:\\n- none","session_id":"test"}'`);
 		expect(contents).toContain("+first file");
 		expect(contents).toContain("+second file");
 		expect(contents).not.toContain("diff --git a/scripts/");
+		const specArgs = ["--dry-run", "--sync", "--cwd", ".", "--sha", head, "--provider", "claude", "--spec", "docs/specs/focused.md"];
+		expect(review("spawn-reviewer", specArgs).status).toBe(0);
+		const specBrief = fs.readFileSync(path.join(briefs, `${key}-audit.md`), "utf-8");
+		expect(specBrief).toContain("Read the spec at `docs/specs/focused.md`.");
+		expect(specBrief).not.toContain("gh issue view");
+		expect(review("spawn-reviewer", [...specArgs, "--ticket", "12"]).stderr).toContain("use --ticket or --spec, not both");
 		expect(fs.readFileSync(path.join(briefs, `${key}-added-lines.txt`), "utf-8")).toBe("scan-result\n");
 		expect(review("review-mark", ["feat/focused"]).stderr).toContain("missing audit PASS");
 		const response = path.join(w.root, "response.md");

@@ -15,12 +15,12 @@ export const PO_QUESTIONS = {
 	new_page_or_mock: {
 		type: "noul",
 		instructions:
-			"Does this pull request introduce a completely new user-facing page/dashboard or a major standalone UI mockup (in `apps/mockups`) that needs design approval before merge? Answer false for incremental changes to existing screens, bug fixes, print/export routes, or small fixture updates.",
+			"Does this pull request introduce a completely new user-facing page/dashboard or a major standalone UI mockup that needs design approval before merge? Answer false for incremental changes to existing screens, bug fixes, print/export routes, or small fixture updates.",
 	},
 	product_direction: {
 		type: "noul",
 		instructions:
-			"Does this pull request change a non-obvious product, clinical, checkout, or HR business policy (such as locking/voiding rules, chart/treatment workflows, shift/leave rules, or role capabilities) that a Product Owner should verify BEFORE it lands on staging? Answer false for bug fixes, Polary sync/queue fixes, backend optimizations, refactors, exports, or straightforward UI tweaks.",
+			"Does this pull request change a non-obvious product or business policy (such as pricing, checkout, approval or cancellation rules, a core user workflow, or role capabilities) that a Product Owner should verify BEFORE it merges? Answer false for bug fixes, sync/queue fixes, backend optimizations, refactors, exports, or straightforward UI tweaks.",
 	},
 }
 
@@ -28,7 +28,7 @@ export const REVIEW_QUESTIONS = {
 	code_risk: {
 		type: "noul",
 		instructions:
-			"Does this code diff carry real bug, security, money-loss, or data-integrity risk that warrants an extra fresh-context LLM code review before merge? Answer true for: payment/void/receipt/payroll/ledger/DF calculation logic, auth/JWT/RBAC/encryption logic (NOT merely adding a route entry to `auth/routes.ts`), Polary sync/queue state machines, cross-app write invariants, or risky D1 migrations/queries. Answer false for: pure UI/mockups/copy/layout, adding a route to `auth/routes.ts`, CSV/Excel/print exports, read-only display/filters, docs, or small single-app fixes.",
+			"Does this code diff carry real bug, security, money-loss, or data-integrity risk that warrants an extra fresh-context LLM code review before merge? Answer true for: payment/refund/payroll/ledger calculation logic, auth/session/permission/encryption logic (NOT merely registering a route), sync/queue state machines, cross-service write invariants, or risky database migrations/queries. Answer false for: pure UI/mockups/copy/layout, registering a route, CSV/Excel/print exports, read-only display/filters, docs, or small single-app fixes.",
 	},
 }
 
@@ -67,6 +67,9 @@ export function cleanBody(body, maxLen = 1200) {
 		.slice(0, maxLen)
 }
 
+const NEW_PAGE = /(^|\/)(\+page\.svelte|page\.[jt]sx|pages\/.+\.(vue|astro|[jt]sx))$/
+const MOCKUP = /(^|\/)mockups?\//
+
 export function fallbackNeedsPo(files) {
 	let mockSrcAdds = 0
 	for (const f of files || []) {
@@ -75,16 +78,16 @@ export function fallbackNeedsPo(files) {
 		const isAdded = st === "A" || st === "ADDED"
 		if (
 			isAdded &&
-			/^(apps|platform)\/[^/]+\/src\/routes\/.*\/\+page\.svelte$/.test(p) &&
-			!p.startsWith("apps/mockups/") &&
-			!/\/(print|export)\/\+page\.svelte$/.test(p)
+			NEW_PAGE.test(p) &&
+			!MOCKUP.test(p) &&
+			!/\/(print|export)\/[^/]+$/.test(p)
 		) {
 			return { hold: true, reason: `new-page:${p}` }
 		}
-		if (isAdded && /^apps\/mockups\/src\/routes\/.*\/\+page\.svelte$/.test(p)) {
+		if (isAdded && MOCKUP.test(p) && NEW_PAGE.test(p)) {
 			return { hold: true, reason: `new-mock-page:${p}` }
 		}
-		if (/^apps\/mockups\/src\/.*\.(svelte|ts)$/.test(p)) {
+		if (MOCKUP.test(p) && /\.(svelte|vue|astro|html|[jt]sx?)$/.test(p)) {
 			mockSrcAdds += Number(f.add || 0)
 		}
 	}
@@ -133,7 +136,7 @@ export function readGitDiffPayload(base, tip, cwd = process.cwd()) {
 			"--no-renames",
 			range,
 			"--",
-			":(exclude)apps/mockups/",
+			":(exclude,glob)**/mockups/**",
 			":(exclude)*.test.*",
 			":(exclude)*.spec.*",
 			":(exclude)*messages/*.json",
@@ -335,7 +338,7 @@ export function parseDiffForPo(diffText) {
 			curPath = m ? m[1] : ""
 			skipFile =
 				!curPath ||
-				curPath.startsWith("apps/mockups/") ||
+				MOCKUP.test(curPath) ||
 				/\.(test|spec)\./.test(curPath) ||
 				/messages\/[^/]+\.json$/.test(curPath) ||
 				/\.lockb?$/.test(curPath)

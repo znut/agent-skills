@@ -1,38 +1,25 @@
 ---
 name: ui-visual-check
 description: >
-  Inspect your own rendered UI screenshots before committing or pushing.
-  Catches alignment, control-height, clipping, overflow, wrapping, and
-  reference-drift defects before review or QA.
+  Inspect your own UI screenshots before committing or pushing, and fix
+  alignment, height, clipping, overflow, and mock-mismatch defects.
 ---
 
 # UI visual check
 
-Never upload or submit a UI screenshot you have not opened and inspected
-yourself. Capture the changed screen using the repo's capture command (at
-every required viewport and locale), then **read the PNG image(s)** and check
-every item below before committing:
+Capture the changed screen with the repo's capture command, at each viewport and
+language the repo supports. Open each image and check:
 
-1. **Row alignment & control heights:** sibling buttons, inputs, selects,
-   chips, and tabs on the same toolbar or form row share a clean baseline and
-   matching height — no staircase rows, stray wrap onto a second line, or
-   misaligned icons/labels.
-2. **No clipping or horizontal overflow:** every visible button, badge, cell,
-   and panel fits inside its container and viewport with zero unintended
-   horizontal scrollbar or cut-off right edge (check **all** supported locales
-   — longer English or Thai strings often clip where the other fits).
-3. **Reference match:** compare side-by-side against the locked mock or
-   reference screen (layout structure, column/field order, density, copy). Fix
-   unrequested extras (extra filter bars, duplicated sections, awkward
-   whitespace gaps) before opening the PR.
-4. **Data & typography sanity:** numbers/totals right-aligned and formatted
-   consistently, no raw i18n keys or broken singular/plural copy, no clipped
-   dates/times, and real populated states (not accidental empty/loading states
-   unless testing them).
-5. **Interactive states:** if the change touches a dialog, drawer, dropdown,
-   or inline edit, capture and inspect the open/active state too — confirm the
-   acting item is clearly identified and action controls stay reachable.
+1. **Alignment:** controls in the same row share a baseline and height, and
+   nothing wraps by accident.
+2. **Fit:** nothing is clipped and the page doesn't scroll sideways. Longer
+   strings in another language often break first.
+3. **Reference:** layout, order, density, and copy match the agreed mock, with
+   nothing extra added.
+4. **Data:** real, populated content; numbers right-aligned and formatted the
+   same way; no raw translation keys or wrong plurals.
+5. **Open states:** a changed dialog, drawer, dropdown, or inline edit is also
+   captured open, with its actions in reach.
 
-If any check fails: fix the CSS/markup, re-capture, and re-inspect the new PNG
-until clean. Mention any intentional visual trade-off in one line in the PR
-body.
+Fix what fails, capture again, and look again. Mention a deliberate visual
+trade-off in one line of the PR description.

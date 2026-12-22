@@ -37,5 +37,5 @@ Code PM sessions. Remove superseded project hook entries at cutover.
 ## Codex Stop guard
 
 The guard uses the role marker from `boot-report`. A checkout can opt out
-with `- watch_guard: off` in `.agent/orchestrate.md`. See the
+with `- watch_guard: off` in its `AGENTS.md`. See the
 [role reader](../watch/README.md) for re-arming.
