@@ -31,18 +31,22 @@ async function mountWorkers($: Parameters<TestBody>[0], clock: ReturnType<typeof
   return ui
 }
 
+// The avatar's alt text is the status mark.
+const markOf = async (ui: { find: (q: { key: string }) => Promise<{ props: Record<string, unknown> } | undefined> }, dir: string) =>
+  (await ui.find({ key: `avatar:disk:${dir}` }))?.props.alt
+
 describe('workers pane', () => {
   test('rows carry kind, label, model and status from each out-dir', async ($, on) => {
     const w = world(on, RUN_FILES)
     for (const surface of SURFACES) {
       const ui = await mountWorkers($, w.clock, { ...PANE, surface })
       const row = async (dir: string) => (await ui.find({ key: `disk:${dir}` }))?.text ?? ''
-      expect(await row(`${KIDS}/a-run`)).toContain('gpt a-run  openai/sol  5m  running')
-      expect(await row(`${KIDS}/b-done`)).toContain('gpt b-done  openai/sol  4m  done')
-      expect(await row(`${KIDS}/c-dead`)).toContain('claude c-dead  claude/opus')
+      expect(await row(`${KIDS}/a-run`)).toBe('a-run  sol  5m')
+      expect(await row(`${KIDS}/b-done`)).toBe('b-done  sol  4m')
+      expect(await row(`${KIDS}/c-dead`)).toMatch(/^c-dead  opus  /)
       expect(await row(`${KIDS}/c-dead`)).toContain('dead')
       expect(await row(`${KIDS}/e-failed`)).toContain('failed')
-      expect(await row(`${PANEL}/0123abcdef/code`)).toContain('claude-panel rev 0123abcd/code  claude/opus')
+      expect(await row(`${PANEL}/0123abcdef/code`)).toBe('rev 0123abcd/code  opus h  5m')
       expect(await ui.find({ key: `disk:${KIDS}/d-foreign` })).toBeUndefined()
       await ui.unmount()
     }
@@ -71,7 +75,8 @@ describe('workers pane', () => {
     const dir = `${KIDS}/b-done`
     const w = world(on, RUN_FILES, undefined, { mtimes: { [`${dir}/done`]: NOW - 600_000 } })
     const first = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    expect((await first.find({ key: `disk:${dir}` }))?.text).toContain('4m  done')
+    expect((await first.find({ key: `disk:${dir}` }))?.text).toContain('  4m')
+    expect(await markOf(first, dir)).toBe('✓')
     await first.unmount()
 
     delete w.files[`${dir}/done`]
@@ -79,7 +84,8 @@ describe('workers pane', () => {
     w.mtimes[`${dir}/pid`] = NOW
     w.alive.add('102')
     const again = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' }, 3000)
-    expect((await again.find({ key: `disk:${dir}` }))?.text).toContain('5m  running')
+    expect((await again.find({ key: `disk:${dir}` }))?.text).toContain('  5m')
+    expect(await markOf(again, dir)).toBe('◐')
     await again.press({ key: `disk:${dir}` })
     expect(await again.find({ key: 'last-message' })).toBeUndefined()
     await again.unmount()
@@ -124,8 +130,8 @@ describe('workers pane', () => {
     const old = '/fx/tmp/kimi-children/old-run'
     const w = world(on, { ...under(fresh, run('openai', '501')), ...under(old, { ...run('openai', '502'), done: '', 'exit-code': '0' }) }, ['501'])
     const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    expect((await ui.find({ key: `disk:${fresh}` }))?.text).toContain('gpt monitor-sha-7301  openai/sol  5m  running')
-    expect((await ui.find({ key: `disk:${old}` }))?.text).toContain('done')
+    expect((await ui.find({ key: `disk:${fresh}` }))?.text).toContain('monitor-sha-7301  sol  5m')
+    expect(await markOf(ui, old)).toBe('✓')
     await ui.unmount()
   })
 
@@ -135,7 +141,7 @@ describe('workers pane', () => {
     providers.forEach((provider, i) => Object.assign(files, under(`${KIDS}/${provider}`, run(provider, `52${i}`))))
     const w = world(on, files, providers.map((_, i) => `52${i}`))
     const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    for (const provider of providers) expect((await ui.find({ key: `disk:${KIDS}/${provider}` }))?.text).toContain('5m  running')
+    for (const provider of providers) expect(await markOf(ui, `${KIDS}/${provider}`)).toBe('◐')
     await ui.unmount()
   })
 
@@ -184,7 +190,8 @@ describe('workers pane', () => {
       ...under(dead, { ...run('openai', '602'), 'owner-session': SID }),
     }, [], { mtimes: { [`${done}/done`]: mtime, [`${dead}/pid`]: mtime } })
     const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    expect((await ui.find({ key: `disk:${done}` }))?.text).toContain('3m  done')
+    expect((await ui.find({ key: `disk:${done}` }))?.text).toContain('  3m')
+    expect(await markOf(ui, done)).toBe('✓')
     expect((await ui.find({ key: `disk:${dead}` }))?.text).toContain('3m  dead')
     await ui.unmount()
   })
@@ -267,10 +274,19 @@ describe('workers pane', () => {
       transcripts: { 'agent-1': [{ role: 'assistant', text: 'native transcript tail', toolUses: [] }] },
     })
     const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
-    expect((await ui.find({ key: 'native:agent-1' }))?.text).toBe('Explore inspect sidebar  running')
+    expect((await ui.find({ key: 'native:agent-1' }))?.text).toBe('Explore inspect sidebar')
     expect((await ui.find({ key: 'native:agent-2' }))?.text).toContain('Explore finished inspect')
     await ui.press({ key: 'native:agent-1' })
     expect(await ui.find({ type: 'Text', text: 'native transcript tail' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('a native worker shows its model and effort in place of its type', async ($, on) => {
+    const w = world(on, {}, [], {
+      agents: [{ id: 'agent-1', description: 'Build it', type: 'worker-xhigh', status: 'running', model: 'claude-opus-5-6', effort: 'xhigh' }],
+    })
+    const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
+    expect((await ui.find({ key: 'native:agent-1' }))?.text).toBe('Build it  opus-56 xh')
     await ui.unmount()
   })
 
@@ -366,7 +382,8 @@ describe('workers pane', () => {
     await first.unmount()
     expect(w.lists.filter(path => path === dir)).toHaveLength(1)
     const again = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' }, 3000)
-    expect((await again.find({ key: `disk:${dir}` }))?.text).toContain('4m  done')
+    expect((await again.find({ key: `disk:${dir}` }))?.text).toContain('  4m')
+    expect(await markOf(again, dir)).toBe('✓')
     await again.unmount()
     expect(w.lists.filter(path => path === dir)).toHaveLength(1)
     expect(w.reads.filter(path => path === `${dir}/pid`)).toHaveLength(1)
@@ -421,7 +438,7 @@ describe('workers pane', () => {
       expect(await pictureOf(ui, `${PANEL}/0123abcdef/code`)).not.toBe(run)
       expect(await ui.find({ key: `mark:disk:${KIDS}/a-run` })).toBeUndefined()
       expect((await ui.find({ key: `mark:disk:${KIDS}/f-unknown` }))?.text).toContain('†')
-      expect((await ui.find({ key: `disk:${KIDS}/f-unknown` }))?.text).toContain('mystery f-unknown  mystery  5m  dead')
+      expect((await ui.find({ key: `disk:${KIDS}/f-unknown` }))?.text).toContain('mystery f-unknown  5m  dead')
       await ui.unmount()
 
       const desktop = await mountWorkers($, w.clock, { ...PANE, surface: 'desktop' })

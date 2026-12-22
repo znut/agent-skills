@@ -13,6 +13,7 @@ import {
   labelOf,
   lines,
   localEnvValue,
+  modelText,
   parentDir,
   prMark,
   sortPrs,
@@ -160,11 +161,12 @@ async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, si
   if (!sid || (!names.has('pid') && !names.has('queue-pid') && !names.has('native')) || !names.has('owner-session')) return null
   if (await readText($, `${dir}/owner-session`) !== sid) return null
   const field = (name: string) => (names.has(name) ? readText($, `${dir}/${name}`) : Promise.resolve(''))
-  const [pid, queuePid, provider, model, start, end, exitCode, cwd, agent, ticket, branch, dispatched, startMs] = await Promise.all([
+  const [pid, queuePid, provider, model, effort, start, end, exitCode, cwd, agent, ticket, branch, dispatched, startMs] = await Promise.all([
     field('pid'),
     field('queue-pid'),
     field('provider'),
     field('model'),
+    field('effort'),
     field('start-epoch'),
     field('end-epoch'),
     field('exit-code'),
@@ -192,7 +194,8 @@ async function probe($: $, dir: string, entries: FsEntry[], isPanel: boolean, si
       ticket: /^\d+$/.test(ticket) ? ticket : null,
       branch,
       dispatchedAt: Number(dispatched) || null,
-      model: [provider, model].filter(Boolean).join('/'),
+      model,
+      effort,
       status: 'running',
       startedAt: Number(startMs) || epochMs(start),
       endedAt: epochMs(end) ?? (lastMtime || null),
@@ -568,14 +571,21 @@ async function panelResultKey($: $, root: string, spec: PanelSpec): Promise<stri
   ])
 }
 
+// The avatar shows the provider and whether a run is running or done; failed and dead share one picture.
+function rowText(row: Row): string {
+  const kind = row.avatar && (row.diskRun || /^worker(?:-|$)/.test(row.kind)) ? '' : row.kind
+  const status = row.status === 'running' || row.status === 'done' ? '' : row.status
+  return [[kind, row.label].filter(Boolean).join(' '), row.model, row.duration, status].filter(Boolean).join('  ')
+}
+
 const startOf = (row: Row) => row.diskRun?.startedAt ?? 0
 
 function rowsFor(runs: Run[], agents: AgentInfo[], now: number): Row[] {
-  const disk: Row[] = runs.map(run => ({ key: `disk:${run.dir}`, kind: run.kind, label: run.label, status: run.status, avatar: avatarOf(run.kind), model: run.model, duration: runElapsed(run, now), diskRun: run, children: [] }))
+  const disk: Row[] = runs.map(run => ({ key: `disk:${run.dir}`, kind: run.kind, label: run.label, status: run.status, avatar: avatarOf(run.kind), model: modelText(run.model, run.effort), duration: runElapsed(run, now), diskRun: run, children: [] }))
   const native: Row[] = agents.map(agent => {
     const run = asNative(agent)
     const parent = agents.some(other => other.id === agent.parentId) ? `native:${agent.parentId}` : undefined
-    return { key: `native:${run.id}`, kind: run.kind, label: run.label, status: run.status, avatar: 'claude', agentId: run.id, parent, children: [] }
+    return { key: `native:${run.id}`, kind: run.kind, label: run.label, status: run.status, avatar: 'claude', model: modelText(agent.model ?? '', String(agent.effort ?? '')), agentId: run.id, parent, children: [] }
   })
   // A disk reviewer joins the newest worker that started before it in the same worktree.
   const workers = disk.filter(row => row.diskRun && !row.diskRun.isReviewer && row.diskRun.cwd.startsWith('/'))
@@ -1076,7 +1086,7 @@ export const register: Register = (on, options) => {
               key={row.key}
               plain
               dimColor={row.status !== 'running'}
-              label={`${row.kind ? `${row.kind} ` : ''}${row.label}${row.model ? `  ${row.model}` : ''}${row.duration ? `  ${row.duration}` : ''}  ${row.status}${row.children.length > 0 ? `  ${open.includes(row.key) ? '▾' : '▸'}${row.children.length}` : ''}`}
+              label={`${rowText(row)}${row.children.length > 0 ? `  ${open.includes(row.key) ? '▾' : '▸'}${row.children.length}` : ''}`}
               onPress={async () => {
                 const wasShown = (await read($, selectedRun)) === row.key
                 const tail = wasShown ? null : await tailOf($, row)

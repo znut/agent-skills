@@ -27,6 +27,14 @@ export function kindOf(provider: string, isPanel: boolean): string {
   return provider
 }
 
+const EFFORTS: Record<string, string> = { low: 'l', medium: 'm', high: 'h', xhigh: 'xh' }
+
+// `claude-opus-5-6` at `xhigh` reads `opus-56 xh`; a short model name stays as written.
+export function modelText(model: string, effort: string): string {
+  const name = model.replace(/^claude-([a-z]+)-(\d+)-(\d+)(?!\d).*$/, '$1-$2$3')
+  return [name, EFFORTS[effort] ?? effort].filter(Boolean).join(' ')
+}
+
 export function labelOf(dir: string, isPanel: boolean): string {
   if (isPanel) return `rev ${baseName(parentDir(dir)).slice(0, 8)}/${baseName(dir)}`
   return baseName(dir)

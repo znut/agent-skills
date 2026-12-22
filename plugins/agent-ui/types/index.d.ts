@@ -12,6 +12,7 @@ export type Run = {
   branch: string
   dispatchedAt: number | null
   model: string
+  effort: string
   status: RunStatus
   startedAt: number | null
   endedAt: number | null

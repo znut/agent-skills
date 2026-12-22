@@ -45,7 +45,7 @@ export const RUN_FILES: Record<string, string> = {
   ...under(`${KIDS}/c-dead`, run('claude', '103')),
   ...under(`${KIDS}/d-foreign`, run('openai', '104', 'sid-other')),
   ...under(`${KIDS}/e-failed`, { ...run('openai', '105'), done: '', 'exit-code': '1', 'end-epoch': epoch(2) }),
-  ...under(`${PANEL}/0123abcdef/code`, run('claude', '106')),
+  ...under(`${PANEL}/0123abcdef/code`, { ...run('claude', '106'), effort: 'high' }),
   ...GIT_CONFIG,
 }
 
@@ -57,7 +57,7 @@ export type World = {
   reads: string[]
   clock: MockClock
   mtimes: Record<string, number>
-  agents: { id: string; description: string; type: string; status: string; parentId?: string }[]
+  agents: { id: string; description: string; type: string; status: string; parentId?: string; model?: string; effort?: string }[]
   transcripts: Record<string, { role: 'user' | 'assistant'; text: string; toolUses: [] }[]>
   lists: string[]
   blits: { key: string; rgba: string }[]
