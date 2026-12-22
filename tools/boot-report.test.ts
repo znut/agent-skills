@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -25,6 +25,7 @@ test("boot-report uses agent.env through its installed symlink and honors AGENT_
 case "$1 $2" in
 	"api user") printf '%s\n' test-bot ;;
 	"pr list") exit 1 ;;
+	"label create") printf '%s\n' "$3" >> "${dir}/labels" ;;
 esac
 `);
 		chmodSync(gh, 0o755);
@@ -54,14 +55,13 @@ esac
 		symlinkSync(configured, join(dir, "var/project"));
 		const subscriptions = join(dir, "config/project.json");
 		const project = { name: "project", org: "org", repo: "app" };
-		const setLanes = (lanes?: Record<string, string[]>) => writeFileSync(subscriptions, JSON.stringify({ ...project, lanes }));
-		setLanes({ "pm-cc-platform": ["platform", "control-plane"] });
+		writeFileSync(subscriptions, JSON.stringify(project));
 		const fromFile = run("");
 		expect(fromFile.status).toBe(0);
 		expect(fromFile.stdout).toContain(join(import.meta.dir, "watch/README.md"));
 		expect(fromFile.stdout).toContain("Configured handoff");
 		expect(fromFile.stdout).toContain("action:  lead your boot reply with ## First thing tomorrow");
-		expect(fromFile.stdout).toContain("Watched lanes: platform control-plane");
+		expect(fromFile.stdout).toContain("Watching: PRs labelled lane:platform");
 		expect(fromFile.stdout).toContain("identity: test-bot (via gh)\n");
 		const shim = join(dir, "shim");
 		mkdirSync(shim);
@@ -95,19 +95,15 @@ esac
 		const qa = run(overridden, "pm-cd-qa");
 		expect(qa.stdout).toContain("watch-lane pm-cd-qa --mcp-server");
 		expect(qa.stdout).not.toContain("#17");
-		mkdirSync(join(checkout, ".agent"));
-		writeFileSync(join(checkout, ".agent/lane-subscriptions.json"), "{}");
-		setLanes();
-		const all = run(overridden);
-		expect(all.stdout).toContain("Watched lanes: all");
+		const all = run(overridden, "pm-cc-main");
+		expect(all.stdout).toContain("Watching: every PR");
 		expect(all.stdout).toContain("#17");
 		expect(all.stdout).toContain("#18");
-		setLanes({ "pm-cc-product": ["portal", "emr"] });
-		const product = run(overridden, "pm-cc-product");
-		expect(product.status).toBe(0);
-		expect(product.stdout).toContain("Watched lanes: portal emr");
-		expect(product.stdout).toContain("#18");
-		expect(product.stdout).not.toContain("#17");
+		expect(readFileSync(join(overridden, "checkout"), "utf8").trim()).toBe(realpathSync(checkout));
+		const portal = run(overridden, "pm-cc-portal");
+		expect(portal.stdout).toContain("#18");
+		expect(portal.stdout).not.toContain("#17");
+		expect(new Set(readFileSync(join(dir, "labels"), "utf8").trim().split("\n"))).toEqual(new Set(["lane:platform", "lane:portal"]));
 		expect(run(overridden, "tl-platform").status).toBe(2);
 		const slug = realpathSync(checkout).replaceAll("/", "-");
 		const claudeCfg = join(dir, "claude-cfg");

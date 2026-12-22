@@ -4,10 +4,9 @@ import { join } from "node:path"
 import type { Write } from "../bgh/self-events"
 import { agentStateDir } from "../lib/config.mjs"
 import { writeAtomic } from "../lib/fs-util.mjs"
-import { repoLanes } from "../lib/lanes.mjs"
 import { capSources, ciLine, ghJson, handedOverFailure, timelineLines, workerLines, type CiLogEvent, type Failure, type TimelineEvent } from "./event-lines"
 import { rolePattern } from "./read-events.mjs"
-import { type Dispatch, creatorsOf, ownersOf, prOwner, type Owner } from "../../plugins/agent-ui/hooks/owners"
+import { type Dispatch, creatorsOf, ownersOf, prOwner, roleLane, type Owner, watchesPr } from "../../plugins/agent-ui/hooks/owners"
 
 const PLATFORM = "pm-cc-platform"
 const QA = "pm-cd-qa"
@@ -120,7 +119,8 @@ function dispatches(state: string, records: string, roles: string[]) {
 		if (!/^[a-z0-9-]+$/.test(task)) continue
 		const record = join(records, task)
 		const project = read(join(record, "dispatch-state")).trim()
-		if (project && !sameState(project, state)) continue
+		const reportsTo = read(join(record, "role-state")).trim() || project
+		if (reportsTo && !sameState(reportsTo, state)) continue
 		const role = read(join(record, "role")).trim()
 		if (!role) {
 			// Older records have a lane but no dispatch role.
@@ -136,6 +136,7 @@ function dispatches(state: string, records: string, roles: string[]) {
 		}
 		if (!rolePattern.test(role) || role === QA) continue
 		tasks.set(task, role)
+		if (project && !sameState(project, state)) continue
 		const branch = read(join(record, "dispatch-branch")).trim()
 		const time = Number(read(join(record, "dispatch-ms")))
 		dispatched.push({ role, branch, time })
@@ -150,7 +151,10 @@ function routeCi(
 	const jobs = new Map<number, Failure>()
 	const routed = new Map<string, string>()
 	const batches = new Map<string, string[]>()
+	const forMain: string[] = []
 	function add(role: string, line: string) {
+		if (role !== QA && !forMain.includes(line)) forMain.push(line)
+		if (roleLane(role) === "main") return
 		if (!batches.has(role)) batches.set(role, [])
 		batches.get(role)!.push(line)
 	}
@@ -173,7 +177,12 @@ function routeCi(
 			add(PLATFORM, line)
 		}
 	}
-	for (const [role, lines] of batches) emit(role, ...capSources(lines))
+	// `main` sees every CI line, and takes platform's in a repo without that lane.
+	const mains = Object.keys(watching).filter(role => roleLane(role) === "main")
+	for (const [role, lines] of batches) {
+		if (!mains.length || role === QA || watching[role]) emit(role, ...capSources(lines))
+	}
+	for (const main of mains) emit(main, ...capSources(forMain))
 }
 
 function knownRoles(state: string): Lanes {
@@ -182,7 +191,7 @@ function knownRoles(state: string): Lanes {
 		...files(join(state, "session-bus")).filter(name => name.endsWith("-inbox")).map(name => name.slice(0, -6)),
 		...files(join(state, "gh-status/watch")).filter(name => name.endsWith(".list")).map(name => name.slice(0, -5)),
 	]
-	return Object.fromEntries(roles.map(role => [role, []]))
+	return Object.fromEntries(roles.map(role => [role, [roleLane(role)]]))
 }
 
 const writeKinds: Record<string, string> = {
@@ -235,12 +244,12 @@ function selfEvents(state: string, roles: string[]) {
 }
 
 function route(state: string) {
-	const subscriptions = repoLanes(state, process.env.GH_REPO, process.env.AGENT_WATCH_CHECKOUT || process.cwd())
-	const watching: Lanes = subscriptions ?? knownRoles(state)
+	const watching = knownRoles(state)
 	for (const role of Object.keys(watching)) {
-		if (role === QA || !rolePattern.test(role) || !Array.isArray(watching[role])) delete watching[role]
+		if (role === QA || !rolePattern.test(role)) delete watching[role]
 	}
 	const roles = Object.keys(watching)
+	const mains = roles.filter(role => roleLane(role) === "main")
 	const gh = join(state, "gh-status")
 	const events = join(state, "events")
 	const cursors = join(state, "watch-cursors")
@@ -288,9 +297,8 @@ function route(state: string) {
 	const creators = creatorsOf(files(join(state, "self-events")).filter(name => name.endsWith(".writes")).flatMap(name => jsonLines<Write>(read(join(state, "self-events", name))).map(write => ({ ...write, role: name.slice(0, -".writes".length) }))), process.env.GH_REPO ?? "")
 	function prRecipients(number: string, pr: Snapshot) {
 		const owner = prOwner(pr.branch, pr.labels ?? [], owners, creators.get(number))
-		if (owner) return [owner]
-		const labels = lanes(pr)
-		return roles.filter(role => watching[role].some(lane => labels.includes(lane)))
+		if (owner) return [...new Set([owner, ...mains])]
+		return roles.filter(role => watchesPr(role, pr.labels ?? []))
 	}
 	const issues = new Map(roles.map(role => [role, new Set(read(join(gh, "watch", role + ".list")).split(/\s+/))]))
 	const selfRoles = files(join(state, "self-events")).flatMap(name => /\.(?:ids|writes)$/.test(name) ? [name.replace(/\.(?:ids|writes)$/, "")] : [])
@@ -332,8 +340,8 @@ if (import.meta.main) {
 	if (process.argv.length !== 3 || process.argv[2] !== "--once" || !state) {
 		console.error(`usage: bun route.ts --once
 Process one gh-status batch and role inboxes for the launchd poller.
-AGENT_STATE_DIR or state_dir in agent.env selects the state directory.
-Reads lanes from the matching $AGENT_TOOLS_HOME/config/*.json and gh-status from state.
+AGENT_STATE_DIR selects the state directory (default: the repo's own).
+Roles are the ones with an inbox or event file in the state; each watches lane:<its lane>, and main every PR.
 The config is matched by state directory, then by GH_REPO or the origin of
 AGENT_WATCH_CHECKOUT (default cwd).
 Routing saves watch-cursors and appends events/<role>.

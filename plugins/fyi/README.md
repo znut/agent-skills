@@ -17,7 +17,8 @@ For every session, add the fyi directory alongside agent-ui in
 in place of the old `plugins/lane-wake` entry.
 Run the [hook installer](../../tools/hooks/README.md) from that same clone to
 remove the old Claude Code Stop guard. Start a fresh Claude Code session
-and run `/pm-v2 platform` or `/pm-v2 product`.
+and run `/pm-v2`, alone or with a request. Without a lane it watches every
+PR. `/pm-v2 platform` watches only PRs labelled `lane:platform`.
 
 `/fyi` toggles this session’s local reader and keep-warm. The
 [machine watcher](../../tools/watch/README.md) continues to collect

@@ -27,13 +27,12 @@ function record(gh: string, source: string, action: string, ...args: string[]) {
 	const explicit = process.env.BGH_SELF_LOG
 	if (!role && !explicit) return
 	const state = agentStateDir()
-	const legacy = state ? "" : query("git", ["config", "--get", "agent.self-events-dir"]).replace(/^~\//, () => process.env.HOME + "/")
-	const dir = state ? join(state, "self-events") : legacy
+	const dir = state ? join(state, "self-events") : ""
 	const output = readFileSync(0, "utf8")
 	const ids = new Set([...output.matchAll(/(?:#issuecomment-|discussion_r)(\d+)|^(\d{6,})$/gm)].map(m => m[1] || m[2]))
 	const jsonId = /"id": ?(\d+)/.exec(output)?.[1]
 	if (jsonId) ids.add(jsonId)
-	const idDir = source === "api" ? dir : legacy
+	const idDir = source === "api" ? dir : ""
 	if (ids.size && (explicit || idDir)) {
 		if (!explicit) mkdirSync(idDir, { recursive: true })
 		appendFileSync(explicit || join(idDir, role + ".ids"), [...ids].join("\n") + "\n")

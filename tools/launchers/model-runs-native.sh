@@ -210,7 +210,10 @@ native_row() {
 }
 
 native_locked() {
-	local lock waited=0 holder start ended=""
+	local lock waited=0 holder start ended="" record_state
+	# The run belongs to the repo it was dispatched in, not the session's.
+	record_state="$(read_file "${record:+$record/dispatch-state}")"
+	[[ -z "$record_state" ]] || export AGENT_STATE_DIR="$record_state"
 	lock="$AGENT_STATE_DIR/model-runs.cursor/$agent_id.lock"
 	mkdir -p "$(dirname "$lock")"
 	until mkdir "$lock" 2>/dev/null; do

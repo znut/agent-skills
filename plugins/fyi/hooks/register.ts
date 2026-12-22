@@ -234,10 +234,12 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     if (e.command?.name !== 'pm-v2') return next(e)
-    const name = e.command.args.trim()
-    if (!/^[a-z0-9]+$/.test(name)) return { drop: 'Usage: /pm-v2 <lane>' }
-    const role = `pm-cc-${name}`
+    const args = e.command.args.trim()
+    // One lowercase word is a lane. Nothing, or a request, runs as the lane `main`.
+    const named = /^[a-z][a-z0-9]*$/.test(args)
+    const role = `pm-cc-${named ? args : 'main'}`
     if (lane || booted) {
+      if (!named) return next(e)
       return { drop: `This session already has lane ${lane?.role ?? booted?.role}. Start a new session to boot a lane.` }
     }
 
@@ -256,7 +258,9 @@ export const register: Register = on => {
       }
     } catch (error) {
       if (lane === active) lane = undefined
-      return { drop: `fyi: ${String(error)}` }
+      if (named) return { drop: `fyi: ${String(error)}` }
+      // The skill works without a boot report, so a request still goes through.
+      return next({ ...e, context: [...(e.context ?? []), `No boot report or watcher: ${String(error)}`] })
     }
     if (lane !== active) return { drop: 'The PM session ended during boot.' }
 

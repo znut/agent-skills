@@ -256,7 +256,7 @@ child_dispatch_admission() {
 		worker_dependency "$out"
 	else
 		require_free_record "$out" || return 1
-		rm -f "$out"/{dependencies,dispatch-ms,dispatch-state,dispatch-branch,ticket}
+		rm -f "$out"/{dependencies,dispatch-ms,dispatch-state,role-state,dispatch-branch,ticket}
 	fi
 }
 

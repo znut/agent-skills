@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { agentStateDir } from "../lib/config.mjs"
+import { providersDir } from "../lib/config.mjs"
 
 const MAX_AGE = 6 * 60 * 60
 
@@ -139,12 +139,12 @@ const fromAgyUsage = (envelope) => {
 	return { groups }
 }
 
-const afterQuotaStops = (snapshot, at, state) => {
+const afterQuotaStops = (snapshot, at, providers) => {
 	const groups = {}
 	for (const [key, group] of Object.entries(snapshot.groups)) {
 		let stopped = 0
 		try {
-			stopped = Number(readFileSync(join(state, "providers", `agy-${key}-unavailable.stamp.stopped`), "utf8"))
+			stopped = Number(readFileSync(join(providers, `agy-${key}-unavailable.stamp.stopped`), "utf8"))
 		} catch {}
 		if (stopped < at) groups[key] = group
 	}
@@ -152,16 +152,16 @@ const afterQuotaStops = (snapshot, at, state) => {
 }
 
 const fromAgy = (env) => {
-	const state = env.AGENT_STATE_DIR || agentStateDir(env)
-	const file = env.AGENT_QUOTA_AGY_FILE ?? (state && join(state, "providers/agy-quota.json"))
+	const providers = providersDir(env)
+	const file = env.AGENT_QUOTA_AGY_FILE ?? join(providers, "agy-quota.json")
 	const at = Math.floor(Date.now() / 1000)
 	try {
-		const cached = JSON.parse(readFileSync(file ?? "", "utf8"))
+		const cached = JSON.parse(readFileSync(file, "utf8"))
 		const age = Date.now() / 1000 - cached.at
 		if (age >= 0 && age <= AGY_CACHE_AGE) {
-			if (validAgySnapshot(cached)) return afterQuotaStops(cached, cached.at, state ?? "")
+			if (validAgySnapshot(cached)) return afterQuotaStops(cached, cached.at, providers)
 			if (validGroup(cached)) {
-				return afterQuotaStops({ groups: { gemini: { five: cached.five, week: cached.week } } }, cached.at, state ?? "")
+				return afterQuotaStops({ groups: { gemini: { five: cached.five, week: cached.week } } }, cached.at, providers)
 			}
 		}
 	} catch {}
@@ -180,7 +180,7 @@ const fromAgy = (env) => {
 			mkdirSync(dirname(file), { recursive: true })
 			writeFileSync(file, JSON.stringify({ ...snapshot, at }))
 		}
-		return afterQuotaStops(snapshot, at, state ?? "")
+		return afterQuotaStops(snapshot, at, providers)
 	} catch {
 		return null
 	}
@@ -188,7 +188,7 @@ const fromAgy = (env) => {
 
 export const quotaSnapshot = (provider, env = process.env) => {
 	if (provider === "native") {
-		const file = env.AGENT_QUOTA_CLAUDE_FILE ?? join(env.AGENT_STATE_DIR || agentStateDir(env) || "", "providers/claude-quota.json")
+		const file = env.AGENT_QUOTA_CLAUDE_FILE ?? join(providersDir(env), "claude-quota.json")
 		return fromClaude(file)
 	}
 	if (provider === "gpt") return fromOpenAI(env.AGENT_QUOTA_CODEX_DIR ?? join(env.HOME ?? "", ".codex/sessions"))

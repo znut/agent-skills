@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, FsEntry, PluginOptions, Register, Timer } from 'claude-code'
 
 import type { Run } from '../types'
-import { type Owner, creatorsOf, ownersOf, prOwner } from './owners'
+import { type Owner, creatorsOf, ownersOf, prOwner, roleLane, watchesPr } from './owners'
 import { type Avatar, SPRITE_COLS, avatarOf, avatarPicture } from './sprites'
 import {
   TAIL_LINES,
@@ -59,7 +59,7 @@ type Row = {
   parent?: string
   children: Row[]
 }
-type PrRow = { number: number; title: string; mark: PrMark; branch: string; lanes: string[]; labels: string[] }
+type PrRow = { number: number; title: string; mark: PrMark; branch: string; labels: string[] }
 const MARK_TONES: Record<PrMark, number> = { '✓': TONES.good as number, '⋯': TONES.mid as number, '✗': TONES.bad as number, '⚡': TONES.bad as number }
 type PrFile = { mtimeMs: number; pr: PrRow | null; merged: { branch: string; at: number } | null }
 type PrCache = { dir: string; key: string; files: Map<string, PrFile>; open: Map<number, PrRow> }
@@ -293,11 +293,8 @@ async function refreshPrCache($: $, dir: string): Promise<PrCache> {
     const changed = entries.filter(entry => cache.files.get(entry.name)?.mtimeMs !== entry.mtimeMs)
     const parsed = await Promise.all(changed.map(async entry => {
       const value = jsonObject(await readText($, `${dir}/status/${entry.name}`))
-      const lanes = Array.isArray(value?.labels)
-        ? value.labels.flatMap((label: unknown) => typeof label === 'string' && label.startsWith('lane:') ? [label.slice(5)] : [])
-        : []
       const pr = value?.state === 'OPEN' && value.isDraft === false && typeof value.number === 'number'
-        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks), branch: typeof value.branch === 'string' ? value.branch : '', lanes, labels: Array.isArray(value.labels) ? value.labels.filter((label: unknown): label is string => typeof label === 'string') : [] }
+        ? { number: value.number, title: typeof value.title === 'string' ? value.title : '', mark: prMark(value.mergeable, value.checks), branch: typeof value.branch === 'string' ? value.branch : '', labels: Array.isArray(value.labels) ? value.labels.filter((label: unknown): label is string => typeof label === 'string') : [] }
         : null
       const merged = value?.state === 'MERGED' && typeof value.branch === 'string'
         ? { branch: value.branch, at: Date.parse(String(value.mergedAt ?? value.updatedAt)) }
@@ -393,12 +390,10 @@ async function readReadyPrs($: $): Promise<PrRow[]> {
   if (!root) return []
   const [state, role] = await Promise.all([resolveStateDir($), sessionRole($)])
   if (!state) return []
-  const [cache, subscriptions, repo] = await Promise.all([
+  const [cache, repo] = await Promise.all([
     refreshPrCache($, `${state}/gh-status`),
-    readLaneSubscriptions($, state),
     resolveRepo($),
   ])
-  const lanes = subscriptions?.[role]
   const prs = [...cache.open.values()]
   const [owners, creators] = await Promise.all([
     readPrOwners($, state, new Set(prs.map(pr => pr.branch).filter(Boolean))),
@@ -406,7 +401,7 @@ async function readReadyPrs($: $): Promise<PrRow[]> {
   ])
   return sortPrs(prs.filter(pr => {
     const owner = prOwner(pr.branch, pr.labels, owners, creators.get(String(pr.number)))
-    return owner ? owner === role : Array.isArray(lanes) && pr.lanes.some(lane => lanes.includes(lane))
+    return owner === role || ((!owner || roleLane(role) === 'main') && watchesPr(role, pr.labels))
   }))
 }
 
@@ -619,31 +614,21 @@ async function resolveStateDir($: $): Promise<string | null> {
     const state = await $.env.get('AGENT_STATE_DIR')
     if (state) return state
     const [home, toolsHome] = await Promise.all([$.env.get('HOME'), $.env.get('AGENT_TOOLS_HOME')])
-    const path = `${toolsHome || `${home}/.config/agent-tools`}/agent.env`
-    const text = await $.fs.read(path).catch(() => null)
+    const base = (toolsHome || `${home}/.config/agent-tools`).replace(/^~(?=\/|$)/, () => home ?? '')
+    // Match agentStateDir in tools/lib/config.mjs: each repo has its own state.
+    const primary = await repoRoot($)
+    if (primary) {
+      const repo = (await resolveRepo($))?.toLowerCase()
+      const entries = repo ? (await listDir($, `${base}/config`)).filter(entry => entry.name.endsWith('.json')) : []
+      const configs = await Promise.all(entries.map(async entry => jsonObject(await readText($, `${base}/config/${entry.name}`))))
+      const config = configs.find(one => `${one?.org}/${one?.repo}`.toLowerCase() === repo)
+      const slug = (home && primary.startsWith(`${home}/`) ? primary.slice(home.length + 1) : primary.slice(1)).replaceAll('/', '-')
+      const dir = config ? `${base}/var/${config.name}` : `${base}/var/repos/${slug}`
+      return (await realpath($, dir)) || dir
+    }
+    const text = await $.fs.read(`${base}/agent.env`).catch(() => null)
     return typeof text === 'string' ? localEnvValue(text, 'state_dir', home ?? '') : null
   })
-}
-
-// Match configForState through the plugin's filesystem and process APIs.
-async function readLaneSubscriptions($: $, state: string): Promise<Record<string, unknown> | null> {
-  const [home, toolsHome, repo] = await Promise.all([$.env.get('HOME'), $.env.get('AGENT_TOOLS_HOME'), resolveRepo($)])
-  const base = (toolsHome || `${home}/.config/agent-tools`).replace(/^~(?=\/|$)/, () => home ?? '')
-  const dir = `${base}/config`
-  const entries = (await listDir($, dir)).filter(entry => entry.name.endsWith('.json'))
-  if (entries.length === 0) return null
-  const configs = await Promise.all(entries.map(async entry => jsonObject(await readText($, `${dir}/${entry.name}`))))
-  const statePath = await realpath($, state)
-  const matches = await Promise.all(configs.map(async config => {
-    if (typeof config?.name !== 'string') return null
-    const path = `${base}/var/${config.name}`
-    return path === state || (statePath && await realpath($, path) === statePath) ? config : null
-  }))
-  const byState = matches.filter(Boolean)
-  const byRepo = repo ? configs.filter(config => `${config?.org}/${config?.repo}`.toLowerCase() === repo.toLowerCase()) : []
-  const config = byState.length === 1 ? byState[0] : byRepo.length === 1 ? byRepo[0] : null
-  const lanes = config?.lanes
-  return lanes && typeof lanes === 'object' && !Array.isArray(lanes) ? lanes as Record<string, unknown> : null
 }
 
 // Board issue titles, cached on mtime and size (a

@@ -117,12 +117,13 @@ Free delivery now counts the total after discounts.
 
 ## Start and end the day
 
-On a machine with `boot-report` and a state directory:
+When the session starts with a boot report, which names your role:
 
 - **Start:** lead with `## First thing tomorrow` and `## Waiting on PO` from the
   last handoff note. Pass another lane's topic to its role inbox.
-- **End:** run `tools/pm-wrap-digest.mjs` from the agent-skills clone, then
-  overwrite `$AGENT_STATE_DIR/notes/<role>.md` in at most 80 lines:
+- **End:** run `tools/pm-wrap-digest.mjs --role <role>` from the agent-skills
+  clone while in this repo, then overwrite the note it prints as `target` in at
+  most 80 lines:
   1. `## Settled & rejected (7d)`: `YYYY-MM-DD · topic · decision and why`
   2. `## Holds, promises & deadlines`
   3. `## Waiting on PO`

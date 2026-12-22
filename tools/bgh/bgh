@@ -99,13 +99,6 @@ check_pr_body() (
 	esac
 )
 
-main_labels_lanes() {
-	for ref in refs/remotes/origin/main refs/heads/main; do
-		git show "$ref:.github/labeler.yml" 2>/dev/null | grep -Eq "^['\"]?lane:[a-z0-9-]+['\"]?:" && return 0
-	done
-	return 1
-}
-
 case "${1:-} ${2:-}" in
 	'pr create'|'pr edit')
 		top=$(git rev-parse --show-toplevel 2>/dev/null || true)
@@ -125,9 +118,8 @@ case "${1:-} ${2:-}" in
 				file:*) check_pr_body < "$body" ;;
 			esac
 		fi
-		# Once main has the path labeler it alone assigns lanes. A worker
-		# branch may contain the workflow before it lands, or predate it.
-		if [ "$2" = create ] && [ -n "$top" ] && ! main_labels_lanes; then
+		# A PR gets its lane's label. The lane `main` has none: it watches every PR.
+		if [ "$2" = create ] && [ -n "$top" ]; then
 			runtime=${AGENT_RUNTIME_DIR:-${TMPDIR:-/tmp}/agent-tools}
 			lane=
 			for record in "$runtime"/run-records/*; do
@@ -157,7 +149,7 @@ case "${1:-} ${2:-}" in
 					case $role in pm-*-*) lane=${role##*-}; break ;; esac
 				done
 			fi
-			case $lane in "" | *[!a-z0-9-]*) ;; *) auto_lane=lane:$lane ;; esac
+			case $lane in "" | main | *[!a-z0-9-]*) ;; *) auto_lane=lane:$lane ;; esac
 		fi ;;
 esac
 
@@ -341,11 +333,16 @@ record_write() {
 }
 
 run_gh() {
-	# GitHub refuses a PR whose label does not exist, so ask before adding one.
+	# GitHub refuses a PR whose label does not exist, so create it first.
+	case " $* " in *' --help '*|*' -h '*|*' --dry-run '*) auto_lane= ;; esac
 	if [ -n "${auto_lane:-}" ]; then
-		if ! labels=$("$real_gh" label list ${pr_repo:+--repo "$pr_repo"} --search "$auto_lane" --json name -q '.[].name' < /dev/null 2>/dev/null) ||
-			printf '%s\n' "$labels" | grep -Fqx "$auto_lane"; then
+		if label_error=$("$real_gh" label create "$auto_lane" ${pr_repo:+--repo "$pr_repo"} < /dev/null 2>&1 >/dev/null); then
 			set -- "$@" --label "$auto_lane"
+		else
+			case $label_error in
+				*"already exists"*) set -- "$@" --label "$auto_lane" ;;
+				*) echo "bgh: could not create the label $auto_lane; opening the PR without it" >&2 ;;
+			esac
 		fi
 	fi
 	# Repo auto-delete only fires on merge; closing also deletes the branch.

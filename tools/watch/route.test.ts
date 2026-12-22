@@ -23,9 +23,8 @@ function fixture() {
 	for (const dir of [bin, status, logs, join(root, "config"), join(root, "var")]) mkdirSync(dir, { recursive: true })
 	symlinkSync(state, join(root, "var/project"))
 	const config = join(root, "config/project.json")
-	const project = { name: "project", org: "org", repo: "app", lanes: {
-		[PLATFORM]: ["platform", "portal"], [OPD]: ["portal", "emr"], [PRODUCT]: ["portal", "practice"], [QA]: ["portal"],
-	} }
+	const project = { name: "project", org: "org", repo: "app" }
+	for (const role of roles) mkdirSync(join(state, "session-bus", role + "-inbox"), { recursive: true })
 	writeFileSync(config, JSON.stringify(project))
 	const env = { ...process.env, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: root, AGENT_STATE_DIR: state,
 		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GH_REPO: "", GH_TOKEN: "" }
@@ -167,10 +166,10 @@ test("red routing prefers the branch owner, then latest owned merge in the affec
 			}))
 			if (role) w.owner(branch, role)
 		}
-		merged(5, "fix/first", sha("a"), 1, "portal", OPD)
-		merged(1, "fix/last", sha("b"), 2, "portal", PRODUCT)
+		merged(5, "fix/first", sha("a"), 1, "product", OPD)
+		merged(1, "fix/last", sha("b"), 2, "product", PRODUCT)
 		merged(4, "fix/unrelated", sha("c"), 3, "platform", PLATFORM)
-		merged(8, "fix/manual", sha("d"), 4, "portal")
+		merged(8, "fix/manual", sha("d"), 4, "product")
 		w.owner("fix/first", PLATFORM, w.state, Date.parse("2026-12-05T00:00:00Z"))
 		w.gh(`case "$*" in
 			*"runs/2/jobs?"*) echo '{"jobs":[{"id":22,"name":"Checks","conclusion":"failure"}]}' ;;
@@ -226,6 +225,40 @@ test("touching done again reports no second completion until the worker has a ne
 		w.poll()
 		w.poll()
 		expect(w.lines(PLATFORM)).toBe("worker:chart done\nworker:chart done\n")
+	} finally {
+		w.close()
+	}
+})
+
+test("a worker sent to another repo reports to the PM that sent it, and a repo without a config gets its own results", () => {
+	const w = fixture()
+	try {
+		const other = join(w.root, "var/repos/src-other")
+		mkdirSync(join(other, "session-bus", PLATFORM + "-inbox"), { recursive: true })
+		const tokenFile = join(w.root, "token")
+		writeFileSync(tokenFile, "fixture")
+		writeFileSync(w.config, JSON.stringify({ ...w.project, tokenFile }))
+		const poll = () => w.run(["-e", `
+			import { poll } from ${JSON.stringify(join(import.meta.dir, "../gh-status/poller.ts"))}
+			globalThis.fetch = async url => Response.json(url.endsWith("/graphql")
+				? { data: { viewer: { login: "human" }, repository: { pullRequests: { nodes: [] } } } }
+				: url.includes("/actions/runs?") ? { workflow_runs: [] } : [])
+			await poll()
+		`])
+		poll()
+		const finish = (task: string, roleState: string) => {
+			const record = join(w.env.AGENT_RUNTIME_DIR, "run-records", task)
+			mkdirSync(record, { recursive: true })
+			for (const [name, text] of Object.entries({
+				role: PLATFORM, agent: "worker", "dispatch-state": other, "role-state": roleState,
+				"exit-code": "0", "last-message": "status: pass", "start-epoch": "100", done: "",
+			})) writeFileSync(join(record, name), text + "\n")
+		}
+		finish("sent", w.state)
+		finish("local", other)
+		poll()
+		expect(w.lines(PLATFORM)).toBe("worker:sent done\n")
+		expect(readFileSync(join(other, "events", PLATFORM), "utf8")).toBe("worker:local done\n")
 	} finally {
 		w.close()
 	}
@@ -314,11 +347,10 @@ test("a platform worker's HRM-labeled PR sends events only to platform", () => {
 test("a PR with no run record goes to its role: label owner only, not its lane subscribers", () => {
 	const w = fixture()
 	try {
-		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { ...w.project.lanes, [HRM]: ["emr"], [OPD]: ["emr"] } }))
 		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
 		w.gh("exit 1")
 		w.poll()
-		writeFileSync(join(w.status, "pr-10127.json"), JSON.stringify({ branch: "feat/9831-payee-manage", labels: ["role:pm-cc-hrm", "lane:emr"], state: "OPEN" }))
+		writeFileSync(join(w.status, "pr-10127.json"), JSON.stringify({ branch: "feat/9831-payee-manage", labels: ["role:pm-cc-hrm", "lane:opd"], state: "OPEN" }))
 		writeFileSync(join(w.logs, "pr-10127.log"), jsonl({ type: "commented", actor: "reviewer", body: "Check payee" }))
 		w.poll()
 		expect(w.lines(HRM)).toBe('pr:10127 reviewer comments ["Check payee"]\t[{"quote":"Check payee"}]\n')
@@ -328,10 +360,9 @@ test("a PR with no run record goes to its role: label owner only, not its lane s
 	}
 })
 
-test("a bgh-created PR goes to its creator even outside the lane table; QA creations are ignored", () => {
+test("a bgh-created PR goes to its creator before its lane; QA creations are ignored", () => {
 	const w = fixture()
 	try {
-		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { [PLATFORM]: ["emr"] } }))
 		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
 		w.gh("exit 1")
 		w.poll()
@@ -339,8 +370,8 @@ test("a bgh-created PR goes to its creator even outside the lane table; QA creat
 		writeFileSync(join(w.state, "self-events", "pm-pi-platform.writes"), jsonl({ at: Date.now(), target: "pr:10300", type: "create", repo: "org/app" }))
 		writeFileSync(join(w.state, "self-events", QA + ".writes"), jsonl({ at: Date.now(), target: "pr:10301", type: "create", repo: "org/app" }))
 		appendFileSync(join(w.state, "self-events", "pm-pi-platform.writes"), jsonl({ at: Date.now(), target: "pr:10300", type: "comment", repo: "org/app" }))
-		writeFileSync(join(w.status, "pr-10300.json"), JSON.stringify({ branch: "chore/a", labels: ["lane:emr"], state: "OPEN" }))
-		writeFileSync(join(w.status, "pr-10301.json"), JSON.stringify({ branch: "chore/b", labels: ["lane:emr"], state: "OPEN" }))
+		writeFileSync(join(w.status, "pr-10300.json"), JSON.stringify({ branch: "chore/a", labels: ["lane:platform"], state: "OPEN" }))
+		writeFileSync(join(w.status, "pr-10301.json"), JSON.stringify({ branch: "chore/b", labels: ["lane:platform"], state: "OPEN" }))
 		writeFileSync(join(w.logs, "pr-10300.log"), jsonl({ type: "commented", actor: "reviewer", body: "Pin" }))
 		writeFileSync(join(w.logs, "pr-10301.log"), jsonl({ type: "commented", actor: "reviewer", body: "Qa" }))
 		w.poll()
@@ -354,17 +385,81 @@ test("a bgh-created PR goes to its creator even outside the lane table; QA creat
 test("a PR the PM created with bgh goes to that PM before lane subscribers, and a role: label is only a fallback", () => {
 	const w = fixture()
 	try {
-		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { ...w.project.lanes, [OPD]: ["emr"] } }))
 		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
 		w.gh("exit 1")
 		w.poll()
 		mkdirSync(join(w.state, "self-events"))
 		writeFileSync(join(w.state, "self-events", PLATFORM + ".writes"), jsonl({ at: Date.now(), target: "pr:10125", type: "create", repo: "org/app" }))
-		writeFileSync(join(w.status, "pr-10125.json"), JSON.stringify({ branch: "chore/ci-pin", labels: ["role:pm-cc-hrm", "lane:emr"], state: "OPEN" }))
+		writeFileSync(join(w.status, "pr-10125.json"), JSON.stringify({ branch: "chore/ci-pin", labels: ["role:pm-cc-hrm", "lane:opd"], state: "OPEN" }))
 		writeFileSync(join(w.logs, "pr-10125.log"), jsonl({ type: "commented", actor: "reviewer", body: "Pin it" }))
 		w.poll()
 		expect(w.lines(PLATFORM)).toBe('pr:10125 reviewer comments ["Pin it"]\t[{"quote":"Pin it"}]\n')
 		expect([OPD, HRM].map(w.lines)).toEqual(["", ""])
+	} finally {
+		w.close()
+	}
+})
+
+test("a lane sees only its own label, and main sees every PR and main failure", () => {
+	const w = fixture()
+	const MAIN = "pm-cc-main"
+	try {
+		mkdirSync(join(w.state, "session-bus", MAIN + "-inbox"))
+		w.poll()
+		w.owner("feat/owned", PLATFORM)
+		for (const [number, branch, labels] of [[1, "feat/a", ["lane:opd"]], [2, "feat/b", ["lane:emr"]], [3, "feat/c", []], [4, "feat/owned", []]]) {
+			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({ state: "OPEN", branch, labels }))
+			writeFileSync(join(w.logs, `pr-${number}.log`), jsonl({ type: "conflict" }))
+		}
+		writeFileSync(join(w.logs, "ci.log"), jsonl({ type: "main-red", sha: sha("d") }))
+		w.poll()
+		expect(w.lines(OPD)).toBe("pr:1 conflict\n")
+		expect(w.lines(PRODUCT)).toBe("")
+		expect(w.lines(MAIN).trim().split("\n").sort()).toEqual(["main:red ddddddddd", "pr:1 conflict", "pr:2 conflict", "pr:3 conflict", "pr:4 conflict"])
+	} finally {
+		w.close()
+	}
+})
+
+test("a repo with no config is polled with its own gh login once a session has booted there, and main takes its CI failures", () => {
+	const w = fixture()
+	try {
+		const checkout = join(w.root, "chosen")
+		const git = (...args: string[]) => expect(spawnSync("git", args, { cwd: w.root }).status).toBe(0)
+		git("init", "-q", checkout)
+		git("-C", checkout, "remote", "add", "origin", "git@github.com:someone/chosen.git")
+		const state = join(w.root, "var/repos/chosen")
+		mkdirSync(join(state, "session-bus/pm-cc-main-inbox"), { recursive: true })
+		writeFileSync(join(state, "checkout"), checkout + "\n")
+		rmSync(w.config)
+		w.gh(`[ "$1 $2" = "auth token" ] && pwd | grep -q /chosen$ && echo chosen-login`)
+		const old = { number: 4, state: "MERGED", headRefName: "feat/old", merged: true, mergedAt: new Date().toISOString(), mergeCommit: { oid: sha("e") },
+			labels: { nodes: [] }, comments: { nodes: [], totalCount: 0 }, reviews: { nodes: [], totalCount: 0 }, commits: { nodes: [] } }
+		const pr = (labels: string[], mergeable: string) => ({
+			number: 5, state: "OPEN", headRefName: "feat/x", merged: false, mergeable, labels: { nodes: labels.map(name => ({ name })) },
+			comments: { nodes: [], totalCount: 0 }, reviews: { nodes: [], totalCount: 0 }, commits: { nodes: [] },
+		})
+		const output = w.run(["-e", `
+			import { poll } from ${JSON.stringify(join(import.meta.dir, "../gh-status/poller.ts"))}
+			const prs = ${JSON.stringify([pr([], "MERGEABLE"), pr([], "CONFLICTING")])}
+			const seen = new Set()
+			globalThis.fetch = async (url, init) => {
+				seen.add(new Headers(init.headers).get("authorization").split(" ")[1])
+				if (url.endsWith("/graphql")) {
+					const { owner, name } = JSON.parse(init.body).variables
+					seen.add(owner + "/" + name)
+					return Response.json({ data: { viewer: { login: "human" }, repository: { pullRequests: { nodes: [prs.shift(), ${JSON.stringify(old)}] } } } })
+				}
+				return Response.json(url.includes("/actions/runs?") ? { workflow_runs: [] } : [])
+			}
+			await poll()
+			await Bun.write(${JSON.stringify(join(state, "gh-status/events/ci.log"))}, JSON.stringify({ type: "ci-slow", branch: "main", run: 9 }) + "\\n")
+			await poll()
+			console.log([...seen].sort().join(" "))
+		`])
+		expect(output.trim()).toBe("chosen-login someone/chosen")
+		expect(readFileSync(join(state, "events/pm-cc-main"), "utf8").trim().split("\n").sort()).toEqual(["ci:ci-slow main run 9", "pr:5 conflict"])
+		expect(existsSync(join(state, "events", PLATFORM))).toBe(false)
 	} finally {
 		w.close()
 	}
@@ -389,7 +484,6 @@ test("shared-only and accounting PRs reach their owners without broadcasting", (
 	const w = fixture()
 	const hrm = "pm-cc-hrm"
 	try {
-		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes: { ...w.project.lanes, [hrm]: ["accounting"] } }))
 		w.poll()
 		w.owner("feat/shared", PLATFORM)
 		w.owner("feat/accounting-and-scripts", hrm)
@@ -414,18 +508,12 @@ test("shared-only and accounting PRs reach their owners without broadcasting", (
 test("bare Codex approvals stay silent for all PM lanes without polling reactions", () => {
 	const w = fixture()
 	try {
-		const lanes = {
-			[PLATFORM]: ["platform", "control-plane"],
-			"pm-cc-opd": ["practice", "emr", "portal", "opd"],
-			[OPD]: ["practice", "emr", "portal", "opd"],
-			[HRM]: ["hrm", "accounting", "inventory", "portal"],
-		}
-		writeFileSync(w.config, JSON.stringify({ ...w.project, lanes }))
-		for (const role of Object.keys(lanes)) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
+		const lanes = [PLATFORM, "pm-cc-opd", OPD, HRM]
+		for (const role of lanes) mkdirSync(join(w.state, "session-bus", role + "-inbox"), { recursive: true })
 		Object.assign(w.env, { GH_REPO: "org/app", GH_TOKEN: "fixture" })
 		w.gh("exit 1")
 		w.owner("feat/timing", PLATFORM)
-		for (const [number, branch, lane] of [[7, "feat/inventory", "inventory"], [8, "feat/timing", "hrm"]]) {
+		for (const [number, branch, lane] of [[7, "feat/employees", "hrm"], [8, "feat/timing", "hrm"]]) {
 			writeFileSync(join(w.status, `pr-${number}.json`), JSON.stringify({
 				number, branch, state: "OPEN", isDraft: false, headOid: sha("a"), labels: [`lane:${lane}`],
 			}))
@@ -435,7 +523,7 @@ test("bare Codex approvals stay silent for all PM lanes without polling reaction
 			}))
 		}
 		w.poll()
-		expect(Object.keys(lanes).map(w.lines)).toEqual(["", "", "", ""])
+		expect(lanes.map(w.lines)).toEqual(["", "", "", ""])
 	} finally {
 		w.close()
 	}
@@ -457,7 +545,7 @@ test("bgh writes suppress only the acting subscriber's matching events", () => {
 			env: { ...w.env, CLAUDE_CODE_SESSION_ID: marker.split("/").at(-1), BGH_SELF_LOG: "" },
 		})
 		w.poll()
-		for (const number of [8, 9]) writeFileSync(join(w.status, `pr-${number}.json`), '{"labels":["lane:portal"]}')
+		for (const number of [8, 9]) writeFileSync(join(w.status, `pr-${number}.json`), '{"labels":["lane:platform","lane:product","lane:opd"]}')
 		mkdirSync(join(w.state, "gh-status/watch"))
 		for (const role of [PLATFORM, PRODUCT]) writeFileSync(join(w.state, "gh-status/watch", role + ".list"), "issue:10\n")
 
@@ -518,7 +606,7 @@ test("a review GraphQL and REST both report is one line, whatever the bot login 
 		w.poll()
 		const body = "Checked the totals."
 		const at = new Date().toISOString()
-		writeFileSync(join(w.status, "pr-10144.json"), JSON.stringify({ number: 10144, state: "OPEN", isDraft: false, branch: "feat/gate", labels: ["lane:portal"] }))
+		writeFileSync(join(w.status, "pr-10144.json"), JSON.stringify({ number: 10144, state: "OPEN", isDraft: false, branch: "feat/gate", labels: ["lane:platform"] }))
 		writeFileSync(join(w.logs, "pr-10144.log"), jsonl(
 			{ at, type: "approved", actor: "acme-auto", body: "Routine PR: CI and PR shape passed on this head." },
 			{ at, type: "approved", actor: "acme-auto", body },

@@ -1,9 +1,9 @@
 # Lane watcher
 
 The [launchd poller](../README.md#install) watches GitHub, workers and role
-inboxes for the machine. Use the poller's project directory as the
-[shared state directory](../README.md#state-directory). A symlink to the
-same directory works. The first poll skips existing GitHub history.
+inboxes for the machine, with one [state directory](../README.md#state-directory)
+per repo. A repo without a GitHub remote gets worker results and inbox notes
+only. The first poll skips existing GitHub history.
 
 Install the [launchers](../launchers/README.md#install) from the permanent
 checkout. Run `watch-lane` without arguments for reader usage.
@@ -20,14 +20,18 @@ the reader.
 ## Role names
 
 Name PM sessions `pm-<harness>-<lane>`. Use the short harness name
-(`cc`, `pi`, `cd`, `op`, or `ag`) and the assigned lane.
+(`cc`, `pi`, `cd`, `op`, or `ag`). The lane decides which PRs the session watches:
+
+- `main`, the default, watches every PR.
+- Any other lane watches the label `lane:<lane>`. `boot-report` and
+  `bgh pr create` create the label when it is missing.
 
 ## Routing
 
 A PR event reaches only its owner: the PM whose worker run record dispatched
 the branch, else the PM that ran `bgh pr create` for the PR, else the PM named
-by its `role:` label. Without an owner, the event reaches the roles subscribed
-to any of its lane labels. The watcher logs an event when no owner and no lane
+by its `role:` label. Without an owner, the event reaches the lanes its labels
+name. `main` gets every PR event either way. The watcher logs an event when no owner and no lane
 label exist. The agent-ui pane's Needs you uses the same owner order
 ([`owners.ts`](../../plugins/agent-ui/hooks/owners.ts)).
 The watcher skips a role’s own recent [bgh](../bgh/README.md) writes on
@@ -36,10 +40,11 @@ Workers report to the dispatching PM. A main or release failure goes to
 the PM who dispatched the merged branch. Without a matching record, the
 subscriber with the latest owned merge in an affected lane takes it.
 Ties without any merge history use role name order. Platform takes
-unmatched failures, step time limits with exit 124 and runner faults.
+unmatched failures, step time limits with exit 124 and runner faults. `main`
+gets all of these too, so a repo without lanes needs no platform session.
 
 Platform receives deploys. The QA role `pm-cd-qa` receives only demo
-deploys, promoted releases and its own inbox, regardless of its lane subscriptions.
+deploys, promoted releases and its own inbox.
 
 ## Role inboxes
 

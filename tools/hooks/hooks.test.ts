@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -11,12 +11,12 @@ function fixture() {
 	const repo = join(root, "checkout")
 	const home = join(root, "home")
 	const machine = join(root, "agent-tools")
-	const state = join(root, "state")
+	const state = join(machine, "var/repos", realpathSync(root).slice(1).replaceAll("/", "-") + "-checkout")
 	const runtime = join(root, "runtime")
 	const bin = join(root, "bin")
 	for (const directory of [repo, home, machine, bin]) mkdirSync(directory)
 	const env: NodeJS.ProcessEnv = {
-		...process.env, HOME: home, AGENT_TOOLS_HOME: machine, AGENT_STATE_DIR: "", AGENT_RUNTIME_DIR: runtime,
+		...process.env, HOME: home, AGENT_TOOLS_HOME: machine, AGENT_STATE_DIR: "", AGENT_PROVIDERS_DIR: "", AGENT_RUNTIME_DIR: runtime,
 		CODEX_HOME: join(home, ".codex"), PI_CODING_AGENT_DIR: join(home, ".pi/agent"),
 		AGENT_OWNER_SESSION: "", BIN_DIR: bin,
 		AGENT_DAILY_REPO_DIR: repo, AGENT_DAILY_OUTPUT_DIR: "", AGENT_MAILROOM_ISSUER: "",
@@ -24,7 +24,6 @@ function fixture() {
 		CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", PI_SESSION_ID: "",
 		PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`,
 	}
-	writeFileSync(join(machine, "agent.env"), `state_dir=${state}\n`)
 	const run = (cmd: string[], input = "", cwd = repo) =>
 		spawnSync(cmd[0], cmd.slice(1), { cwd, env, encoding: "utf8", input, timeout: 8000 })
 	const git = (...args: string[]) => {
@@ -213,8 +212,7 @@ function laneFixture(roles = ["pm-cc-platform"]) {
 	const subscriptions = Object.fromEntries(roles.map(role => [role, [role.split("-").at(-1)]]))
 	for (const dir of [events, status]) mkdirSync(dir, { recursive: true })
 	for (const role of roles) mkdirSync(join(w.state, "session-bus", `${role}-inbox`), { recursive: true })
-	mkdirSync(join(w.machine, "config"))
-	mkdirSync(join(w.machine, "var"))
+	for (const dir of ["config", "var"]) mkdirSync(join(w.machine, dir), { recursive: true })
 	symlinkSync(w.state, join(w.machine, "var/project"))
 	writeFileSync(join(w.machine, "config/project.json"), JSON.stringify({ name: "project", org: "org", repo: "app", lanes: subscriptions }))
 	writeFileSync(join(status, "pr-21.json"), JSON.stringify({ labels: ["lane:platform"] }))
@@ -562,6 +560,7 @@ test("native hook matches the exact launcher prompt and writes one linked run wi
 		writeFileSync(join(record, "native"), JSON.stringify({ agent: "worker-medium", class: "tooling", ticket: 21, worktree: w.repo }))
 		writeFileSync(join(record, "owner-session"), "owner\n")
 		writeFileSync(join(record, "prompt"), prompt)
+		writeFileSync(join(record, "dispatch-state"), w.state + "\n")
 		const modelRuns = ["bash", join(tools, "launchers/model-runs.sh")]
 		const invokePrompt = (text: string) => w.run([...modelRuns, "native-prompt"], JSON.stringify({
 			session_id: "owner", tool_input: { subagent_type: "worker-medium", prompt: text },
@@ -625,6 +624,7 @@ test("native hooks still link record, touch started/done, and log branch when PM
 		writeFileSync(join(record, "native"), JSON.stringify({ agent: "worker-medium", class: "ui", ticket: 9800, worktree: w.repo }))
 		writeFileSync(join(record, "owner-session"), "owner\n")
 		writeFileSync(join(record, "prompt"), prompt)
+		writeFileSync(join(record, "dispatch-state"), w.state + "\n")
 		writeFileSync(join(record, "dispatch-branch"), "feat/9800-mock\n")
 		const head = w.git("rev-parse", "HEAD")
 		w.git("checkout", "-b", "feat/9800-mock")

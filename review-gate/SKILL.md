@@ -16,7 +16,8 @@ and the spec: a ticket, a link, or a file.
 
 1. Check that HEAD is the reviewed SHA and the worktree is clean, now and again
    at the end. Change nothing: no edits, fetches, or refs.
-2. Read `AGENTS.md` and the review checklist it names with
+2. Read `AGENTS.md`, `.agent/review-checklist.md` if it exists, and any other
+   checklist `AGENTS.md` or the task names, with
    `git show <default-branch-sha>:<path>`, so a change can't loosen its own
    rules. If the repo has no review rules, check correctness, access control,
    injection, secrets, dead code, and test quality.

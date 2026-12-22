@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { readdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { expandHome } from "./fs-util.mjs"
 
 // All config + tool output lives OUTSIDE the repo, under $AGENT_TOOLS_HOME
@@ -27,8 +27,52 @@ export function agentSetting(name, env = process.env, key = name) {
 	return value?.replace(/^~\//, () => `${env.HOME || homedir()}/`) || undefined
 }
 
-export function agentStateDir(env = process.env) {
-	return agentSetting("AGENT_STATE_DIR", env, "state_dir")
+const git = (cwd, ...args) => {
+	try {
+		return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+	} catch {
+		return ""
+	}
+}
+
+export function originRepo(cwd = process.cwd()) {
+	return /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(git(cwd, "config", "--get", "remote.origin.url"))?.[1]
+}
+
+const toolsHome = env => dirname(agentEnvPath(env))
+
+/** State folders of the repos no config names, under var/repos/. */
+export function reposDir(env = process.env) {
+	return join(toolsHome(env), "var/repos")
+}
+
+/**
+ * Each repo has its own state: var/<name> when a config names the repo, else
+ * var/repos/<path of its main checkout>. Worktrees share their repo's state.
+ * AGENT_STATE_DIR overrides it. Outside a repo it is state_dir in agent.env,
+ * else var/default.
+ */
+export function agentStateDir(env = process.env, cwd = process.cwd()) {
+	if (env.AGENT_STATE_DIR) return env.AGENT_STATE_DIR
+	const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if (!common) return agentSetting("AGENT_STATE_DIR", env, "state_dir") || join(toolsHome(env), "var/default")
+	const primary = basename(common) === ".git" ? dirname(common) : common
+	const repo = originRepo(cwd)?.toLowerCase()
+	const config = repo && configsIn(join(toolsHome(env), "config")).find(c => `${c?.org}/${c?.repo}`.toLowerCase() === repo)
+	const home = env.HOME || homedir()
+	const path = primary.startsWith(`${home}/`) ? primary.slice(home.length + 1) : primary.slice(1)
+	const state = config ? join(toolsHome(env), "var", config.name) : join(reposDir(env), path.replaceAll("/", "-"))
+	try {
+		return realpathSync(state)
+	} catch {
+		return state
+	}
+}
+
+/** Provider quota belongs to the account, so every repo on the machine shares it. */
+export function providersDir(env = process.env) {
+	if (env.AGENT_PROVIDERS_DIR) return env.AGENT_PROVIDERS_DIR
+	return join(env.AGENT_STATE_DIR || agentSetting("AGENT_STATE_DIR", env, "state_dir") || join(toolsHome(env), "var"), "providers")
 }
 
 export function configDir() {
@@ -44,30 +88,19 @@ export function loadConfig(name) {
 }
 
 /** Every $AGENT_TOOLS_HOME/config/*.json, parsed. Used by the poller to poll every configured repo in one process. */
-export function loadAllConfigs() {
-	const dir = configDir()
+export function loadAllConfigs(dir = configDir()) {
 	return readdirSync(dir)
 		.filter((f) => f.endsWith(".json"))
 		.map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")))
 }
 
-/** Resolve the poller's config from its state directory, or the GitHub repository. */
-export function configForState(state, repo) {
-	const realpath = path => {
-		try {
-			return realpathSync(path)
-		} catch {
-			return undefined
-		}
+function configsIn(dir) {
+	try {
+		return loadAllConfigs(dir)
+	} catch (error) {
+		if (error.code === "ENOENT") return []
+		throw error
 	}
-	const statePath = state && realpath(state)
-	const configs = loadAllConfigs()
-	const byState = configs.filter(config => typeof config?.name === "string" &&
-		(varDir(config.name) === state || (statePath && realpath(varDir(config.name)) === statePath)))
-	if (byState.length === 1) return byState[0]
-	if (!repo) return undefined
-	const byRepo = configs.filter(config => `${config?.org}/${config?.repo}`.toLowerCase() === repo.toLowerCase())
-	return byRepo.length === 1 ? byRepo[0] : undefined
 }
 
 function keychainItem(item) {
@@ -99,4 +132,10 @@ export function readToken(config, readItem = keychainItem) {
 	} catch {}
 	if (!token) throw new Error(`token file unreadable or empty: ${config.tokenFile}`)
 	return token
+}
+
+// state-dir.sh sources these two paths.
+if (import.meta.main) {
+	console.log(agentStateDir())
+	console.log(providersDir())
 }

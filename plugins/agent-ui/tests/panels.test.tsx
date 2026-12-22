@@ -119,7 +119,6 @@ describe('repo panels', () => {
   test('a non-git cwd keeps the root panels; a cwd in another repo does not change the repo; the root does', async ($, on) => {
     const w = world(on, {
       ...GIT_CONFIG,
-      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       [CONFIG]: JSON.stringify(SPECS),
       '/fx/other/.agent/pane-panels.json': JSON.stringify([{ id: 'other', title: 'Other', cmd: ['acme-panel', 'other'] }]),
     }, [])
@@ -128,7 +127,7 @@ describe('repo panels', () => {
     w.repos.add('/fx/other')
     current = w
 
-    for (const cwd of ['/fx/home/state', '/fx/other']) {
+    for (const cwd of ['/fx/home/.config/agent-tools/var/repos/fx-repo', '/fx/other']) {
       w.cwd = cwd
       const ui = await shown($.ui.mount(PANE()))
       expect((await ui.find({ key: 'panel:acme' }))?.text).toBe('▸ Acme  north  alpha 75%')
@@ -148,7 +147,6 @@ describe('repo panels', () => {
   test('a render never waits for a panel: a run that never ends leaves the workers drawn; an end redraws', { options: { childrenDir: KIDS } }, async ($, on) => {
     const w = world(on, {
       ...RUN_FILES,
-      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       [CONFIG]: JSON.stringify(SPECS),
     })
     let release = () => {}

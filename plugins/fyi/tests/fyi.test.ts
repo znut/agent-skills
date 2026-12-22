@@ -12,7 +12,7 @@ const KEPT = { role: 'pm-cc-platform', cwd: CWD }
 
 const URL = 'https://github.com/acme/app/pull/21#discussion_r902'
 
-function world(on: On, outputs: string[] | Record<string, string[]> = [], { watchDelay = 0, bootExitCode = 0, roleFile = 'pm-cc-platform', postExitCode = 0 } = {}) {
+function world(on: On, outputs: string[] | Record<string, string[]> = [], { watchDelay = 0, bootExitCode = 0, bootStdout = REPORT, roleFile = 'pm-cc-platform', postExitCode = 0 } = {}) {
   const clock = mock.clock(on)
   const boots: { argv: readonly string[]; init?: ProcessRunInit }[] = []
   const posts: { argv: readonly string[]; init?: ProcessRunInit }[] = []
@@ -42,7 +42,7 @@ function world(on: On, outputs: string[] | Record<string, string[]> = [], { watc
       return { value: { exitCode: postExitCode, stdout: failed ? '' : `${URL}\n`, stderr: failed ? 'HTTP 404: Not Found' : '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     boots.push({ argv: e.argv, init: e.init })
-    return { value: { exitCode: bootExitCode, stdout: REPORT, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: bootExitCode, stdout: bootStdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('process.spawn', async function* ($, e) {
     watches.push({ argv: e.argv, cwd: e.cwd, env: e.env })
@@ -97,7 +97,6 @@ test('an inline /pm-v2 command runs boot-report and supplies its context', async
   await $.prompt.submit({ text: 'Discuss /pm-v2 platform', wait: false, origin: ORIGIN })
   expect(w.boots).toEqual([])
   expect(w.watches).toEqual([])
-  expect((await boot($, 'platform/evil')).drop).toBeDefined()
 
   const result = await boot($)
   await w.clock.advance(1)
@@ -111,6 +110,29 @@ test('an inline /pm-v2 command runs boot-report and supplies its context', async
   }])
   await boot($, 'product')
   expect(w.watches).toHaveLength(1)
+})
+
+for (const args of ['', 'staff want saved replies', '#123', '123', 'platform/evil']) {
+  test(`/pm-v2 ${args || 'alone'} needs no lane: it boots as main, and a later request in the session goes through`, async ($, on) => {
+    const w = world(on, { 'pm-cc-main': ['worker:export done'] })
+    expect((await boot($, args)).context).toEqual([REPORT])
+    await w.clock.advance(1)
+    expect(w.boots.map(call => call.argv)).toEqual([['boot-report', 'pm-cc-main']])
+    expect(w.watches[0]?.argv).toEqual(['watch-lane', 'pm-cc-main', '--peek'])
+    expect(w.prompts).toEqual(['worker:export done'])
+    expect((await boot($, 'another request')).drop).toBeUndefined()
+    expect((await boot($, 'platform')).drop).toBeDefined()
+    expect(w.boots).toHaveLength(1)
+  })
+}
+
+test('without a lane, a failed boot report still runs the skill', async ($, on) => {
+  const w = world(on, [], { bootExitCode: 1, bootStdout: '' })
+  expect((await boot($, 'platform')).drop).toBeDefined()
+  const result = await boot($, '')
+  expect(result.drop).toBeUndefined()
+  expect(result.context?.[0]).toContain('No boot report or watcher')
+  expect(w.watches).toEqual([])
 })
 
 test('a product session wakes only for the product stream and keeps its role when re-armed', async ($, on) => {

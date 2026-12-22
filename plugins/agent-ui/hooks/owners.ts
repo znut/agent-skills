@@ -37,3 +37,11 @@ export function prOwner(branch: string, labels: string[], owners: Map<string, Ow
 	}
 	return undefined
 }
+
+// pm-<harness>-<lane> watches the label lane:<lane>. The lane `main` watches every PR.
+export const roleLane = (role: string) => role.slice(role.lastIndexOf('-') + 1)
+
+export function watchesPr(role: string, labels: string[]): boolean {
+  const lane = roleLane(role)
+  return lane === 'main' || labels.includes(`lane:${lane}`)
+}

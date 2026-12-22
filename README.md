@@ -94,7 +94,7 @@ Check it with `claude plugin validate`, `claude plugin test` and `tsc -p` on
 that folder.
 
 Load [fyi](plugins/fyi/README.md) alongside agent-ui for Claude Code
-PM sessions. It runs the boot report on `/pm-v2 <lane>`, delivers watcher
+PM sessions. It runs the boot report on `/pm-v2`, delivers watcher
 [event lines](tools/watch/EVENTS.md) as turns, and keeps the prompt cache warm
 while the lane is idle.
 

@@ -6,7 +6,7 @@ export const SID = 'sid-1'
 export const NOW = 1_790_000_000_000
 export const KIDS = '/fx/children'
 export const PANEL = '/fx/repo/.git/.review-panel'
-export const STATE = '/fx/home/state'
+export const STATE = '/fx/home/.config/agent-tools/var/repos/fx-repo'
 export const GIT_CONFIG = { '/fx/repo/.git/config': '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:acme/widgets.git\n' }
 
 export const epoch = (minutesAgo: number) => String(Math.floor(NOW / 1000) - minutesAgo * 60)
@@ -46,7 +46,6 @@ export const RUN_FILES: Record<string, string> = {
   ...under(`${KIDS}/d-foreign`, run('openai', '104', 'sid-other')),
   ...under(`${KIDS}/e-failed`, { ...run('openai', '105'), done: '', 'exit-code': '1', 'end-epoch': epoch(2) }),
   ...under(`${PANEL}/0123abcdef/code`, run('claude', '106')),
-  '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
   ...GIT_CONFIG,
 }
 

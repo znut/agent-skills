@@ -6,7 +6,7 @@ import { codexDelivery } from "./codex.ts"
 
 const usage = `usage: watch-lane <pm-harness-lane> [--mcp-server <absolute server.mjs> | --peek | --ack <position>]
 Wait for one batch in <state>/events/<role>, saving its byte position in <state>/event-cursors/<role>.
-State comes from AGENT_STATE_DIR or state_dir in $AGENT_TOOLS_HOME/agent.env.
+State is the repo's own directory, or AGENT_STATE_DIR.
 For fyi, --peek returns {text, position} without advancing. Use --ack after submission.
 AGENT_WATCH_LANE_MAX_WAIT sets the stdout wait in seconds (default 3300).
 Codex app delivery requires CODEX_THREAD_ID, CODEX_MCP_NODE_PATH and CODEX_APP_TOOLS_PIPE_PATH.`

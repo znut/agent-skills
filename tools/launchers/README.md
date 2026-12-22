@@ -60,7 +60,8 @@ awaiting: <run URL or id and one check command; only with awaiting_external>
 
 The [event watcher](../watch/EVENTS.md) and the run log read those last lines.
 
-A dispatch waits for earlier queued or running workers on the same ticket.
+A dispatch waits for earlier queued or running workers on the same ticket in
+the same repo.
 It waits until their PRs merge or close, or, without the
 [GitHub poller](../README.md), until their runs finish.
 Use an explicit predecessor for work that depends on a different ticket.

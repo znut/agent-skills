@@ -40,11 +40,22 @@ for the board snapshot, session inbox, and poller files.
 
 ## State directory
 
-The state directory comes from `AGENT_STATE_DIR` or, when unset, the
-`state_dir` key in `$AGENT_TOOLS_HOME/agent.env`. The default config directory
-is `~/.config/agent-tools`. The file uses one `key=value` per line.
+Each repo has its own state directory: notes, inboxes, events, and the run log
+the [draw](worker-draw/README.md#draw) learns from. A new repo starts with an
+empty log, so its first draws explore. Worktrees share their repo's directory.
 
-Under the shared state directory, `gh-status/` and `board-snapshot.md` hold
+- A repo with a [config](#config-contract-agent_tools_homeconfignamejson) uses
+  `$AGENT_TOOLS_HOME/var/<name>/`, where the poller writes.
+- Any other repo uses `$AGENT_TOOLS_HOME/var/repos/<path of its checkout>/`.
+  When you add a config later, move that directory to `var/<name>`.
+- Outside a repo it is `state_dir`, else `$AGENT_TOOLS_HOME/var/default/`.
+- `AGENT_STATE_DIR` overrides all of these.
+
+Worker limits and provider quota belong to the machine, so all repos share
+them. `state_dir` in `$AGENT_TOOLS_HOME/agent.env` holds the quota files, in
+`providers/`; without it they are in `$AGENT_TOOLS_HOME/var/providers/`.
+
+Under the state directory, `gh-status/` and `board-snapshot.md` hold
 GitHub activity, with `warm-snapshot/` and `gate/` for sessions.
 Files keyed by [role](watch/README.md#role-names) survive session restarts:
 `session-bus/<role>-inbox/` (with `archive/`), `self-events/<role>.ids`,
@@ -65,7 +76,6 @@ shows the shape (fill-me-in placeholders); copy it to
 | `name` | all | yes | Identifies this config; also the directory name under `$AGENT_TOOLS_HOME/var/<name>/` |
 | `org` | gh-status, board-snapshot | yes | GitHub org/owner of the repo to poll (e.g. `YOUR_ORG`) |
 | `repo` | gh-status, board-snapshot | yes | Repo name, without org (e.g. `YOUR_REPO`) |
-| `lanes` | watcher, boot-report, agent-ui | no | Object mapping PM roles to lane names, e.g. `{"pm-cc-app": ["web", "mobile"]}`. |
 | `tokenItem` | gh-status, board-snapshot | one of `tokenItem` / `tokenFile` | macOS login-keychain service holding the GitHub token; wins over `tokenFile` (same precedence as bgh). Store it: `security add-generic-password -U -s <item> -a "$USER" -w` |
 | `tokenFile` | gh-status, board-snapshot | one of `tokenItem` / `tokenFile` | Path to a file containing a GitHub token, `~` expanded, read fresh on every poll/run (token rotation picked up automatically) |
 | `defaultBranch` | gh-status | no (default `main`) | Branch for `main-red` in `events/ci.log`: fires when the newest completed run of a workflow on it failed |
@@ -73,9 +83,9 @@ shows the shape (fill-me-in placeholders); copy it to
 | `board.projectNumber` | board-snapshot, gh-status board probe | yes, if using board-snapshot | ProjectV2 number (the `N` in `github.com/orgs/<org>/projects/N`) |
 | `releaseModule` | gh-status | no | Absolute path to a module exporting `pollRelease(config, prevState, headers)`, called each cycle; it returns `{events, state}`: the events (`release-run`, `release-promoted`, `release-red`, `deploy-live`, shapes in [EVENTS.md](watch/EVENTS.md)) append to `events/ci.log`, the state persists in `state.json`. The module reads any other fields it needs from the same config |
 
-The lane consumers match the config to the poller's state directory (including
-symlinks), with the GitHub `org/repo` as a fallback. The agent-ui **Needs you** pane shows ready PRs with matching lane labels
-or branches owned by the role’s workers.
+A repo needs a config only for a board, a release module, or its own token.
+Without one, the poller covers the repo once `boot-report` has run there, using
+that checkout's `gh` login.
 
 ## What each tool writes
 

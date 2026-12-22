@@ -8,7 +8,7 @@ const here = import.meta.dir;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "worker-draw-"));
 
 function env(state: string, runtime: string, extra: Record<string, string> = {}) {
-	return { ...process.env, AGENT_STATE_DIR: state, AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: runtime, ...extra };
+	return { ...process.env, AGENT_STATE_DIR: state, AGENT_PROVIDERS_DIR: "", AGENT_RUNTIME_DIR: runtime, AGENT_TOOLS_HOME: runtime, ...extra };
 }
 
 const bash = (script: string, e: NodeJS.ProcessEnv, args: string[] = []) =>
@@ -51,18 +51,50 @@ describe("draw.sh", () => {
 		expect(bash("draw.sh", e, ["--class", "backend", "--size", "m"]).stdout).toBe(a.stdout);
 	});
 
-	test("reads state_dir from agent.env when AGENT_STATE_DIR is unset, and stops naming the file without it", () => {
+	test("outside a checkout, uses state_dir from agent.env, else the machine default", () => {
 		const home = tmp();
 		const tools = tmp();
 		seedAgyQuota(path.join(home, "state"));
 		const e = env("", tools, { HOME: home, AGENT_DRAW_SEED: "abc" });
-		const missing = bash("draw.sh", e, ["--class", "tooling", "--size", "s"]);
-		expect(missing.status).not.toBe(0);
-		expect(missing.stderr.trim()).toBe(`state-dir: set state_dir in ${tools}/agent.env (see tools/worker-draw/README.md §Env)`);
+		const dbPath = () => spawnSync("bun", [path.join(here, "run-db.mjs"), "path"], { cwd: os.tmpdir(), env: e, encoding: "utf-8" }).stdout.trim();
+		expect(dbPath()).toBe(path.join(tools, "var/default/worker-draw.db"));
 		fs.writeFileSync(path.join(tools, "agent.env"), "state_dir=~/state\n");
+		expect(dbPath()).toBe(path.join(home, "state/worker-draw.db"));
 		const r = bash("draw.sh", e, ["--class", "tooling", "--size", "s"]);
 		expect(r.status).toBe(0);
 		expect(r.stdout.split("\n")[0]).toMatch(/^(ant|oai|gem):/);
+	});
+
+	test("each repo has its own state; its worktrees share it, a config names it, and quota stays with the machine", () => {
+		const home = fs.realpathSync(tmp());
+		const tools = path.join(home, "tools");
+		fs.mkdirSync(path.join(tools, "config"), { recursive: true });
+		fs.writeFileSync(path.join(tools, "agent.env"), "state_dir=~/machine\n");
+		fs.writeFileSync(path.join(tools, "config/web.json"), JSON.stringify({ name: "web", org: "Acme", repo: "Website" }));
+		const git = (cwd: string, ...args: string[]) =>
+			expect(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { cwd }).status).toBe(0);
+		const repo = (name: string, origin?: string) => {
+			const dir = path.join(home, "src", name);
+			fs.mkdirSync(dir, { recursive: true });
+			git(dir, "init", "-q");
+			git(dir, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "base");
+			if (origin) git(dir, "remote", "add", "origin", origin);
+			return dir;
+		};
+		const paths = (cwd: string) => {
+			const r = spawnSync("bash", ["-c", 'source "$1" && printf "%s %s" "$AGENT_STATE_DIR" "$AGENT_PROVIDERS_DIR"', "_", path.join(here, "state-dir.sh")], {
+				cwd, encoding: "utf-8", env: env("", tmp(), { HOME: home, AGENT_TOOLS_HOME: tools }),
+			});
+			expect(r.status).toBe(0);
+			return r.stdout.split(" ");
+		};
+		const [web, one, two] = [repo("services", "git@github.com:acme/website.git"), repo("one"), repo("two", "git@github.com:acme/two.git")];
+		git(one, "worktree", "add", "-q", "--detach", path.join(home, "one-wt"));
+		const quota = path.join(home, "machine/providers");
+		expect(paths(web)).toEqual([path.join(tools, "var/web"), quota]);
+		expect(paths(one)).toEqual([path.join(tools, "var/repos/src-one"), quota]);
+		expect(paths(path.join(home, "one-wt"))).toEqual(paths(one));
+		expect(paths(two)).toEqual([path.join(tools, "var/repos/src-two"), quota]);
 	});
 
 	test("rejects a class it does not know", () => {

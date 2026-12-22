@@ -18,7 +18,7 @@ case "$1 $2" in
 	"pr create") printf '%s\\n' https://github.com/o/r/pull/7; exit "\${CREATE_RC:-0}" ;;
 	"pr view"|"pr list") [ -n "$DRAFT" ] || printf '%s\\n' "https://github.com/o/r/pull/7 \${BASE:-main}" ;;
 	"repo view") printf '%s\\n' main ;;
-	"label list") printf '%s\\n' "\${LABELS:-}" ;;
+	"label create") [ -z "$LABEL_ERROR" ] || { echo "$LABEL_ERROR" >&2; exit 1; } ;;
 	"pr merge") exit "\${MERGE_RC:-0}" ;;
 esac
 `);
@@ -81,30 +81,25 @@ test("a failed auto-merge warns and keeps the command's success", () => {
 	expect(r.stderr).toContain("auto-merge not enabled for https://github.com/o/r/pull/7");
 });
 
-test("the path labeler takes over at main even for a worker on an older branch", () => {
-	const git = (...args: string[]) => {
-		const r = spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.test", ...args], { cwd: repo })
-		expect(r.status).toBe(0)
-	}
+test("pr create adds its lane's label, creating it when missing; the lane main has none", () => {
 	const runtime = join(dir, "runtime")
 	const record = join(runtime, "run-records/task")
 	mkdirSync(record, { recursive: true })
 	writeFileSync(join(record, "cwd"), repo)
-	writeFileSync(join(record, "lane"), "platform")
-	const create = (LABELS = "lane:platform") =>
-		run(["pr", "create", "--draft", "--label", "docs"], { AGENT_RUNTIME_DIR: runtime, LABELS }).log.filter((l) => l.startsWith("pr create"))
-	git("commit", "--allow-empty", "--no-gpg-sign", "-m", "base")
-	git("update-ref", "refs/remotes/origin/main", "HEAD")
-	mkdirSync(join(repo, ".github"), { recursive: true })
-	writeFileSync(join(repo, ".github/labeler.yml"), "'lane:platform':\n  - changed-files: []\n")
-	git("add", ".github")
-	git("commit", "--no-gpg-sign", "-m", "path labels")
-	expect(create("")).toEqual(["pr create --draft --label docs"])
-	expect(create()).toEqual(["pr create --draft --label docs --label lane:platform"])
-	git("update-ref", "refs/remotes/origin/main", "HEAD")
-	git("checkout", "--detach", "HEAD~1")
-	expect(create()).toEqual(["pr create --draft --label docs"])
-	expect(readFileSync(join(record, "lane"), "utf8")).toBe("platform")
+	const create = (lane: string, env: Record<string, string> = {}, ...args: string[]) => {
+		writeFileSync(join(record, "lane"), lane)
+		return run(["pr", "create", "--draft", ...args], { AGENT_RUNTIME_DIR: runtime, ...env })
+	}
+	const labelled = ["label create lane:opd", "pr create --draft --label lane:opd"]
+	expect(create("opd").log).toEqual(labelled)
+	expect(create("opd", { LABEL_ERROR: 'label with name "lane:opd" already exists' }).log).toEqual(labelled)
+	const denied = create("opd", { LABEL_ERROR: "HTTP 403" })
+	expect(denied.status).toBe(0)
+	expect(denied.log.at(-1)).toBe("pr create --draft")
+	expect(denied.stderr).toContain("could not create the label lane:opd")
+	expect(create("main").log).toEqual(["pr create --draft"])
+	expect(create("opd", {}, "--help").log).toEqual(["pr create --draft --help"])
+	rmSync(record, { recursive: true })
 })
 
 test("jev PO gate labels needs-po before non-draft pr create and before pr ready", () => {

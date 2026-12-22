@@ -1,7 +1,8 @@
 /**
  * gh-status — shared local GitHub PR status poller for agents.
  *
- * Reads every $AGENT_TOOLS_HOME/config/*.json and polls each repo once per
+ * Reads every $AGENT_TOOLS_HOME/config/*.json, plus each repo a PM session has
+ * started in, and polls each repo once per
  * cycle (one GraphQL request plus two REST calls: issue comments and Actions
  * runs), materializing PR state as local files under
  * $AGENT_TOOLS_HOME/var/<name>/gh-status/ so any number of agents can watch for
@@ -46,9 +47,11 @@
  * aborts the main poll loop.
  */
 
-import { appendFileSync, existsSync, renameSync, statSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs"
 import { loadavg } from "node:os"
-import { loadAllConfigs, readToken, varDir } from "../lib/config.mjs"
+import { join } from "node:path"
+import { configDir, loadAllConfigs, originRepo, readToken, reposDir, varDir } from "../lib/config.mjs"
 import { prepareWatcher } from "../watch/route.ts"
 
 const POLL_MS = 40_000
@@ -777,42 +780,85 @@ function reapMergedWorktrees(checkout: string): void {
 	}
 }
 
+async function routeOnce(name: string, state: string, env: Record<string, string>): Promise<void> {
+	try {
+		const child = Bun.spawn([process.execPath, "--config=/dev/null", "--no-env-file", `${import.meta.dir}/../watch/route.ts`, "--once"], {
+			cwd: state, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+			env: { ...process.env, AGENT_STATE_DIR: state, ...env },
+		})
+		if (await child.exited !== 0) console.error(`[${name}] watcher exited ${child.exitCode}`)
+	} catch (error) {
+		console.error(`[${name}] watcher failed: ${error}`)
+	}
+}
+
+/** Repos without a config: boot-report saves the checkout, whose own gh login polls it. */
+function bootedRepos(): { config: RepoConfig; token: () => string }[] {
+	const root = reposDir()
+	return (existsSync(root) ? readdirSync(root) : []).filter(name => existsSync(join(root, name, "session-bus"))).map(name => {
+		const file = join(root, name, "checkout")
+		const cwd = existsSync(file) ? readFileSync(file, "utf8").trim() : ""
+		const run = (command: string, ...args: string[]) =>
+			execFileSync(command, args, { cwd, env: { ...process.env, GH_TOKEN: "" }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+		const [org = "", repo = ""] = (cwd && existsSync(cwd) && originRepo(cwd) || "").split("/")
+		let defaultBranch = "main"
+		if (repo) {
+			try {
+				defaultBranch = run("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").replace(/^origin\//, "")
+			} catch {}
+		}
+		return { config: { name: `repos/${name}`, org, repo, defaultBranch } as RepoConfig, token: () => {
+			try {
+				return run("gh", "auth", "token")
+			} catch {
+				throw new Error(`no gh login for ${cwd}`)
+			}
+		} }
+	})
+}
+
 async function poll(): Promise<void> {
-	const configs = loadAllConfigs() as RepoConfig[]
-	for (const config of configs) {
+	const configured = existsSync(configDir()) ? loadAllConfigs() as RepoConfig[] : []
+	const targets = [...configured.map(config => ({ config, token: () => readToken(config) as string })), ...bootedRepos()]
+	for (const { config, token: login } of targets) {
 		const state = varDir(config.name)
 		let watching = false
-		try {
-			prepareWatcher(state)
-			watching = true
-		} catch (error) {
-			console.error(`[${config.name}] watcher setup failed: ${error}`)
+		const prepare = () => {
+			try {
+				prepareWatcher(state)
+				watching = true
+			} catch (error) {
+				console.error(`[${config.name}] watcher setup failed: ${error}`)
+			}
 		}
+		// A repo's first poll finds old merges and comments: start reading after them.
+		const polled = join(state, "gh-status/status/state.json")
+		const first = Boolean(config.repo) && !existsSync(polled)
+		if (!first) prepare()
 		let token = ""
 		try {
-			token = readToken(config)
-			await pollRepo(config, token)
+			// A repo without a GitHub remote still gets worker results and inbox notes.
+			if (config.repo) {
+				token = login()
+				await pollRepo(config, token)
+			}
 		} catch (e) {
 			console.error(`${new Date().toISOString()} [${config.name}] poll failed: ${e instanceof Error ? e.message : e}`)
+		}
+		if (first) {
+			if (existsSync(polled)) rmSync(join(state, "watch-cursors/positions.json"), { force: true })
+			prepare()
 		}
 		// Drain local inboxes even if this GitHub cycle failed. Isolate each
 		// repo's gh identity and finish routing before the next poll.
 		if (!watching) continue
-		try {
-			const child = Bun.spawn([process.execPath, "--config=/dev/null", "--no-env-file", `${import.meta.dir}/../watch/route.ts`, "--once"], {
-				stdin: "ignore", stdout: "inherit", stderr: "inherit",
-				env: { ...process.env, AGENT_STATE_DIR: state, GH_TOKEN: token, GH_REPO: `${config.org}/${config.repo}` },
-			})
-			if (await child.exited !== 0) console.error(`[${config.name}] watcher exited ${child.exitCode}`)
-		} catch (error) {
-			console.error(`[${config.name}] watcher failed: ${error}`)
-		}
+		await routeOnce(config.name, state, { GH_TOKEN: token, GH_REPO: config.repo ? `${config.org}/${config.repo}` : "" })
 	}
 }
 
 const isMain = import.meta.main
 if (isMain) {
-	console.log(`gh-status poller up — polling $AGENT_TOOLS_HOME/config/*.json every ${POLL_MS / 1000}s`)
+	console.log(`gh-status poller up — polling configured and booted repos every ${POLL_MS / 1000}s`)
 	while (true) {
 		await poll()
 		await Bun.sleep(POLL_MS)

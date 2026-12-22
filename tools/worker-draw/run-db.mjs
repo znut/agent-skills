@@ -3,17 +3,13 @@
 import { Database } from "bun:sqlite"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { agentEnvPath, agentStateDir } from "../lib/config.mjs"
+import { agentStateDir } from "../lib/config.mjs"
 
 export const DB_FILE = "worker-draw.db"
 export const CLASSES = ["docs", "tooling", "ui", "backend", "schema"]
 export const SIZES = ["s", "m", "l", "xl"]
 
-export const stateDirFor = () => {
-	const configured = agentStateDir()
-	if (!configured) throw new Error(`state-dir: set state_dir in ${agentEnvPath()} (see tools/worker-draw/README.md §Env)`)
-	return configured
-}
+export const stateDirFor = () => agentStateDir()
 export const LOGS = ["model-runs.jsonl", "model-runs-handoffs.jsonl"]
 
 const SCHEMA = `

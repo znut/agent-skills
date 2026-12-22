@@ -1,9 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { fileURLToPath } from "node:url"
-
-const stateScript = fileURLToPath(new URL("../worker-draw/state-dir.sh", import.meta.url))
 
 const ROLE_MARKER_DIR = process.env.AGENT_CODEX_ROLE_MARKER_DIR ?? "/tmp/codex-session-roles"
 const ROLE_PATTERN = /^pm-[a-z0-9]+-[a-z0-9]+$/
@@ -39,7 +37,7 @@ function inspect(input) {
 		if (error.code !== "ENOENT") throw error
 	}
 	if (/^[\t ]*-[\t ]*watch_guard:[\t ]*off(?:[\t ]|$)/m.test(policy)) return
-	const runtime = run("bash", ["-c", 'source "$1" && printf "%s" "$AGENT_RUNTIME_DIR"', "codex-watch-guard", stateScript], cwd)
+	const runtime = process.env.AGENT_RUNTIME_DIR || join(tmpdir(), "agent-tools")
 	if (!isAbsolute(runtime)) throw new Error("Runtime path is not absolute")
 	const lock = join(runtime, "codex-watch", `${sessionId}.pid`)
 	let pid

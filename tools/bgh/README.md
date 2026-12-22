@@ -47,11 +47,8 @@ the local branch, or from the PR itself for `pr edit <number|url>`. The comparis
 `origin/main`). Run body edits from the PR's head branch with its base
 configured locally.
 
-Once main contains the path labeler, it assigns PR lanes from the changed
-files. The worker lane stays in the run record. Until then, the wrapper
-uses the run record or the dispatching session’s role to supply the lane.
-It adds a lane label only when the repo has that label.
-Explicit labels pass through in either case.
+`pr create` adds `lane:<lane>` from the worker's run record or the session's
+role, and creates the label when it is missing. The lane `main` adds no label.
 
 ## Ready check
 

@@ -41,8 +41,8 @@ export AGENT_TOOLS_HOME="$tmp" AGENT_STATE_DIR=""
 unset GH_TOKEN CLAUDE_CODE_SESSION_ID PI_SESSION_ID CODEX_THREAD_ID BGH_SELF_LOG
 git init -q "$tmp/repo"
 cd "$tmp/repo"
-sev_dir="$tmp/self-events"
-git config --global agent.self-events-dir "$sev_dir"
+sev_dir="$(cd "$tmp" && pwd -P | sed 's|^/||; s|/|-|g')"
+sev_dir="$tmp/var/repos/$sev_dir-repo/self-events"
 
 # Use the bot-token path with a dummy token file; personal mode exits before
 # auto-derivation, so the bot path is needed to exercise self-log derivation.
@@ -62,7 +62,7 @@ reset_sev() {
 
 assert_id_logged() {
 	local file=$1
-	if [ -f "$file" ] && grep -qxF "777001" "$file"; then
+	if [ -f "$file" ] && grep -qE '^777001$|"id":777001[,}]' "$file"; then
 		echo "PASS: id logged in $file"
 	else
 		echo "FAIL: expected 777001 in $file"; ((failures++)) || true
@@ -71,7 +71,7 @@ assert_id_logged() {
 
 assert_id_not_logged() {
 	local file=$1
-	if [ -f "$file" ] && grep -qxF "777001" "$file"; then
+	if [ -f "$file" ] && grep -qE '^777001$|"id":777001[,}]' "$file"; then
 		echo "FAIL: unexpected id in $file"; ((failures++)) || true
 	else
 		echo "PASS: id not logged in $file"
@@ -88,7 +88,7 @@ printf '%s\n' "pm-cc-platform" > "/tmp/pi-session-roles/test-pi-session"
 	export PI_SESSION_ID="test-pi-session"
 	run_bgh pr comment 1 --body "hello"
 )
-assert_id_logged "$sev_dir/pm-cc-platform.ids"
+assert_id_logged "$sev_dir/pm-cc-platform.writes"
 
 # (b) pi read-shaped call ------------------------------------------------------
 echo "--- case (b): pi read-shaped ---"
@@ -98,7 +98,7 @@ reset_sev
 	export PI_SESSION_ID="test-pi-session"
 	run_bgh api "repos/x/y/issues"
 )
-assert_id_not_logged "$sev_dir/pm-cc-platform.ids"
+assert_id_not_logged "$sev_dir/pm-cc-platform.writes"
 
 # (c) pi posting-shaped with NO marker ---------------------------------------
 echo "--- case (c): pi posting-shaped without marker ---"
@@ -109,7 +109,7 @@ rm -f "/tmp/pi-session-roles/test-pi-session"
 	export PI_SESSION_ID="test-pi-session"
 	run_bgh pr comment 1 --body "hello"
 )
-assert_id_not_logged "$sev_dir/pm-cc-platform.ids"
+assert_id_not_logged "$sev_dir/pm-cc-platform.writes"
 
 # (d) explicit BGH_SELF_LOG overrides derivation -----------------------------
 echo "--- case (d): explicit BGH_SELF_LOG overrides ---"
@@ -137,7 +137,7 @@ printf '%s\n' "pm-cc-platform" > "/tmp/pi-session-roles/a/b"
 	export PI_SESSION_ID="a/b"
 	run_bgh pr comment 1 --body "hello"
 )
-assert_id_not_logged "$sev_dir/pm-cc-platform.ids"
+assert_id_not_logged "$sev_dir/pm-cc-platform.writes"
 
 # (f) Claude Code branch regression ------------------------------------------
 echo "--- case (f): Claude Code branch regression ---"
@@ -149,7 +149,7 @@ printf '%s\n' "pm-cc-platform" > "/tmp/cc-session-roles/test-cc-session"
 	export CLAUDE_CODE_SESSION_ID="test-cc-session"
 	run_bgh pr comment 1 --body "hello"
 )
-assert_id_logged "$sev_dir/pm-cc-platform.ids"
+assert_id_logged "$sev_dir/pm-cc-platform.writes"
 
 # (f2) Codex branch -----------------------------------------------------------
 echo "--- case (f2): Codex branch ---"
@@ -161,7 +161,7 @@ printf '%s' "pm-cc-platform" > "/tmp/codex-session-roles/test-codex-session"
 	export CODEX_THREAD_ID="test-codex-session"
 	run_bgh pr comment 1 --body "hello"
 )
-assert_id_logged "$sev_dir/pm-cc-platform.ids"
+assert_id_logged "$sev_dir/pm-cc-platform.writes"
 
 # (g) ready check declared and failing: refuse, gh not called ----------------
 echo "--- case (g): ready check fails ---"

@@ -106,6 +106,16 @@ case "$reason" in
 esac
 [[ -z "$continues" || "$continues" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--continues must be a branch name"
 
+# The PM's own state, when boot-report ran for this session in another repo.
+dispatch_role_state() {
+	local file
+	for file in "/tmp/cc-session-states/${CLAUDE_CODE_SESSION_ID:-}" "/tmp/codex-session-states/${CODEX_THREAD_ID:-}" "/tmp/pi-session-states/${PI_SESSION_ID:-}"; do
+		case "$file" in */|*..*) continue ;; esac
+		[[ -s "$file" ]] && { cat "$file"; return; }
+	done
+	printf '%s' "$AGENT_STATE_DIR"
+}
+
 dispatch_role() {
 	local harness session role
 	for harness in cc codex pi; do
@@ -208,6 +218,7 @@ ensure_worktree() {
 	rm -f "$out"/{native,native-queued,started,agent-id,pid,pid-start,queue-pid,start-epoch,start-ms,end-epoch,exit-code,provider,model}
 	printf '%s' "$dependencies" > "$out/dependencies"
 	printf '%s\n' "$AGENT_STATE_DIR" > "$out/dispatch-state"
+	printf '%s\n' "$(dispatch_role_state)" > "$out/role-state"
 	printf '%s\n' "$branch" > "$out/dispatch-branch"
 	perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$out/dispatch-ms"
 	worker_owner_session > "$out/owner-session"

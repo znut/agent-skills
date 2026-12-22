@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Extract lossless PO <-> PM dialogue from a Claude Code session JSONL
-// (survives mid-day compactions) for writing $AGENT_STATE_DIR/notes/<role>.md at wrap.
+// (survives mid-day compactions) for writing notes/<role>.md in the repo's state directory at wrap.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { agentStateDir } from "./lib/config.mjs"
 
 const NOISE_PREFIXES = [
 	"The fyi plugin sent a message",
@@ -141,9 +142,8 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
 	const turns = extractDigest(jsonl, { hours: opts.hours })
 	console.log(`# Wrap digest (${turns.length} PO turns, last ${opts.hours}h)`)
 	console.log(`source: ${jsonl}`)
-	if (opts.role && process.env.AGENT_STATE_DIR) {
-		console.log(`target: ${join(process.env.AGENT_STATE_DIR, "notes", `${opts.role}.md`)}`)
-	}
+	const state = opts.role && agentStateDir()
+	if (state) console.log(`target: ${join(state, "notes", `${opts.role}.md`)}`)
 	console.log("")
 	for (const t of turns) {
 		console.log(`### [${t.ts}] PO`)

@@ -93,6 +93,7 @@ function world() {
 		PATH: `${bin}:${process.env.PATH}`,
 		AGENT_TOOLS_HOME: tools,
 		AGENT_STATE_DIR: state,
+		AGENT_PROVIDERS_DIR: "",
 		AGENT_RUNTIME_DIR: runtime,
 		AGENT_WORKTREES_DIR: `${repo}-worktrees`,
 		AGENT_OWNER_SESSION: "test-session",
@@ -218,6 +219,7 @@ describe("spawn-worker", () => {
 
 			w.fake("gh", `case "$1 $2" in
 				"pr create") printf '%s\\n' "$@" ;;
+				"label create") ;;
 				*) exit 1 ;;
 			esac`);
 			const pr = w.run("../bgh/bgh", ["pr", "create", "-R", "fixture/repo"], {
@@ -286,6 +288,37 @@ echo '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":10
 		fs.writeFileSync(path.join(w.state, "finish-two"), "");
 		await finished(record("two"));
 		expect(rows(w.state).filter((r) => r.kind === "run").map((r) => r.task)).toEqual(["one", "two"]);
+	}, 60_000);
+
+	test("the same ticket number in another repo does not queue, and each repo keeps its own log", async () => {
+		const w = world();
+		w.fake("codex", "exit 1");
+		w.fake("agy", "exit 1");
+		w.fake("claude", `cat > /dev/null
+touch "$FIXTURE/started-$(basename "$PWD")"
+while [ ! -f "$FIXTURE/finish" ]; do /bin/sleep 0.05; done
+echo '{"result":"status: pass","session_id":"s-1","num_turns":1,"duration_ms":1000,"usage":{"input_tokens":5,"output_tokens":2}}'`);
+		const other = path.join(w.root, "other");
+		git(w.root, "clone", path.join(w.root, "origin.git"), other);
+		const states = path.join(w.home, ".config/agent-tools/var/repos");
+		const dispatch = (repo: string, task: string) => {
+			const prompt = path.join(w.root, `${task}.md`);
+			fs.writeFileSync(prompt, `Work on #12. Worktree ${repo}-worktrees/${task}, detached at origin/main abc123; branch feat/${task}. Follow AGENTS.md.`);
+			const r = w.run("spawn-worker.sh", ["--task", task, "--class", "docs", "--size", "s", "--prompt-file", prompt], {
+				cwd: repo, env: { AGENT_STATE_DIR: "", AGENT_WORKTREES_DIR: "", FIXTURE: w.root },
+			});
+			expect(r.status).toBe(0);
+			return r;
+		};
+		dispatch(w.repo, "here");
+		const second = dispatch(other, "there");
+		expect(second.stdout).not.toContain("queued");
+		expect(second.stderr).toContain("claude 2/2");
+		fs.writeFileSync(path.join(w.root, "finish"), "");
+		for (const task of ["here", "there"]) await finished(path.join(w.runtime, "run-records", task));
+		const logs = fs.readdirSync(states).sort();
+		expect(logs).toHaveLength(2);
+		expect(logs.map((dir) => rows(path.join(states, dir)).map((r) => r.task))).toEqual([["there"], ["here"]]);
 	}, 60_000);
 
 	test("queues repeated tickets and explicit predecessors until their PRs are terminal", async () => {

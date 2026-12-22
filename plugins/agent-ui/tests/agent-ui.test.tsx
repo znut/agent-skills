@@ -278,7 +278,7 @@ describe('workers pane', () => {
     ...GIT_CONFIG,
     [`/tmp/cc-session-roles/${SID}`]: 'pm-cc-platform',
     '/fx/home/.config/agent-tools/config/project.json': JSON.stringify({
-      name: 'project', org: 'acme', repo: 'widgets', lanes: { 'pm-cc-platform': ['platform'] },
+      name: 'project', org: 'acme', repo: 'widgets',
     }),
   }
 
@@ -314,14 +314,13 @@ describe('workers pane', () => {
   })
 
   test('ready PRs sort green, running, red, conflict, then by number', async ($, on) => {
-    const root = '/fx/home/state'
+    const root = '/fx/home/.config/agent-tools/var/project'
     const pr = (n: number, extra: Record<string, unknown>) => ({
       [`${root}/gh-status/status/pr-${n}.json`]: JSON.stringify({ number: n, state: 'OPEN', isDraft: false, labels: ['lane:platform'], title: `t${n}`, ...extra }),
     })
     const w = world(on, {
       ...RUN_FILES,
       ...platformPrs,
-      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       ...pr(1, { mergeable: 'CONFLICTING', checks: 'SUCCESS' }),
       ...pr(2, { checks: 'FAILURE' }),
       ...pr(3, { checks: 'PENDING' }),
@@ -336,11 +335,10 @@ describe('workers pane', () => {
   })
 
   test('the status cache reads only changed PR files', async ($, on) => {
-    const root = '/fx/home/state'
+    const root = '/fx/home/.config/agent-tools/var/project'
     const p1 = `${root}/gh-status/status/pr-4420.json`
     const p2 = `${root}/gh-status/status/pr-4421.json`
     const w = world(on, {
-      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       ...platformPrs,
       [p1]: JSON.stringify({ number: 4420, state: 'OPEN', isDraft: false, labels: ['lane:platform'], title: 'one', headOid: '11111111abcdef' }),
       [p2]: JSON.stringify({ number: 4421, state: 'OPEN', isDraft: false, labels: ['lane:platform'], title: 'two', headOid: '22222222abcdef' }),
@@ -565,10 +563,9 @@ describe('workers pane', () => {
   })
 
   test('a non-git root draws no PR row; a repo root resolves afresh; a shell cwd runs no git; one root runs git once', async ($, on) => {
-    const root = '/fx/home/state'
+    const root = '/fx/home/.config/agent-tools/var/project'
     const w = world(on, {
       ...platformPrs,
-      '/fx/home/.config/agent-tools/agent.env': 'state_dir=~/state\n',
       [`${root}/gh-status/status/pr-4390.json`]: JSON.stringify({ number: 4390, state: 'OPEN', isDraft: false, title: 'Sidebar work', labels: ['lane:platform'] }),
     })
     const strip = async () => {
@@ -622,27 +619,18 @@ test('Needs you shows lane matches and owned branches while hiding other rolesâ€
   const owner = (task: string, branch: string, role: string, project = STATE) =>
     under(`${runtime}/run-records/${task}`, { 'dispatch-branch': branch, role, 'dispatch-state': project, done: '' })
   const machine = '/fx/machine'
-  const config = `${machine}/config/project.json`
   const roleMarker = `/tmp/cc-session-roles/${SID}`
-  const project = { name: 'project', org: 'acme', repo: 'widgets' }
-  const lanes = {
-    'pm-cc-platform': ['platform', 'control-plane'],
-    'pm-cc-opd': ['practice', 'emr', 'portal', 'opd'],
-    'pm-cd-opd': ['practice', 'emr', 'portal', 'opd'],
-    'pm-cc-hrm': ['hrm', 'accounting', 'inventory', 'portal'],
-  }
   const w = world(on, {
     ...RUN_FILES,
     [roleMarker]: 'pm-cc-platform',
-    [config]: JSON.stringify({ ...project, lanes }),
     ...owner('shared', 'feat/shared', 'pm-cc-platform'),
     ...owner('hrm-shared', 'feat/hrm-shared', 'pm-cc-hrm'),
     ...owner('accounting', 'feat/accounting-and-scripts', 'pm-cc-hrm'),
     ...owner('foreign', 'feat/hrm-shared', 'pm-cc-platform', '/fx/other-project'),
     ...owner('owned-other-lane', 'feat/owned-other-lane', 'pm-cc-platform'),
     ...Object.fromEntries([
-      pr(1, ['lane:portal', 'lane:control-plane']),
-      pr(2, ['role:pm-cc-platform', 'lane:portal']),
+      pr(1, ['lane:hrm', 'lane:platform']),
+      pr(2, ['role:pm-cc-platform', 'lane:hrm']),
       pr(3, [], { branch: 'feat/shared' }),
       pr(6, ['lane:accounting'], { branch: 'feat/accounting-and-scripts' }),
       pr(7, [], { branch: 'feat/hrm-shared' }),
@@ -658,16 +646,12 @@ test('Needs you shows lane matches and owned branches while hiding other rolesâ€
   const ui = await mountWorkers($, w.clock, { ...PANE, surface: 'terminal' })
   const visiblePrs = async () => (await ui.findAll({})).flatMap(node => node.key?.startsWith('pr:') ? [node.key] : [])
   expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3', 'pr:8'])
-  w.files[config] = JSON.stringify({ ...project, lanes: { 'pm-cc-platform': ['portal'] } })
-  await w.clock.advance(3000)
-  expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3', 'pr:8'])
-  w.files[config] = JSON.stringify(project)
-  await w.clock.advance(3000)
-  expect(await visiblePrs()).toEqual(['pr:2', 'pr:3', 'pr:8'])
   w.files[roleMarker] = 'pm-cc-hrm'
-  w.files[config] = JSON.stringify({ ...project, lanes })
   await w.clock.advance(3000)
   expect(await visiblePrs()).toEqual(['pr:1', 'pr:6', 'pr:7'])
+  w.files[roleMarker] = 'pm-cc-main'
+  await w.clock.advance(3000)
+  expect(await visiblePrs()).toEqual(['pr:1', 'pr:2', 'pr:3', 'pr:6', 'pr:7', 'pr:8', 'pr:9'])
   await ui.unmount()
 })
 
