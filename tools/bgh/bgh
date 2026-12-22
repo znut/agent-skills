@@ -38,8 +38,6 @@ pr_check_options() {
 	body=
 	base=
 	pr_repo=
-	pr_title=
-	has_needs_po=
 	head=HEAD
 	edit_ref=
 	while [ "$#" -gt 0 ]; do
@@ -62,8 +60,6 @@ pr_check_options() {
 			-B|--base) base=$value ;;
 			-R|--repo) pr_repo=$value ;;
 			-H|--head) head=${value##*:} ;;
-			-t|--title) pr_title=$value ;;
-			-l|--label) case ",$value," in *,needs-po,*) has_needs_po=1 ;; esac ;;
 		esac
 	done
 }
@@ -108,11 +104,9 @@ case "${1:-} ${2:-}" in
 				text:*) check_pr_body ;;
 				file:-)
 					body_input=$(mktemp)
-					trap 'rm -f "$body_input" "${jev_body_tmp:-}"' EXIT
+					trap 'rm -f "$body_input"' EXIT
 					cat > "$body_input"
 					check_pr_body < "$body_input"
-					jev_body_tmp=$(mktemp)
-					cp "$body_input" "$jev_body_tmp"
 					exec 0< "$body_input"
 					rm -f "$body_input" ;;
 				file:*) check_pr_body < "$body" ;;
@@ -208,93 +202,6 @@ case $auto_merge in
 		ready_selector "$@" ;;
 esac
 
-jev_po_enabled() {
-	[ -z "${BGH_SKIP_JEV_PO:-}" ] || return 1
-	jev_top=${top:-$(git rev-parse --show-toplevel 2>/dev/null || true)}
-	[ -n "$jev_top" ] || return 1
-	if [ -f "$jev_top/.github/workflows/auto-merge.yml" ]; then
-		return 0
-	fi
-	[ "$(git -C "$jev_top" config --bool --get agent.jev-po-gate 2>/dev/null || true)" = true ]
-}
-
-run_jev_po_gate() {
-	if [ -n "${BGH_JEV_PO_GATE:-}" ]; then
-		"$BGH_JEV_PO_GATE" "$@"
-	elif [ -f "${self%/*}/../jev-pr-gate/jev-pr-gate.mjs" ]; then
-		bun --config=/dev/null --no-env-file "${self%/*}/../jev-pr-gate/jev-pr-gate.mjs" "$@"
-	elif command -v jev-pr-gate >/dev/null 2>&1; then
-		jev-pr-gate "$@"
-	else
-		return 0
-	fi
-}
-
-jev_po_check_create() {
-	[ "${has_needs_po:-}" != 1 ] || return 0
-	jev_po_enabled || return 0
-	jev_base=${base:-}
-	if [ -z "$jev_base" ]; then
-		jev_branch=$head
-		[ "$head" != HEAD ] || jev_branch=$(git -C "$jev_top" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
-		jev_base=$(git -C "$jev_top" config --get "branch.$jev_branch.gh-merge-base" 2>/dev/null || true)
-		[ -n "$jev_base" ] || jev_base=$(git -C "$jev_top" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || printf '%s' origin/main)
-	fi
-	if git -C "$jev_top" show-ref --verify --quiet "refs/remotes/origin/$jev_base"; then
-		jev_base=origin/$jev_base
-	fi
-	git -C "$jev_top" rev-parse --verify --quiet "$jev_base^{commit}" >/dev/null 2>&1 || return 0
-	jev_rc=0
-	if [ "${body_kind:-}" = text ] && [ -n "${body:-}" ]; then
-		(cd "$jev_top" && run_jev_po_gate --mode po --base "$jev_base" --tip "$head" ${pr_title:+--title "$pr_title"} --body "$body" < /dev/null) || jev_rc=$?
-	elif [ -n "${jev_body_tmp:-}" ] && [ -r "${jev_body_tmp:-}" ]; then
-		(cd "$jev_top" && run_jev_po_gate --mode po --base "$jev_base" --tip "$head" ${pr_title:+--title "$pr_title"} --body-file "$jev_body_tmp" < /dev/null) || jev_rc=$?
-	elif [ "${body_kind:-}" = file ] && [ -n "${body:-}" ] && [ "$body" != "-" ] && [ -r "$body" ]; then
-		jev_abs_body=$(realpath "$body" 2>/dev/null || printf '%s' "$body")
-		(cd "$jev_top" && run_jev_po_gate --mode po --base "$jev_base" --tip "$head" ${pr_title:+--title "$pr_title"} --body-file "$jev_abs_body" < /dev/null) || jev_rc=$?
-	else
-		(cd "$jev_top" && run_jev_po_gate --mode po --base "$jev_base" --tip "$head" ${pr_title:+--title "$pr_title"} < /dev/null) || jev_rc=$?
-	fi
-	if [ "$jev_rc" -eq 10 ]; then
-		return 10
-	fi
-	return 0
-}
-
-if [ "$auto_merge" = create ]; then
-	jev_create_rc=0
-	jev_po_check_create || jev_create_rc=$?
-	[ -z "${jev_body_tmp:-}" ] || rm -f "$jev_body_tmp"
-	if [ "$jev_create_rc" -eq 10 ]; then
-		set -- "$@" --label needs-po
-		echo "bgh: added label needs-po (PO review gate)" >&2
-	fi
-fi
-
-jev_po_check_ready() {
-	jev_po_enabled || return 0
-	pr_json_tmp=$(mktemp)
-	pr_diff_tmp=$(mktemp)
-	if ! "$real_gh" pr view ${pr_selector:+"$pr_selector"} ${pr_repo:+--repo "$pr_repo"} --json number,title,body,labels,reviews,files,baseRefName < /dev/null > "$pr_json_tmp" 2>/dev/null; then
-		rm -f "$pr_json_tmp" "$pr_diff_tmp"
-		return 0
-	fi
-	"$real_gh" pr diff ${pr_selector:+"$pr_selector"} ${pr_repo:+--repo "$pr_repo"} < /dev/null > "$pr_diff_tmp" 2>/dev/null || true
-	jev_rc=0
-	run_jev_po_gate --mode po --gh-pr-stdin --diff-file "$pr_diff_tmp" < "$pr_json_tmp" || jev_rc=$?
-	if [ "$jev_rc" -eq 10 ]; then
-		pr_num=$(jq -r '.number // empty' "$pr_json_tmp" 2>/dev/null || true)
-		[ -n "$pr_num" ] || pr_num=$pr_selector
-		if [ -n "$pr_num" ]; then
-			if "$real_gh" pr edit "$pr_num" ${pr_repo:+--repo "$pr_repo"} --add-label needs-po < /dev/null >&2; then
-				echo "bgh: added label needs-po to PR #$pr_num (PO review gate)" >&2
-			fi
-		fi
-	fi
-	rm -f "$pr_json_tmp" "$pr_diff_tmp"
-	return 0
-}
-
 ready_pr_url() {
 	if [ "$auto_merge" = ready ]; then
 		"$real_gh" pr view ${pr_selector:+"$pr_selector"} ${pr_repo:+--repo "$pr_repo"} --json url,isDraft,baseRefName -q 'select(.isDraft | not) | "\(.url) \(.baseRefName)"'
@@ -365,9 +272,6 @@ run_gh() {
 		esac
 	fi
 	[ -n "$log$auto_merge" ] || exec "$real_gh" "$@"
-	if [ "$auto_merge" = ready ]; then
-		jev_po_check_ready
-	fi
 	if [ "$log" = post ]; then
 		rc=0
 		out=$("$real_gh" "$@") || rc=$?
